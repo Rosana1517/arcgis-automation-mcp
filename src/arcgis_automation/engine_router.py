@@ -1,17 +1,44 @@
 """Engine Router：偵測這台機器該用哪個 ArcGIS Adapter。
 
 spec: arcgis-automation-v1-spec.md Child Issue #2。
-純函式、無持久化狀態，只讀環境（見 ARCH.md 第 6 節模組邊界）。
+
+2026-08-20 修正：在真實 ArcMap 10.3 機器上實測發現，原本「在目前這個 Python 進程裡
+import arcpy」的做法必然誤判——ArcMap 的 arcpy 只存在於它自帶的 Python 2.7
+（例如 C:\\Python27\\ArcGIS10.3\\python.exe），本專案主體跑 Python 3，是不同進程，
+Python 3 天生 import 不到 ArcMap 的 arcpy，不管機器上到底有沒有裝。改成用 subprocess
+探測候選直譯器本身，不假設「呼叫這支函式的進程剛好就是對的那個」。
 """
 from __future__ import annotations
 
-from typing import Any
+import glob
+import subprocess
+from typing import Iterable
 
 from arcgis_automation.jobs_store import ADAPTER_ARCPY_LEGACY, ADAPTER_ARCPY_PRO
 
-# 授權層級字串是 arcpy 自己定義的常數，這裡列出 v1 視為「不可用」的值。
-# 用具名集合而非在判斷式裡裸寫字串，未來要放寬/收緊授權判斷時只改這裡。
-_UNLICENSED_VALUES = frozenset({"NotLicensed"})
+# 常見安裝路徑的萬用字元樣式；ArcMap 版本號會變（10.3/10.4.1/...），用萬用字元涵蓋。
+_PRO_PYTHON_GLOBS = [
+    r"C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe",
+]
+_LEGACY_PYTHON_GLOBS = [
+    r"C:\Python27\ArcGIS*\python.exe",
+]
+
+# 探測腳本用 ArcMap/Pro 各自的 Python 直譯器執行，把偵測結果印到 stdout，
+# 避免把探測邏輯寫死在呼叫端要理解 arcpy 內部結構。
+_PROBE_SCRIPT = (
+    "import arcpy\n"
+    "if arcpy.ProductInfo() == 'NotLicensed':\n"
+    "    print('UNLICENSED')\n"
+    "elif hasattr(arcpy, 'mp'):\n"
+    "    print('PRO')\n"
+    "elif hasattr(arcpy, 'mapping'):\n"
+    "    print('LEGACY')\n"
+    "else:\n"
+    "    print('UNKNOWN')\n"
+)
+
+_PROBE_TIMEOUT_SECONDS = 30
 
 
 class AdapterNotFoundError(Exception):
@@ -22,34 +49,48 @@ class AdapterNotFoundError(Exception):
     """
 
 
-def _import_arcpy() -> Any | None:
-    """獨立成一個可被測試 mock 掉的函式——真正的 import 只在有 ArcGIS 的機器上會成功。"""
+def _discover_python_candidates() -> list[str]:
+    found: list[str] = []
+    for pattern in _PRO_PYTHON_GLOBS + _LEGACY_PYTHON_GLOBS:
+        found.extend(glob.glob(pattern))
+    return found
+
+
+def _probe(python_exe: str) -> str | None:
+    """用候選直譯器跑探測腳本，回傳 'PRO'/'LEGACY'/'UNLICENSED'，探測失敗回傳 None。"""
     try:
-        import arcpy  # type: ignore[import-not-found]
-    except ImportError:
+        completed = subprocess.run(
+            [python_exe, "-c", _PROBE_SCRIPT],
+            capture_output=True,
+            text=True,
+            timeout=_PROBE_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    return arcpy
+
+    output = completed.stdout.strip()
+    return output if output in {"PRO", "LEGACY", "UNLICENSED"} else None
 
 
-def detect_adapter() -> str:
+def detect_adapter(python_candidates: Iterable[str] | None = None) -> str:
     """回傳這台機器應該使用的 adapter_used 值。
 
-    偵測順序：
-    1. import arcpy 失敗 → 沒有任何 ArcGIS 環境
-    2. 有 arcpy.mp → ArcGIS Pro（Python 3）
-    3. 沒有 arcpy.mp 但有 arcpy.mapping → ArcMap 10.x（Python 2.7，arcpy.mapping 模組）
-    4. 授權層級是 NotLicensed → 視同不可用（裝了但沒授權，不能誤判為可用）
+    依序探測候選直譯器（預設用 _discover_python_candidates() 找），
+    第一個回報 PRO 或 LEGACY 的就採用；如果全部候選都探測不到但有看到
+    UNLICENSED，代表機器上裝了 ArcGIS 但授權無效，錯誤訊息要能區分這兩種情況。
     """
-    arcpy = _import_arcpy()
-    if arcpy is None:
-        raise AdapterNotFoundError("此機器找不到 arcpy，未偵測到任何 ArcGIS 安裝。")
+    candidates = list(python_candidates) if python_candidates is not None else _discover_python_candidates()
 
-    if arcpy.ProductInfo() in _UNLICENSED_VALUES:
-        raise AdapterNotFoundError("此機器的 ArcGIS 授權無效（ProductInfo 回傳 NotLicensed）。")
+    saw_unlicensed = False
+    for python_exe in candidates:
+        result = _probe(python_exe)
+        if result == "PRO":
+            return ADAPTER_ARCPY_PRO
+        if result == "LEGACY":
+            return ADAPTER_ARCPY_LEGACY
+        if result == "UNLICENSED":
+            saw_unlicensed = True
 
-    if hasattr(arcpy, "mp"):
-        return ADAPTER_ARCPY_PRO
-    if hasattr(arcpy, "mapping"):
-        return ADAPTER_ARCPY_LEGACY
-
-    raise AdapterNotFoundError("偵測到 arcpy，但沒有 arcpy.mp 或 arcpy.mapping，版本不受支援。")
+    if saw_unlicensed:
+        raise AdapterNotFoundError("此機器偵測到 ArcGIS 安裝，但授權無效（ProductInfo 回傳 NotLicensed）。")
+    raise AdapterNotFoundError("此機器找不到任何可用的 ArcGIS Pro 或 ArcMap 安裝。")

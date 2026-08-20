@@ -81,8 +81,14 @@ class ArcPyProAdapter:
         active_map = project.listMaps()[0]
 
         if action == "add_layer":
-            active_map.addDataFromPath(change_spec["data_path"])
-            return f"added layer from {change_spec['data_path']}"
+            # 見 arcpy_legacy_adapter.py 的同款檢查：arcpy.mapping.Layer() 在 ArcMap
+            # 上對不存在的路徑會整個進程卡死（2026-08-20 實測）。這裡先自己檢查存在，
+            # 不確定 arcpy.mp.addDataFromPath 對壞路徑的行為是否一樣安全，同樣防禦。
+            data_path = change_spec["data_path"]
+            if not os.path.exists(data_path):
+                raise FileNotFoundError(f"add_layer 的 data_path 不存在：{data_path}")
+            active_map.addDataFromPath(data_path)
+            return f"added layer from {data_path}"
 
         if action == "export_layout":
             layout = next(

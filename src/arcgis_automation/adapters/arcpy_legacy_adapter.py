@@ -74,12 +74,19 @@ class ArcMapLegacyAdapter(object):
         mxd = self._arcpy.mapping.MapDocument(project_path)
         result = self._apply_change(mxd, change_spec)
         if result["unsupported_options"]:
+            del mxd  # 見下方 ⚠️ 已知限制，不釋放的話 mxd 還握著 project_path 的檔案鎖
             return {"success": False, "unsupported_options": result["unsupported_options"]}
 
         tmp_dir = tempfile.mkdtemp()
         try:
             tmp_path = os.path.join(tmp_dir, "commit.mxd")
             mxd.saveACopy(tmp_path)
+            # ⚠️ 已知限制（2026-08-20 在真實 ArcMap 10.3 機器上實測抓到）：
+            # arcpy.mapping.MapDocument() 開著的期間會一直鎖住 project_path 這個檔案，
+            # 不先 del mxd 釋放，下面的 os.remove(project_path) 會丟
+            # WindowsError: [Error 32] 檔案正由另一個程式使用。這是 arcpy.mapping 本身
+            # 的行為，不是我們程式碼的邏輯錯誤，只有連真實 ArcMap 才測得出來。
+            del mxd
             if os.path.exists(project_path):
                 os.remove(project_path)
             os.rename(tmp_path, project_path)
@@ -98,7 +105,14 @@ class ArcMapLegacyAdapter(object):
         df = self._arcpy.mapping.ListDataFrames(mxd)[0]
 
         if action == "add_layer":
-            new_layer = self._arcpy.mapping.Layer(change_spec["data_path"])
+            # 2026-08-20 在真實 ArcMap 10.3 機器上實測抓到：data_path 指到不存在的檔案時,
+            # arcpy.mapping.Layer() 不會乾淨地丟例外,而是整個進程卡死(推測是底層 COM
+            # 物件在等待一個永遠不會出現的對話框)。先自己檢查檔案存在,不要把這個風險
+            # 丟給 arcpy 自己處理。
+            data_path = change_spec["data_path"]
+            if not os.path.exists(data_path):
+                raise IOError("add_layer 的 data_path 不存在：%s" % data_path)
+            new_layer = self._arcpy.mapping.Layer(data_path)
             self._arcpy.mapping.AddLayer(df, new_layer)
             return {
                 "summary": "added layer from %s" % change_spec["data_path"],

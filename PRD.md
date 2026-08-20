@@ -44,7 +44,7 @@
 ## 5. 每個功能的完成定義
 
 - **Job/Session 資料模型**：`create_job`/`get_job`/`record_revision`/`set_pending_change`/`get_pending_change`/`clear_pending_change` 六個 API 都有對應測試通過，資料庫檔案自動建立，找不到資料回傳 `None` 而非拋例外
-- **Engine Router**：在有 Pro 授權的機器上回傳 `'arcpy_pro'`，在只有 ArcMap 10.x 的機器上回傳 `'arcpy_legacy'`，都沒有時拋出明確例外（不是靜默回傳預設值）
+- **Engine Router**：在有 Pro 授權的機器上回傳 `'arcpy_pro'`，在只有 ArcMap 10.x 的機器上回傳 `'arcpy_legacy'`，都沒有時拋出明確例外（不是靜默回傳預設值）。**這個偵測不能假設自己正跑在「剛好裝了對的 arcpy」那個直譯器裡**——ArcMap 的 arcpy 只存在於它自帶的 Python 2.7，本專案主體跑 Python 3，兩者是不同進程，偵測邏輯必須用 subprocess 探測候選直譯器，不能只在目前進程裡 `import arcpy`（2026-08-20 在真實 ArcMap 10.3 機器上測出這個問題後修正）
 - **MCP 工具介面**：`confirm_commit` 沒有對應的、未過期的 `propose_change` 結果時明確拒絕；`change_token` 不符時明確拒絕；預覽檔案依 job_id 隔離
 - **ArcPy/Legacy Adapter**：`propose_change` 不修改原始檔案，`confirm_commit` 原子寫入（先寫暫存檔、成功才覆蓋）
 - **需求輸入層**：純文字輸入可產出結構完整的 requirement_spec；`translate_revision` 產出的 change_spec 可直接餵給 propose_change

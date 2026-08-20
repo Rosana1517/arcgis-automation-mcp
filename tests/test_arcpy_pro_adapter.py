@@ -51,7 +51,7 @@ def test_propose_change_never_saves_the_project(tmp_path):
 
     adapter.propose_change(
         "C:\\proj\\a.aprx",
-        {"action": "add_layer", "data_path": "C:\\data\\roads.shp"},
+        {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\x.pdf"},
         str(tmp_path / "preview_x.png"),
     )
 
@@ -74,7 +74,7 @@ def test_confirm_commit_writes_via_temp_file_then_atomic_replace(tmp_path):
     project.saveACopy.side_effect = fake_save_a_copy
 
     result = adapter.confirm_commit(
-        str(target), {"action": "add_layer", "data_path": "C:\\data\\roads.shp"}
+        str(target), {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\x.pdf"}
     )
 
     assert result["success"] is True
@@ -94,14 +94,32 @@ def test_unsupported_action_raises():
 def test_add_layer_calls_add_data_from_path(tmp_path):
     fake_arcpy, project, active_map, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+    data_path = tmp_path / "parcels.shp"
+    data_path.write_bytes(b"fake shapefile")
 
     adapter.propose_change(
         "C:\\proj\\a.aprx",
-        {"action": "add_layer", "data_path": "C:\\data\\parcels.shp"},
+        {"action": "add_layer", "data_path": str(data_path)},
         str(tmp_path / "p.png"),
     )
 
-    active_map.addDataFromPath.assert_called_once_with("C:\\data\\parcels.shp")
+    active_map.addDataFromPath.assert_called_once_with(str(data_path))
+
+
+def test_add_layer_with_nonexistent_path_raises_instead_of_calling_arcpy(tmp_path):
+    """2026-08-20 實測：對不存在的路徑呼叫 arcpy.mapping.Layer() 會讓進程卡死，
+    所以要在呼叫 arcpy 之前就擋下來，不能指望 arcpy 自己乾淨地失敗。"""
+    fake_arcpy, project, active_map, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+
+    with pytest.raises(FileNotFoundError):
+        adapter.propose_change(
+            "C:\\proj\\a.aprx",
+            {"action": "add_layer", "data_path": str(tmp_path / "does-not-exist.shp")},
+            str(tmp_path / "p.png"),
+        )
+
+    active_map.addDataFromPath.assert_not_called()
 
 
 def test_set_symbology_updates_named_layer(tmp_path):

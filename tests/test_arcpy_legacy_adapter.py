@@ -52,7 +52,7 @@ def test_propose_change_never_saves_the_project(tmp_path):
 
     adapter.propose_change(
         "C:\\proj\\a.mxd",
-        {"action": "add_layer", "data_path": "C:\\data\\roads.shp"},
+        {"action": "export_layout", "output_path": "C:\\out\\x.pdf"},
         str(tmp_path / "p.png"),
     )
 
@@ -74,11 +74,28 @@ def test_confirm_commit_writes_via_temp_file_then_replaces_target(tmp_path):
     mxd.saveACopy.side_effect = fake_save_a_copy
 
     result = adapter.confirm_commit(
-        str(target), {"action": "add_layer", "data_path": "C:\\data\\roads.shp"}
+        str(target), {"action": "export_layout", "output_path": "C:\\out\\x.pdf"}
     )
 
     assert result["success"] is True
     assert target.read_bytes() == b"new content"
+
+
+def test_add_layer_with_nonexistent_path_raises_instead_of_calling_arcpy(tmp_path):
+    """2026-08-20 在真實 ArcMap 10.3 上實測：對不存在的路徑呼叫 arcpy.mapping.Layer()
+    會讓進程整個卡死（推測底層 COM 物件在等一個不會出現的對話框），不是乾淨地丟例外。
+    必須在呼叫 arcpy 之前自己檢查檔案存在。"""
+    fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+
+    with pytest.raises(IOError):
+        adapter.propose_change(
+            "C:\\proj\\a.mxd",
+            {"action": "add_layer", "data_path": str(tmp_path / "does-not-exist.shp")},
+            str(tmp_path / "p.png"),
+        )
+
+    fake_mapping.Layer.assert_not_called()
 
 
 def test_unsupported_action_raises():
