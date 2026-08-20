@@ -1,0 +1,103 @@
+"""action-guard 化的 MCP 工具：read_state / propose_change / confirm_commit。
+
+spec: arcgis-automation-v1-spec.md Child Issue #3。
+只依賴 adapters.protocol.GISAdapter，不知道底層是 arcpy.mp 還是 arcpy.mapping
+（見 ARCH.md 第 6 節分層原則）。
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from arcgis_automation.adapters.protocol import GISAdapter
+from arcgis_automation.jobs_store import JobsStore
+
+# spec 明訂 15 分鐘：太短會讓使用者看預覽的時間不夠就過期，太長會讓「已經不是這個意思了」
+# 的舊變更還能被誤 commit——15 分鐘是覆蓋一般人工審查節奏的折衷值。
+PENDING_CHANGE_TTL = timedelta(minutes=15)
+
+
+class JobNotFoundError(Exception):
+    """指定的 job_id 不存在。"""
+
+
+class NoPendingChangeError(Exception):
+    """confirm_commit 前沒有對應的待確認變更（沒呼叫過 propose_change，或已被清除）。"""
+
+
+class ChangeTokenMismatchError(Exception):
+    """帶入的 change_token 跟目前待確認的變更不符，可能已被新的 propose_change 取代。"""
+
+
+class ChangeExpiredError(Exception):
+    """待確認變更已超過 TTL，需重新呼叫 propose_change。"""
+
+
+class MCPTools:
+    def __init__(
+        self,
+        store: JobsStore,
+        adapters: dict[str, GISAdapter],
+        preview_dir: Path,
+    ) -> None:
+        self._store = store
+        self._adapters = adapters
+        self._preview_dir = preview_dir
+        self._preview_dir.mkdir(parents=True, exist_ok=True)
+
+    def _get_job_or_raise(self, job_id: str) -> dict[str, Any]:
+        job = self._store.get_job(job_id)
+        if job is None:
+            raise JobNotFoundError(f"job_id 不存在：{job_id}")
+        return job
+
+    def _adapter_for(self, job: dict[str, Any]) -> GISAdapter:
+        return self._adapters[job["adapter_used"]]
+
+    def read_state(self, job_id: str) -> dict[str, Any]:
+        job = self._get_job_or_raise(job_id)
+        return self._adapter_for(job).read_state(job["project_path"])
+
+    def propose_change(self, job_id: str, change_spec: dict[str, Any]) -> dict[str, Any]:
+        job = self._get_job_or_raise(job_id)
+        adapter = self._adapter_for(job)
+
+        # 固定依 job_id 命名、每次覆蓋——多個 job 交錯操作時彼此的預覽互不影響，
+        # 也不會在磁碟上累積歷史截圖檔案。
+        preview_path = self._preview_dir / f"preview_{job_id}.png"
+        result = adapter.propose_change(job["project_path"], change_spec, str(preview_path))
+
+        change_token = self._store.set_pending_change(job_id, change_spec)
+        return {
+            "preview_path": str(preview_path),
+            "diff_summary": result["diff_summary"],
+            "change_token": change_token,
+        }
+
+    def confirm_commit(self, job_id: str, change_token: str) -> dict[str, Any]:
+        job = self._get_job_or_raise(job_id)
+
+        pending = self._store.get_pending_change(job_id)
+        if pending is None:
+            raise NoPendingChangeError(f"job {job_id} 沒有待確認的變更，請先呼叫 propose_change。")
+        if pending["change_token"] != change_token:
+            raise ChangeTokenMismatchError(
+                f"change_token 不符，可能已被新的 propose_change 取代（job {job_id}）。"
+            )
+
+        proposed_at = datetime.fromisoformat(pending["proposed_at"])
+        if datetime.now(timezone.utc) - proposed_at > PENDING_CHANGE_TTL:
+            raise ChangeExpiredError(
+                f"變更已過期（超過 {PENDING_CHANGE_TTL}），請重新 propose_change。"
+            )
+
+        adapter = self._adapter_for(job)
+        result = adapter.confirm_commit(job["project_path"], pending["change_spec"])
+
+        revision_id = self._store.record_revision(
+            job_id, change_summary=str(pending["change_spec"])
+        )
+        self._store.clear_pending_change(job_id)
+
+        return {"success": bool(result.get("success", True)), "revision_id": revision_id}

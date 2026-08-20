@@ -1,0 +1,110 @@
+"""ArcGIS Pro Adapter，實作 GISAdapter Protocol。
+
+spec: arcgis-automation-v1-spec.md Child Issue #4。
+
+⚠️ 已知限制：本檔案的邏輯只能用注入的假 arcpy module 做 Unit 測試（本機沒有 ArcGIS Pro
+授權可跑）。真正對著 arcpy.mp 的 Integration 測試要等有授權的機器才能跑，之前沒驗證過
+的地方是 propose_change 匯出預覽時,對記憶體中的 CIM 物件做的暫時性修改會不會被
+ArcGIS Pro 的其他背景行為（如自動儲存）意外持久化——這點要在真實環境驗證。
+"""
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+_SUPPORTED_ACTIONS = frozenset({"add_layer", "set_symbology", "set_label", "export_layout"})
+
+
+def _import_arcpy() -> Any:
+    import arcpy  # type: ignore[import-not-found]
+
+    return arcpy
+
+
+class UnsupportedActionError(Exception):
+    """change_spec 的 action 不在 v1 支援範圍內。"""
+
+
+class ArcPyProAdapter:
+    """實作 adapters.protocol.GISAdapter，底層呼叫 arcpy.mp。
+
+    建構子接受注入的 arcpy module，方便測試用假物件取代真正的 arcpy
+    （本機沒有 ArcGIS Pro，import arcpy 一定失敗，預設值走 lazy import 只在真正建立
+    實例時才觸發，不會拖累其他不需要 arcpy 的模組被 import/型別檢查）。
+    """
+
+    def __init__(self, arcpy_module: Any = None) -> None:
+        self._arcpy = arcpy_module if arcpy_module is not None else _import_arcpy()
+
+    def read_state(self, project_path: str) -> dict[str, Any]:
+        project = self._arcpy.mp.ArcGISProject(project_path)
+        active_map = project.listMaps()[0]
+        return {
+            "layers": [layer.name for layer in active_map.listLayers()],
+            "layouts": [layout.name for layout in project.listLayouts()],
+        }
+
+    def propose_change(
+        self, project_path: str, change_spec: dict[str, Any], preview_path: str
+    ) -> dict[str, Any]:
+        project = self._arcpy.mp.ArcGISProject(project_path)
+        summary = self._apply_change(project, change_spec)
+
+        # 只匯出預覽，刻意不呼叫 project.save()／saveACopy()——.aprx 檔案在這一步
+        # 之後應該完全沒被動過，這是 propose_change 的核心承諾（AC #2）。
+        layout = project.listLayouts()[0]
+        layout.exportToPNG(preview_path)
+
+        return {"diff_summary": summary}
+
+    def confirm_commit(self, project_path: str, change_spec: dict[str, Any]) -> dict[str, Any]:
+        project = self._arcpy.mp.ArcGISProject(project_path)
+        self._apply_change(project, change_spec)
+
+        # 先寫暫存檔、成功才覆蓋原檔，確保原子性——寫到一半失敗不會留下損毀的 .aprx。
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = str(Path(tmp_dir) / "commit.aprx")
+            project.saveACopy(tmp_path)
+            os.replace(tmp_path, project_path)
+
+        return {"success": True}
+
+    def _apply_change(self, project: Any, change_spec: dict[str, Any]) -> str:
+        action = change_spec.get("action")
+        if action not in _SUPPORTED_ACTIONS:
+            raise UnsupportedActionError(
+                f"action '{action}' 不在 v1 支援範圍內：{sorted(_SUPPORTED_ACTIONS)}"
+            )
+
+        active_map = project.listMaps()[0]
+
+        if action == "add_layer":
+            active_map.addDataFromPath(change_spec["data_path"])
+            return f"added layer from {change_spec['data_path']}"
+
+        if action == "export_layout":
+            layout = next(
+                lo for lo in project.listLayouts() if lo.name == change_spec["layout"]
+            )
+            layout.exportToPDF(change_spec["output_path"])
+            return f"exported layout {change_spec['layout']} to {change_spec['output_path']}"
+
+        # 只有 set_symbology / set_label 需要先找到目標圖層。
+        layer = next(
+            layer for layer in active_map.listLayers() if layer.name == change_spec["layer"]
+        )
+
+        if action == "set_symbology":
+            symbology = layer.symbology
+            for key, value in change_spec["params"].items():
+                setattr(symbology, key, value)
+            layer.symbology = symbology
+            return f"set_symbology on {change_spec['layer']}: {change_spec['params']}"
+
+        # action == "set_label"
+        layer.showLabels = True
+        for key, value in change_spec["params"].items():
+            setattr(layer.labelClasses[0], key, value)
+        return f"set_label on {change_spec['layer']}: {change_spec['params']}"

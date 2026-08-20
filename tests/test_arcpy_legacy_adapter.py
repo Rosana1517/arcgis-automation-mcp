@@ -1,0 +1,145 @@
+"""spec: arcgis-automation-v1-spec.md Child Issue #5.
+
+本機沒有 ArcMap 10.3/10.4.1 可測，用假的 arcpy.mapping module 驗證邏輯（Unit 測試）。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from arcgis_automation.adapters.arcpy_legacy_adapter import (
+    ArcMapLegacyAdapter,
+    UnsupportedActionError,
+)
+
+
+def _make_fake_arcpy(layer_names: list[str]):
+    layers = []
+    for n in layer_names:
+        layer = mock.Mock()
+        layer.name = n
+        layer.labelClasses = [mock.Mock()]
+        layers.append(layer)
+
+    df = mock.Mock()
+    fake_mapping = mock.Mock()
+    fake_mapping.MapDocument.return_value = mock.Mock()
+    fake_mapping.ListDataFrames.return_value = [df]
+    fake_mapping.ListLayers.return_value = layers
+
+    fake_arcpy = mock.Mock()
+    fake_arcpy.mapping = fake_mapping
+    return fake_arcpy, fake_mapping, df, layers
+
+
+def test_read_state_returns_layer_and_data_frame_names():
+    fake_arcpy, fake_mapping, df, _ = _make_fake_arcpy(["roads"])
+    df.name = "Layers"
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+
+    state = adapter.read_state("C:\\proj\\a.mxd")
+
+    assert state["layers"] == ["roads"]
+    assert state["data_frames"] == ["Layers"]
+
+
+def test_propose_change_never_saves_the_project(tmp_path):
+    fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    mxd = fake_mapping.MapDocument.return_value
+
+    adapter.propose_change(
+        "C:\\proj\\a.mxd",
+        {"action": "add_layer", "data_path": "C:\\data\\roads.shp"},
+        str(tmp_path / "p.png"),
+    )
+
+    mxd.save.assert_not_called()
+    mxd.saveACopy.assert_not_called()
+    fake_mapping.ExportToPNG.assert_called_once_with(mxd, str(tmp_path / "p.png"))
+
+
+def test_confirm_commit_writes_via_temp_file_then_replaces_target(tmp_path):
+    fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    mxd = fake_mapping.MapDocument.return_value
+    target = tmp_path / "a.mxd"
+    target.write_bytes(b"old content")
+
+    def fake_save_a_copy(path: str) -> None:
+        Path(path).write_bytes(b"new content")
+
+    mxd.saveACopy.side_effect = fake_save_a_copy
+
+    result = adapter.confirm_commit(
+        str(target), {"action": "add_layer", "data_path": "C:\\data\\roads.shp"}
+    )
+
+    assert result["success"] is True
+    assert target.read_bytes() == b"new content"
+
+
+def test_unsupported_action_raises():
+    fake_arcpy, *_ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+
+    with pytest.raises(UnsupportedActionError):
+        adapter.propose_change(
+            "C:\\proj\\a.mxd", {"action": "delete_everything"}, "C:\\tmp\\p.png"
+        )
+
+
+def test_set_symbology_with_unsupported_param_fails_whole_call_and_does_not_touch_mxd(tmp_path):
+    """spec AC #3：不支援的子選項要整包失敗，回傳清單，且完全不修改 .mxd（不是部分套用）。"""
+    fake_arcpy, fake_mapping, _, layers = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+
+    result = adapter.propose_change(
+        "C:\\proj\\a.mxd",
+        {
+            "action": "set_symbology",
+            "layer": "roads",
+            "params": {"color_ramp": "red-to-blue"},  # 不是 Legacy Adapter 支援的子選項
+        },
+        str(tmp_path / "p.png"),
+    )
+
+    assert result["success"] is False
+    assert result["unsupported_options"] == ["color_ramp"]
+    fake_mapping.UpdateLayer.assert_not_called()
+    fake_mapping.ExportToPNG.assert_not_called()
+
+
+def test_set_symbology_with_supported_param_calls_update_layer(tmp_path):
+    fake_arcpy, fake_mapping, df, layers = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+
+    result = adapter.propose_change(
+        "C:\\proj\\a.mxd",
+        {
+            "action": "set_symbology",
+            "layer": "roads",
+            "params": {"symbology_layer_file": "C:\\styles\\roads.lyr"},
+        },
+        str(tmp_path / "p.png"),
+    )
+
+    assert result["success"] is True
+    assert result["unsupported_options"] == []
+    fake_mapping.UpdateLayer.assert_called_once()
+
+
+def test_export_layout_calls_export_to_pdf(tmp_path):
+    fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    mxd = fake_mapping.MapDocument.return_value
+
+    adapter.propose_change(
+        "C:\\proj\\a.mxd",
+        {"action": "export_layout", "output_path": "C:\\out\\d.pdf"},
+        str(tmp_path / "p.png"),
+    )
+
+    fake_mapping.ExportToPDF.assert_called_once_with(mxd, "C:\\out\\d.pdf")

@@ -1,0 +1,17 @@
+[project]
+name = "arcgis-automation"
+version = "0.1.0"
+requires-python = ">=3.9"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+exclude = ["src/arcgis_automation/adapters/arcpy_legacy_adapter.py"]
+
+[tool.mypy]
+files = ["src"]
+exclude = ["src/arcgis_automation/adapters/arcpy_legacy_adapter.py"]
+ignore_missing_imports = true

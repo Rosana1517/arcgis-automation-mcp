@@ -1,0 +1,132 @@
+"""spec: arcgis-automation-v1-spec.md Child Issue #4.
+
+本機沒有 ArcGIS Pro 授權，這裡只能用假的 arcpy module 驗證 dispatch/流程邏輯（Unit 測試）。
+真正對著 arcpy.mp 的 Integration 測試需要授權機器（見 spec Testing Plan）。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from arcgis_automation.adapters.arcpy_pro_adapter import ArcPyProAdapter, UnsupportedActionError
+
+
+def _make_fake_arcpy(layer_names: list[str], layout_names: list[str]):
+    layers = [mock.Mock(name=n) for n in layer_names]
+    for layer, n in zip(layers, layer_names):
+        layer.name = n  # mock.Mock(name=...) 不會真的設定 .name，要手動指定
+        layer.labelClasses = [mock.Mock()]
+
+    layouts = [mock.Mock(name=n) for n in layout_names]
+    for layout, n in zip(layouts, layout_names):
+        layout.name = n
+
+    active_map = mock.Mock()
+    active_map.listLayers.return_value = layers
+
+    project = mock.Mock()
+    project.listMaps.return_value = [active_map]
+    project.listLayouts.return_value = layouts
+
+    fake_arcpy = mock.Mock()
+    fake_arcpy.mp.ArcGISProject.return_value = project
+    return fake_arcpy, project, active_map, layers, layouts
+
+
+def test_read_state_returns_layer_and_layout_names():
+    fake_arcpy, *_ = _make_fake_arcpy(["roads", "parcels"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+
+    state = adapter.read_state("C:\\proj\\a.aprx")
+
+    assert state["layers"] == ["roads", "parcels"]
+    assert state["layouts"] == ["Layout1"]
+
+
+def test_propose_change_never_saves_the_project(tmp_path):
+    fake_arcpy, project, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+
+    adapter.propose_change(
+        "C:\\proj\\a.aprx",
+        {"action": "add_layer", "data_path": "C:\\data\\roads.shp"},
+        str(tmp_path / "preview_x.png"),
+    )
+
+    project.save.assert_not_called()
+    project.saveACopy.assert_not_called()
+    project.listLayouts.return_value[0].exportToPNG.assert_called_once_with(
+        str(tmp_path / "preview_x.png")
+    )
+
+
+def test_confirm_commit_writes_via_temp_file_then_atomic_replace(tmp_path):
+    fake_arcpy, project, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+    target = tmp_path / "a.aprx"
+    target.write_bytes(b"old content")
+
+    def fake_save_a_copy(path: str) -> None:
+        Path(path).write_bytes(b"new content")
+
+    project.saveACopy.side_effect = fake_save_a_copy
+
+    result = adapter.confirm_commit(
+        str(target), {"action": "add_layer", "data_path": "C:\\data\\roads.shp"}
+    )
+
+    assert result["success"] is True
+    assert target.read_bytes() == b"new content"
+
+
+def test_unsupported_action_raises():
+    fake_arcpy, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+
+    with pytest.raises(UnsupportedActionError):
+        adapter.propose_change(
+            "C:\\proj\\a.aprx", {"action": "delete_everything"}, "C:\\tmp\\p.png"
+        )
+
+
+def test_add_layer_calls_add_data_from_path(tmp_path):
+    fake_arcpy, project, active_map, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+
+    adapter.propose_change(
+        "C:\\proj\\a.aprx",
+        {"action": "add_layer", "data_path": "C:\\data\\parcels.shp"},
+        str(tmp_path / "p.png"),
+    )
+
+    active_map.addDataFromPath.assert_called_once_with("C:\\data\\parcels.shp")
+
+
+def test_set_symbology_updates_named_layer(tmp_path):
+    fake_arcpy, project, active_map, layers, _ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+
+    adapter.propose_change(
+        "C:\\proj\\a.aprx",
+        {"action": "set_symbology", "layer": "roads", "params": {"renderer": "graduated"}},
+        str(tmp_path / "p.png"),
+    )
+
+    assert layers[0].symbology.renderer == "graduated"
+
+
+def test_export_layout_finds_layout_by_name_and_exports_pdf(tmp_path):
+    fake_arcpy, project, *_ = _make_fake_arcpy(["roads"], ["Overview", "Detail"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+    layouts = project.listLayouts.return_value
+
+    adapter.propose_change(
+        "C:\\proj\\a.aprx",
+        {"action": "export_layout", "layout": "Detail", "output_path": "C:\\out\\d.pdf"},
+        str(tmp_path / "p.png"),
+    )
+
+    layouts[1].exportToPDF.assert_called_once_with("C:\\out\\d.pdf")
+    layouts[0].exportToPDF.assert_not_called()
