@@ -81,19 +81,38 @@ def test_confirm_commit_writes_via_temp_file_then_replaces_target(tmp_path):
     assert target.read_bytes() == b"new content"
 
 
-def test_add_layer_with_nonexistent_path_raises_instead_of_calling_arcpy(tmp_path):
+def test_add_layer_with_nonexistent_lyr_path_raises_instead_of_calling_arcpy(tmp_path):
     """2026-08-20 在真實 ArcMap 10.3 上實測：對不存在的路徑呼叫 arcpy.mapping.Layer()
-    會讓進程整個卡死（推測底層 COM 物件在等一個不會出現的對話框），不是乾淨地丟例外。
-    必須在呼叫 arcpy 之前自己檢查檔案存在。"""
+    會讓進程整個卡死，不是乾淨地丟例外。必須在呼叫 arcpy 之前自己檢查檔案存在。"""
     fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
 
     with pytest.raises(IOError):
         adapter.propose_change(
             "C:\\proj\\a.mxd",
-            {"action": "add_layer", "data_path": str(tmp_path / "does-not-exist.shp")},
+            {"action": "add_layer", "data_path": str(tmp_path / "does-not-exist.lyr")},
             str(tmp_path / "p.png"),
         )
+
+
+def test_add_layer_with_raw_dataset_path_rejected(tmp_path):
+    """2026-08-20 根查確認：對原始資料集（如 .shp）觸發自動符號化會讓進程無限期卡死
+    （150 秒實測仍無回應），排除了資料本身／window station／殘留鎖定程序等可能，鎖定
+    在這台機器的 ArcGIS Desktop 安裝的預設符號渲染元件本身壞掉。已驗證 .lyr 檔案（符號
+    化已內建）能穩定跑通，所以 v1 只接受 .lyr，原始資料集要在呼叫 arcpy 之前就擋下來。"""
+    fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    raw_shp = tmp_path / "roads.shp"
+    raw_shp.write_bytes(b"fake shapefile")
+
+    with pytest.raises(IOError):
+        adapter.propose_change(
+            "C:\\proj\\a.mxd",
+            {"action": "add_layer", "data_path": str(raw_shp)},
+            str(tmp_path / "p.png"),
+        )
+
+    fake_mapping.Layer.assert_not_called()
 
     fake_mapping.Layer.assert_not_called()
 

@@ -2,7 +2,7 @@
 
 ## 當前階段
 
-**六個切片全部完成，`sh verify.sh` 全綠（38 個測試）。尚未 commit，等使用者確認。**
+**六個切片全部完成 + Python 2.7/3 跨行程橋接補上並真機驗證過，`sh verify.sh` 全綠（51 個測試）。尚未 commit，等使用者確認。**
 
 已完成：
 - PRD.md / ARCH.md / project_state.md 建立
@@ -25,26 +25,36 @@
 **已修正**：
 1. **Engine Router 在純 ArcMap 機器上必然誤判為「沒有 ArcGIS」**——原本的 `detect_adapter()` 假設自己正跑在裝了對的 arcpy 的那個直譯器裡，但 ArcMap 的 arcpy 只存在於它自帶的 Python 2.7，本專案主體是 Python 3，兩者是不同進程，Python 3 天生 import 不到。改成用 subprocess 探測候選直譯器（`_discover_python_candidates()` 找 `C:\Python27\ArcGIS*\python.exe` 這類路徑），在這台真機上實測 `detect_adapter()` 現在能正確回傳 `'arcpy_legacy'`。
 2. **`confirm_commit` 對已開啟的 `.mxd` 做覆蓋寫入時噴 `WindowsError: 檔案正由另一個程式使用`**——`arcpy.mapping.MapDocument()` 開著的期間會一直鎖住來源檔案，沒有先 `del mxd` 釋放就想 `os.remove()` 同一個路徑，一定失敗。已修正，並在真機上重新驗證 `confirm_commit` 能正確覆蓋原檔且檔案內容真的改變。
-3. **`add_layer` 對不存在的路徑會讓整個 Python 進程卡死**（不是乾淨地丟例外）——已加上 `os.path.exists()` 前置檢查，兩個 Adapter 都補了。
+3. **`add_layer` 對不存在的路徑／原始資料集會讓整個 Python 進程卡死**（不是乾淨地丟例外）——已加上前置檢查，兩個 Adapter 都補了，詳見下方根因說明。
 
 **驗證成功、確認可行**：spec 裡最大的風險點——`arcpy.mapping.MapDocument()` 完全可以不開 ArcMap 視窗、純背景執行（實測 ~8 秒開啟一份範本 `.mxd`），`read_state`／`propose_change`（`export_layout` 動作，真的產出了一份有效 PDF）都在真機上跑通且行為符合 spec（`propose_change` 後原始 `.mxd` 檔案 hash 不變）。
 
-**⚠️ 新發現、尚未解決的風險**：`add_layer` 動作即使給一個**真實存在**的 shapefile（`ArcGlobeData\continent.shp`），呼叫 `arcpy.mapping.AddLayer()` 還是在真機上卡死超過 60 秒（用 `timeout` 強制終止，程序沒有殘留、授權有釋放）。代表「檔案存不存在」不是唯一的卡死成因，`AddLayer` 這個 API 本身在某些條件下（推測跟資料框沒有既定的空間參考系統有關，但沒有再深入根查）會卡住等待一個不會出現的對話框。**這個問題還沒解決**——目前的因應方式只擋掉了「路徑不存在」這一種已知觸發條件，`add_layer` 整體還不能視為在 Legacy Adapter 上可靠。
+**✅ `add_layer` 卡死根因已鎖定並修正（2026-08-20）**：照 Mode D 排錯流程（最小復現→加日誌定位→逐一排除假設→驗證繞法），依序排除「資料本身的問題」（換完全不同的 shapefile一樣卡）、「只是很慢不是死鎖」（等滿 150 秒仍無回應）、「執行環境沒有互動桌面／window station」（用 PowerShell `Start-Process -WindowStyle Normal` 開一個真實可見的視窗還是一樣卡）、「殘留背景程序卡住鎖」（`tasklist` 查無相關程序）。最後定位到：**對「原始資料集」（如 `.shp`）呼叫 `arcpy.mapping.Layer()` 或標準地理處理工具 `arcpy.MakeFeatureLayer_management()` 都會讓進程無限期卡死**——這是這台機器的 ArcGIS Desktop 安裝在「幫原始資料自動產生預設符號」這一步本身壞掉了（推測是樣式快取或渲染元件層級問題），不是我們程式碼邏輯錯誤，也超出程式碼能修的範圍。
+
+**已驗證繞法**：改用**已經包含符號化設定的 `.lyr` 檔案**——`Layer()` 建構（1.1 秒）、`AddLayer()`（0.22 秒）、完整 `propose_change` 流程（8.9 秒）全部正常跑完。已把這個限制收斂進兩個 Adapter 的 API 合約：`add_layer` 的 `data_path` 現在**必須是 `.lyr`／`.lyrx`**，原始資料集會在呼叫 arcpy 之前就被擋下來，不再有卡死風險——這是 v1 對這個動作新增的使用限制（呼叫端要先把資料做成 `.lyr`），不是能力倒退。
+
+## 2026-08-20（同一天，後續）：補上 Python 2.7/3 跨行程橋接，真機端到端驗證通過
+
+新增 `src/arcgis_automation/legacy_bridge_worker.py`（Python 2.7 worker，讀 stdin 的 JSON 指令、呼叫 `ArcMapLegacyAdapter`、結果印到 stdout）+ `src/arcgis_automation/adapters/arcpy_legacy_bridge_adapter.py`（Python 3 端，實作同一個 `GISAdapter` Protocol，內部用 `subprocess.run(..., timeout=60)` 呼叫上面那支 worker）。這是先前 known issue #2 的完整實作，且刻意內建強制逾時（`BridgeTimeoutError`），呼應 `add_layer` 曾經無限期卡死過的教訓——跨行程呼叫不能沒有逾時保底。
+
+**真機端到端驗證**（用這台機器的 `C:\Python27\ArcGIS10.3\python.exe`）：從 Python 3 的 `ArcMapLegacyBridgeAdapter` 呼叫，成功路徑（`read_state`／`propose_change` 走 `.lyr`）跟失敗路徑（未知 action，錯誤正確跨行程傳回，不再讓 worker 整個崩潰）都驗證過。
+
+**過程中抓到並修正第三個真 bug**：worker 端序列化錯誤訊息時，繁體中文 Windows + Python 2.7 這個組合下，`json.loads()` 解析出來的字串一律是 `unicode`，但 `arcpy_legacy_adapter.py` 原本的中文錯誤訊息是 `str`（UTF-8 位元組）字面量，兩者用 `%` 格式化混在一起時 Python 2 會用預設 ascii 編碼去解碼 UTF-8 位元組，直接炸 `UnicodeDecodeError`，蓋掉了原本真正的例外。**根本修法**：在 `arcpy_legacy_adapter.py` 跟 `legacy_bridge_worker.py` 都加上 `from __future__ import unicode_literals`，讓整個檔案的字串常值統一是 unicode，從源頭解決混型問題（另外在 worker 端也保留 `repr()` 當最後一道防線，任何未來還沒踩到的編碼意外都不會讓錯誤回報本身變成新的當機點）。
 
 ## 已知問題
 
 1. **LLM 具體串接未實作**——`llm_client.py` 只有介面，GPT-4V 或 Claude 二選一、API key 管理方式都還沒決定（spec 明講是實作時才決定的事，故意不造假串接）。
-2. **Python 2.7/3 跨行程橋接未實作**——`ArcMapLegacyAdapter` 實際部署時要跑在 Python 2.7，跟 `MCPTools`（Python 3）不同直譯器，需要 subprocess/JSON 橋接，且**這座橋必須內建逾時機制**（見上面新發現的風險，`add_layer` 可能無限期卡住，跨行程呼叫不能沒有 timeout）。
-3. **`add_layer` 在 Legacy Adapter 上有未解的卡死風險**（上面新發現，2026-08-20）——已知會在「路徑不存在」時卡死並已修正防呆，但即使路徑存在也還是卡死過一次，根因未查清楚，v1 如果要用 `add_layer`，必須先在生產環境的呼叫層包上 process-level timeout（不能只靠 Python 內的例外處理，因為問題本身就是「卡住不回應」不是「丟例外」）。
-4. **ArcGIS Pro 的 Integration 測試還沒跑過**——這台機器只有 ArcMap 10.3，沒有 Pro，切片 4（`ArcPyProAdapter`）目前仍只有 Unit 測試（假 arcpy）驗證過，`add_layer` 的同款卡死風險在 Pro 上是否存在也還不知道（已對稱補了同款 `os.path.exists` 防呆，但沒有真機驗證過）。
-5. Python 2.7/Windows 組合下 `confirm_commit` 的原子寫入不是真正原子的（`os.replace()` 在 Python 2 不存在，改用先刪除再 rename，有極短暫空窗），Pro Adapter（Python 3）走真正的 `os.replace()` 沒有這個問題。
+2. **ArcGIS Pro 的 Integration 測試還沒跑過**——這台機器只有 ArcMap 10.3，沒有 Pro，切片 4（`ArcPyProAdapter`）目前仍只有 Unit 測試（假 arcpy）驗證過，`.lyr`-only 這條限制在 Pro 上是保守套用、還沒真機驗證過（Pro 用的是 `arcpy.mp.addDataFromPath`，跟 Legacy 的 `arcpy.mapping.Layer()` 是不同 API，卡死問題不一定存在，也可能有其他問題）。
+3. Python 2.7/Windows 組合下 `confirm_commit` 的原子寫入不是真正原子的（`os.replace()` 在 Python 2 不存在，改用先刪除再 rename，有極短暫空窗），Pro Adapter（Python 3）走真正的 `os.replace()` 沒有這個問題。
+4. **這台機器的 ArcGIS Desktop 安裝本身有問題**（不是本專案的問題，但會持續影響這台機器上能測什麼）——原始資料集的預設符號渲染會卡死，值得使用者找時間修復安裝（修復安裝、檢查防毒軟體攔截、檢查樣式快取），修好之後 `.lyr`-only 這條限制理論上可以再評估要不要放寬。
+5. **跨行程橋接還沒接進 `MCPTools`／`RequirementIntake` 的組裝流程**——`ArcMapLegacyBridgeAdapter` 已經做好且驗證過，但目前沒有任何「組裝根」（composition root／CLI 入口）把它跟 `ADAPTER_ARCPY_LEGACY` 這個 key 接起來塞進 `MCPTools(adapters={...})`，v1 spec 本來就沒規劃 CLI 入口這塊，這是之後要另外補的。
 
 ## 下一步
 
-- **優先**：查清楚 `add_layer` 卡死的真正根因（懷疑跟資料框空間參考系統有關），或者先不管根因、直接在跨行程橋接層加上強制 timeout 當保底（已知問題 #2、#3 一起解）
-- 找一台有 ArcGIS Pro 授權的機器跑切片 4 的 Integration 測試，同時驗證 `add_layer` 在 Pro 上會不會有一樣的卡死問題
 - 決定 LLM 廠商（GPT-4V vs Claude）跟 API key 管理方式，補上 `llm_client.py` 的具體實作
-- 補上 Python 2.7/3 跨行程橋接的設計（已知問題 #2），設計時把 timeout 機制當成一開始就要有的必要條件，不是事後補丁
+- 找一台有 ArcGIS Pro 授權的機器跑切片 4 的 Integration 測試，同時驗證 `.lyr`-only 限制在 Pro 上是否真的必要
+- 設計組裝根／CLI 入口，把 `ArcMapLegacyBridgeAdapter`（Legacy 機器用）跟 `ArcPyProAdapter`（Pro 機器用）依 `engine_router.detect_adapter()` 的結果接進 `MCPTools`（已知問題 #5）
+- 找時間修復這台機器的 ArcGIS Desktop 安裝（已知問題 #4），修好後重新評估 `.lyr`-only 限制要不要放寬
 
 ---
 

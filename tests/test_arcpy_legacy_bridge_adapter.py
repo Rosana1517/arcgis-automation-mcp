@@ -1,0 +1,118 @@
+"""補上已知問題 #2：Python 2.7/3 跨行程橋接。
+
+用 mock 掉 subprocess.run 測橋接邏輯本身（JSON 組裝/解析、逾時處理、錯誤轉換）；
+真正對著 python27.exe + 真實 ArcMap 的端到端驗證是另外手動跑的（見 project_state.md），
+不放進這份會在任何機器上跑的自動化測試裡。
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from unittest import mock
+
+import pytest
+
+from arcgis_automation.adapters.arcpy_legacy_bridge_adapter import (
+    ArcMapLegacyBridgeAdapter,
+    BridgeError,
+    BridgeTimeoutError,
+)
+
+
+def _fake_completed(stdout: str, stderr: str = "") -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(args=["fake"], returncode=0, stdout=stdout, stderr=stderr)
+
+
+def test_read_state_parses_ok_response():
+    ok_response = json.dumps({"ok": True, "result": {"layers": ["roads"]}})
+    with mock.patch(
+        "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
+        return_value=_fake_completed(ok_response),
+    ) as run:
+        adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
+        result = adapter.read_state("C:\\proj\\a.mxd")
+
+    assert result == {"layers": ["roads"]}
+    # 呼叫端要傳正確的 method/project_path 給 worker
+    sent_request = json.loads(run.call_args.kwargs["input"])
+    assert sent_request == {"method": "read_state", "project_path": "C:\\proj\\a.mxd"}
+
+
+def test_propose_change_sends_all_params_and_uses_configured_timeout():
+    ok_response = json.dumps({"ok": True, "result": {"diff_summary": "x"}})
+    with mock.patch(
+        "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
+        return_value=_fake_completed(ok_response),
+    ) as run:
+        adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe", timeout_seconds=15)
+        adapter.propose_change("C:\\proj\\a.mxd", {"action": "export_layout"}, "C:\\tmp\\p.png")
+
+    sent_request = json.loads(run.call_args.kwargs["input"])
+    assert sent_request == {
+        "method": "propose_change",
+        "project_path": "C:\\proj\\a.mxd",
+        "change_spec": {"action": "export_layout"},
+        "preview_path": "C:\\tmp\\p.png",
+    }
+    assert run.call_args.kwargs["timeout"] == 15
+
+
+def test_worker_error_response_raises_bridge_error_with_original_type_and_message():
+    error_response = json.dumps(
+        {
+            "ok": False,
+            "error_type": "IOError",
+            "error_message": "data_path 不存在",
+            "traceback": "...",
+        }
+    )
+    with mock.patch(
+        "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
+        return_value=_fake_completed(error_response),
+    ):
+        adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
+        with pytest.raises(BridgeError, match="IOError"):
+            adapter.confirm_commit("C:\\proj\\a.mxd", {"action": "add_layer"})
+
+
+def test_subprocess_timeout_raises_bridge_timeout_error_not_a_silent_failure():
+    """2026-08-20 實測背景：add_layer 曾在真機上無限期卡死過，跨行程呼叫的逾時
+    不能被靜默吞掉或當成一般失敗，要是專屬的例外型別，讓呼叫端知道狀態不確定。"""
+    with mock.patch(
+        "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
+        side_effect=subprocess.TimeoutExpired(cmd="fake", timeout=60),
+    ):
+        adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
+        with pytest.raises(BridgeTimeoutError):
+            adapter.read_state("C:\\proj\\a.mxd")
+
+
+def test_empty_stdout_raises_bridge_error_instead_of_crashing_on_json_parse():
+    with mock.patch(
+        "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
+        return_value=_fake_completed("", stderr="python27 crashed somehow"),
+    ):
+        adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
+        with pytest.raises(BridgeError, match="沒有輸出"):
+            adapter.read_state("C:\\proj\\a.mxd")
+
+
+def test_only_last_stdout_line_is_parsed_as_json_noise_before_it_is_ignored():
+    """arcpy 有時會在 stdout 印警告雜訊；只有最後一行是要解析的 JSON。"""
+    noisy_output = "some deprecation warning\nanother noisy line\n" + json.dumps(
+        {"ok": True, "result": {"layers": []}}
+    )
+    with mock.patch(
+        "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
+        return_value=_fake_completed(noisy_output),
+    ):
+        adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
+        result = adapter.read_state("C:\\proj\\a.mxd")
+
+    assert result == {"layers": []}
+
+
+def test_worker_env_sets_pythonpath_to_src_dir():
+    adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
+    env = adapter._worker_env()
+    assert env["PYTHONPATH"].endswith("src")

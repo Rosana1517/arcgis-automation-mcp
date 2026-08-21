@@ -1,0 +1,74 @@
+# -*- coding: utf-8 -*-
+"""Python 2.7 worker：讀 stdin 的 JSON 指令，呼叫 ArcMapLegacyAdapter，結果印到 stdout。
+
+補上已知問題 #2（Python 2.7/3 跨行程橋接）。這支腳本本身要放在 Python 2.7
+（ArcMap 內建環境）下執行，由 Python 3 那邊的 ArcMapLegacyBridgeAdapter 用 subprocess
+呼叫。輸入輸出都走 JSON，不依賴任何 Python 3 專屬語法（跟 arcpy_legacy_adapter.py
+同樣要求 Python 2/3 相容）。
+
+輸出只有最後一行是給呼叫端解析的 JSON——中間如果 arcpy 印了任何雜訊到 stdout，
+呼叫端只取最後一行，不會被污染。
+"""
+from __future__ import print_function
+from __future__ import unicode_literals
+
+import json
+import sys
+import traceback
+
+from arcgis_automation.adapters.arcpy_legacy_adapter import ArcMapLegacyAdapter
+
+
+def _safe_repr(exc):
+    """2026-08-20 實測抓到：繁體中文 Windows 上，str(exc)／traceback.format_exc()
+    對含中文的例外訊息會在好幾個不同地方觸發隱式 ascii/utf-8 編碼轉換失敗（試過
+    好幾種手動解碼方式都在不同位置炸開，判斷是 Python 2 + 中文 Windows 這個組合
+    本身的坑，不值得繼續在這裡深究）。改用 repr()——Python 2 的 repr() 對 str 物件
+    保證只輸出 ASCII（非 ASCII 位元組會被跳脫成 \\xXX），犧牲錯誤訊息的中文可讀性，
+    換取「一定能序列化成功」這個更重要的保證，不讓錯誤回報這一步本身變成新的當機點。
+    """
+    try:
+        return repr(exc)
+    except Exception:  # 連 repr 都失敗的極端情況，保底用最陽春的表示法
+        return "{0}(unrepresentable)".format(type(exc).__name__)
+
+
+def _handle(request):
+    method = request["method"]
+    adapter = ArcMapLegacyAdapter()
+
+    if method == "read_state":
+        return adapter.read_state(request["project_path"])
+    if method == "propose_change":
+        return adapter.propose_change(
+            request["project_path"], request["change_spec"], request["preview_path"]
+        )
+    if method == "confirm_commit":
+        return adapter.confirm_commit(request["project_path"], request["change_spec"])
+    raise ValueError("unknown method: %s" % method)
+
+
+def main():
+    request = json.loads(sys.stdin.read())
+    try:
+        result = _handle(request)
+        print(json.dumps({"ok": True, "result": result}))
+    except Exception as exc:
+        try:
+            tb = repr(traceback.format_exc())
+        except Exception:
+            tb = "(traceback unrepresentable)"
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error_type": type(exc).__name__,
+                    "error_message": _safe_repr(exc),
+                    "traceback": tb,
+                }
+            )
+        )
+
+
+if __name__ == "__main__":
+    main()

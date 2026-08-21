@@ -94,8 +94,8 @@ def test_unsupported_action_raises():
 def test_add_layer_calls_add_data_from_path(tmp_path):
     fake_arcpy, project, active_map, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
-    data_path = tmp_path / "parcels.shp"
-    data_path.write_bytes(b"fake shapefile")
+    data_path = tmp_path / "parcels.lyr"
+    data_path.write_bytes(b"fake lyr file")
 
     adapter.propose_change(
         "C:\\proj\\a.aprx",
@@ -115,9 +115,27 @@ def test_add_layer_with_nonexistent_path_raises_instead_of_calling_arcpy(tmp_pat
     with pytest.raises(FileNotFoundError):
         adapter.propose_change(
             "C:\\proj\\a.aprx",
-            {"action": "add_layer", "data_path": str(tmp_path / "does-not-exist.shp")},
+            {"action": "add_layer", "data_path": str(tmp_path / "does-not-exist.lyr")},
             str(tmp_path / "p.png"),
         )
+
+
+def test_add_layer_with_raw_dataset_path_rejected(tmp_path):
+    """2026-08-20 根查確認：原始資料集（如 .shp）觸發自動符號化會讓進程卡死，
+    只接受已符號化的 .lyr/.lyrx，這條規則要在呼叫 arcpy 之前就擋下來。"""
+    fake_arcpy, project, active_map, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+    raw_shp = tmp_path / "roads.shp"
+    raw_shp.write_bytes(b"fake shapefile")
+
+    with pytest.raises(ValueError):
+        adapter.propose_change(
+            "C:\\proj\\a.aprx",
+            {"action": "add_layer", "data_path": str(raw_shp)},
+            str(tmp_path / "p.png"),
+        )
+
+    active_map.addDataFromPath.assert_not_called()
 
     active_map.addDataFromPath.assert_not_called()
 

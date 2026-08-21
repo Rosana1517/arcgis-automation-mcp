@@ -9,9 +9,15 @@ pythonpath = ["src"]
 
 [tool.ruff]
 line-length = 100
-exclude = ["src/arcgis_automation/adapters/arcpy_legacy_adapter.py"]
+exclude = [
+    "src/arcgis_automation/adapters/arcpy_legacy_adapter.py",
+    "src/arcgis_automation/legacy_bridge_worker.py",
+]
 
 [tool.mypy]
 files = ["src"]
-exclude = ["src/arcgis_automation/adapters/arcpy_legacy_adapter.py"]
+exclude = [
+    "src/arcgis_automation/adapters/arcpy_legacy_adapter.py",
+    "src/arcgis_automation/legacy_bridge_worker.py",
+]
 ignore_missing_imports = true

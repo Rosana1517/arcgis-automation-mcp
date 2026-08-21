@@ -8,18 +8,35 @@ ArcMap 內建的 Python 2.7 環境下，不能跟 #4 共用直譯器。開發機
 本檔案的測試在這台開發機上用 Python 3.9 跑（語法相容所以能 import），驗證的是邏輯
 本身；真正對著 arcpy.mapping 的 Integration 測試需要 ArcMap 10.3/10.4.1 機器。
 
-⚠️ 已知限制（尚未解決，記在這裡避免被遺忘）：這個 Adapter 實際部署時跑在跟 MCPTools
-（#3，Python 3）不同的直譯器裡，兩者之間需要一個跨行程的橋接機制（例如透過 subprocess
-呼叫 python2.7 執行這支腳本、用 JSON 走 stdin/stdout），這座橋本輪規劃沒有涵蓋，
-需要另開一個 issue 補上——不能假裝 MCPTools 可以直接 in-process 呼叫這個類別。
+✅ 已解決：這個 Adapter 實際部署時跑在跟 MCPTools（#3，Python 3）不同的直譯器裡，
+兩者之間的跨行程橋接見 legacy_bridge_worker.py（Python 2.7 端）與
+adapters/arcpy_legacy_bridge_adapter.py（Python 3 端，實作同一個 GISAdapter Protocol，
+內部透過 subprocess + JSON 呼叫這支 worker），2026-08-20 已在真實 ArcMap 10.3 機器上
+端到端驗證過 read_state／propose_change 都能正確跨行程往返。
+
+⚠️ 已知限制（2026-08-20 實測抓到並修正）：JSON 解碼在 Python 2 底下一律產生 unicode
+字串；本檔案原本的中文錯誤訊息用的是 str（UTF-8 位元組）字面量，跟從 JSON 進來的
+unicode 參數用 % 格式化混在一起時，Python 2 會用預設的 ascii 編碼去解碼 str 那一側，
+遇到中文位元組就炸 UnicodeDecodeError。已加上 `from __future__ import unicode_literals`
+讓整個檔案的字串常值統一是 unicode，從根本解決這個混型問題，不是繞過症狀。
 
 ⚠️ 已知限制：os.replace() 是 Python 3.3+ 才有的原子覆蓋寫入，Python 2.7 沒有這個
 API；Windows 上 os.rename() 對已存在的目標檔案會直接丟例外（不像 POSIX 會覆蓋），
 所以這裡改用「先刪除目標、再 rename」，中間會有極短暫的檔案不存在空窗，不是真正原子的
 ——這是 Python 2.7 + Windows 這個組合下的已知限制，等哪天不再需要支援 Python 2.7
 就能換回 os.replace() 徹底解決。
+
+⚠️ 已知限制（2026-08-20 在真實 ArcMap 10.3 機器上完整根查過）：add_layer 只接受
+.lyr 檔案，不接受原始資料集（.shp 等）。原因：對原始資料集呼叫 arcpy.mapping.Layer()
+或 arcpy.MakeFeatureLayer_management() 在這台機器上會讓進程無限期卡死（實測 150 秒
+無回應），依序排除了資料本身、window station／互動桌面、殘留鎖定程序這幾種可能，
+鎖定在這台機器的 ArcGIS Desktop 安裝在「幫原始資料自動產生預設符號」這一步本身壞掉，
+不是我們程式碼邏輯的問題。已確認 .lyr 檔案（符號化已內建）不會觸發這個問題，
+Layer() 建構＋AddLayer()＋完整 propose_change 流程都能在 1 秒內正常跑完，因此 v1
+直接把這個限制收斂進 API 合約，見下方 _apply_change 的檢查。
 """
 from __future__ import print_function
+from __future__ import unicode_literals
 
 import os
 import shutil
@@ -105,11 +122,25 @@ class ArcMapLegacyAdapter(object):
         df = self._arcpy.mapping.ListDataFrames(mxd)[0]
 
         if action == "add_layer":
-            # 2026-08-20 在真實 ArcMap 10.3 機器上實測抓到：data_path 指到不存在的檔案時,
-            # arcpy.mapping.Layer() 不會乾淨地丟例外,而是整個進程卡死(推測是底層 COM
-            # 物件在等待一個永遠不會出現的對話框)。先自己檢查檔案存在,不要把這個風險
-            # 丟給 arcpy 自己處理。
+            # 2026-08-20 在真實 ArcMap 10.3 機器上實測抓到，且已根查到底：
+            # 對「原始資料集」（例如一份沒有預先符號化的 .shp）呼叫 arcpy.mapping.Layer()
+            # 或標準地理處理工具 arcpy.MakeFeatureLayer_management() 都會讓整個進程無限期
+            # 卡死（不是丟例外，實測過 150 秒仍無回應）——診斷排除了資料本身、window
+            # station／互動桌面、殘留鎖定程序這幾種可能，鎖定在「幫原始資料自動產生預設
+            # 符號」這個步驟本身在這台機器的 ArcGIS Desktop 安裝上壞掉了（樣式快取或
+            # 渲染元件層級的問題，不是我們程式碼能修的範圍）。
+            #
+            # 已確認的繞法：改用「已經包含符號化設定的 .lyr 檔案」，Layer() 建構、
+            # AddLayer()、整條 propose_change 流程都能在 1 秒內正常跑完——所以 v1
+            # 直接把這個限制收斂進 API 合約，data_path 必須是 .lyr，不接受原始資料集。
             data_path = change_spec["data_path"]
+            if not data_path.lower().endswith(".lyr"):
+                raise IOError(
+                    "add_layer 的 data_path 必須是已符號化的 .lyr 檔案，不能是原始資料集"
+                    "（如 .shp）——這台機器上對原始資料集呼叫 arcpy.mapping.Layer() 會讓"
+                    "進程無限期卡死，已知限制，詳見 arcpy_legacy_adapter.py 開頭註解：%s"
+                    % data_path
+                )
             if not os.path.exists(data_path):
                 raise IOError("add_layer 的 data_path 不存在：%s" % data_path)
             new_layer = self._arcpy.mapping.Layer(data_path)

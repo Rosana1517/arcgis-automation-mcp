@@ -81,10 +81,18 @@ class ArcPyProAdapter:
         active_map = project.listMaps()[0]
 
         if action == "add_layer":
-            # 見 arcpy_legacy_adapter.py 的同款檢查：arcpy.mapping.Layer() 在 ArcMap
-            # 上對不存在的路徑會整個進程卡死（2026-08-20 實測）。這裡先自己檢查存在，
-            # 不確定 arcpy.mp.addDataFromPath 對壞路徑的行為是否一樣安全，同樣防禦。
+            # 2026-08-20 在真實 ArcMap 10.3 機器上根查到：對原始資料集（如 .shp）觸發
+            # 「自動產生預設符號」這個步驟會讓進程無限期卡死，改用已符號化的 .lyr/.lyrx
+            # 檔案能穩定跑通（詳見 arcpy_legacy_adapter.py 的完整診斷記錄）。這台機器沒
+            # 有 ArcGIS Pro，還沒驗證 arcpy.mp.addDataFromPath 是否有同樣問題，但為求
+            # 一致與保守，先套用同一條限制，等有 Pro 機器時再驗證能不能放寬。
             data_path = change_spec["data_path"]
+            if not data_path.lower().endswith((".lyr", ".lyrx")):
+                raise ValueError(
+                    f"add_layer 的 data_path 必須是已符號化的 .lyr/.lyrx 檔案，不能是"
+                    f"原始資料集——ArcMap Legacy 上已確認原始資料集會讓進程卡死，Pro 上"
+                    f"尚未驗證但保守套用同一限制：{data_path}"
+                )
             if not os.path.exists(data_path):
                 raise FileNotFoundError(f"add_layer 的 data_path 不存在：{data_path}")
             active_map.addDataFromPath(data_path)
