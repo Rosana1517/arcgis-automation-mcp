@@ -76,6 +76,29 @@ def test_raises_when_only_unlicensed_candidate_found():
             engine_router.detect_adapter(python_candidates=candidates)
 
 
+def test_detect_environment_returns_matched_python_exe_alongside_adapter_type():
+    """組裝根（composition_root）需要知道『是哪一個候選直譯器』才能組出 Legacy
+    橋接 Adapter，不能只有 adapter_used 字串——這是 detect_environment() 存在的理由。"""
+    candidates = ["C:\\fake\\arcgispro-py3\\python.exe", "C:\\fake\\ArcGIS10.3\\python.exe"]
+    with mock.patch(
+        "arcgis_automation.engine_router.subprocess.run",
+        side_effect=_fake_run({candidates[1]: "LEGACY\n"}),
+    ):
+        env = engine_router.detect_environment(python_candidates=candidates)
+
+    assert env.adapter_used == ADAPTER_ARCPY_LEGACY
+    assert env.python_exe == candidates[1]
+
+
+def test_detect_adapter_stays_a_thin_wrapper_over_detect_environment():
+    candidates = ["C:\\fake\\ArcGIS10.3\\python.exe"]
+    with mock.patch(
+        "arcgis_automation.engine_router.subprocess.run",
+        side_effect=_fake_run({candidates[0]: "PRO\n"}),
+    ):
+        assert engine_router.detect_adapter(python_candidates=candidates) == ADAPTER_ARCPY_PRO
+
+
 def test_default_candidates_are_discovered_without_explicit_argument():
     """不傳 python_candidates 時,要自己去找候選路徑,不是硬性要求呼叫端知道路徑在哪。"""
     with mock.patch(

@@ -2,7 +2,7 @@
 
 ## 當前階段
 
-**六個切片全部完成 + Python 2.7/3 跨行程橋接補上並真機驗證過，`sh verify.sh` 全綠（51 個測試）。尚未 commit，等使用者確認。**
+**六個切片全部完成 + Python 2.7/3 跨行程橋接 + 組裝根，全部真機驗證過，`sh verify.sh` 全綠（57 個測試）。尚未 commit，等使用者確認。**
 
 已完成：
 - PRD.md / ARCH.md / project_state.md 建立
@@ -41,18 +41,24 @@
 
 **過程中抓到並修正第三個真 bug**：worker 端序列化錯誤訊息時，繁體中文 Windows + Python 2.7 這個組合下，`json.loads()` 解析出來的字串一律是 `unicode`，但 `arcpy_legacy_adapter.py` 原本的中文錯誤訊息是 `str`（UTF-8 位元組）字面量，兩者用 `%` 格式化混在一起時 Python 2 會用預設 ascii 編碼去解碼 UTF-8 位元組，直接炸 `UnicodeDecodeError`，蓋掉了原本真正的例外。**根本修法**：在 `arcpy_legacy_adapter.py` 跟 `legacy_bridge_worker.py` 都加上 `from __future__ import unicode_literals`，讓整個檔案的字串常值統一是 unicode，從源頭解決混型問題（另外在 worker 端也保留 `repr()` 當最後一道防線，任何未來還沒踩到的編碼意外都不會讓錯誤回報本身變成新的當機點）。
 
+## 2026-08-20（同一天，再後續）：組裝根補上，`build_mcp_tools()` 真機端到端跑通
+
+新增 `src/arcgis_automation/composition_root.py`（`build_mcp_tools()`）+ `engine_router.py` 新增 `detect_environment()`（回傳 `DetectedEnvironment(adapter_used, python_exe)`，`detect_adapter()` 改成薄包裝，行為不變）。這是已知問題 #5 的完整實作。
+
+**真機端到端驗證，完全不 mock 任何東西**：`build_mcp_tools()` 自動偵測出這台機器是 `arcpy_legacy`、自動組出 `ArcMapLegacyBridgeAdapter(python27_exe=...)`，整條 `create_job → read_state → propose_change → confirm_commit` 鏈路對著真實 `.mxd` 跑通，job revision 正確累積。這是 v1 主線（不含還沒接 LLM 的需求輸入層）第一次完整端到端跑通。
+
 ## 已知問題
 
-1. **LLM 具體串接未實作**——`llm_client.py` 只有介面，GPT-4V 或 Claude 二選一、API key 管理方式都還沒決定（spec 明講是實作時才決定的事，故意不造假串接）。
-2. **ArcGIS Pro 的 Integration 測試還沒跑過**——這台機器只有 ArcMap 10.3，沒有 Pro，切片 4（`ArcPyProAdapter`）目前仍只有 Unit 測試（假 arcpy）驗證過，`.lyr`-only 這條限制在 Pro 上是保守套用、還沒真機驗證過（Pro 用的是 `arcpy.mp.addDataFromPath`，跟 Legacy 的 `arcpy.mapping.Layer()` 是不同 API，卡死問題不一定存在，也可能有其他問題）。
-3. Python 2.7/Windows 組合下 `confirm_commit` 的原子寫入不是真正原子的（`os.replace()` 在 Python 2 不存在，改用先刪除再 rename，有極短暫空窗），Pro Adapter（Python 3）走真正的 `os.replace()` 沒有這個問題。
-4. **這台機器的 ArcGIS Desktop 安裝本身有問題**（不是本專案的問題，但會持續影響這台機器上能測什麼）——原始資料集的預設符號渲染會卡死，值得使用者找時間修復安裝（修復安裝、檢查防毒軟體攔截、檢查樣式快取），修好之後 `.lyr`-only 這條限制理論上可以再評估要不要放寬。
-5. **跨行程橋接還沒接進 `MCPTools`／`RequirementIntake` 的組裝流程**——`ArcMapLegacyBridgeAdapter` 已經做好且驗證過，但目前沒有任何「組裝根」（composition root／CLI 入口）把它跟 `ADAPTER_ARCPY_LEGACY` 這個 key 接起來塞進 `MCPTools(adapters={...})`，v1 spec 本來就沒規劃 CLI 入口這塊，這是之後要另外補的。
+1. **LLM 具體串接未實作**——`llm_client.py` 只有介面，GPT-4V 或 Claude 二選一、API key 管理方式都還沒決定（spec 明講是實作時才決定的事，故意不造假串接）。`requirement_intake.py` 也還沒串進 `composition_root.py`（同樣卡在這個未決定的廠商選擇上）。
+2. **ArcGIS Pro 的 Integration 測試還沒跑過**——這台機器只有 ArcMap 10.3，沒有 Pro，切片 4（`ArcPyProAdapter`）目前仍只有 Unit 測試（假 arcpy）驗證過，`.lyr`-only 這條限制在 Pro 上是保守套用、還沒真機驗證過。
+3. **`composition_root.py` 對 Pro 路徑的假設還沒驗證過**——`ArcPyProAdapter()` 假設呼叫進程本身 import 得到 `arcpy.mp`，但 ArcGIS Pro 的 arcpy 是它自己的內嵌 Python 3 環境（`arcgispro-py3`），理論上可能跟 Legacy Adapter 當初一樣碰到跨行程問題，這台機器沒有 Pro 無法實測，先照 v1 spec 原本假設走。
+4. Python 2.7/Windows 組合下 `confirm_commit` 的原子寫入不是真正原子的（`os.replace()` 在 Python 2 不存在，改用先刪除再 rename，有極短暫空窗），Pro Adapter（Python 3）走真正的 `os.replace()` 沒有這個問題。
+5. **這台機器的 ArcGIS Desktop 安裝本身有問題**（不是本專案的問題，但會持續影響這台機器上能測什麼）——原始資料集的預設符號渲染會卡死，值得使用者找時間修復安裝，修好之後 `.lyr`-only 這條限制理論上可以再評估要不要放寬。
 
 ## 下一步
 
-- 決定 LLM 廠商（GPT-4V vs Claude）跟 API key 管理方式，補上 `llm_client.py` 的具體實作
-- 找一台有 ArcGIS Pro 授權的機器跑切片 4 的 Integration 測試，同時驗證 `.lyr`-only 限制在 Pro 上是否真的必要
+- 決定 LLM 廠商（GPT-4V vs Claude）跟 API key 管理方式，補上 `llm_client.py` 的具體實作，並把 `requirement_intake.py` 接進 `composition_root.py`
+- 找一台有 ArcGIS Pro 授權的機器跑切片 4 的 Integration 測試，同時驗證 `composition_root.py` 對 Pro 路徑的假設（已知問題 #3）跟 `.lyr`-only 限制是否真的必要
 - 設計組裝根／CLI 入口，把 `ArcMapLegacyBridgeAdapter`（Legacy 機器用）跟 `ArcPyProAdapter`（Pro 機器用）依 `engine_router.detect_adapter()` 的結果接進 `MCPTools`（已知問題 #5）
 - 找時間修復這台機器的 ArcGIS Desktop 安裝（已知問題 #4），修好後重新評估 `.lyr`-only 限制要不要放寬
 
@@ -68,6 +74,8 @@
 | 4 | ArcPy Adapter（Pro） | 連線積木 | `src/arcgis_automation/adapters/arcpy_pro_adapter.py`, `tests/test_arcpy_pro_adapter.py` | ✅ |
 | 5 | Legacy ArcMap Adapter | 連線積木 | `src/arcgis_automation/adapters/arcpy_legacy_adapter.py`, `tests/test_arcpy_legacy_adapter.py` | ✅ |
 | 6 | 需求輸入層 | AI 積木 | `src/arcgis_automation/requirement_intake.py`, `tests/test_requirement_intake.py` | ✅ |
+| 7 | Python 2.7/3 跨行程橋接（原 known issue #2） | 連線積木 | `src/arcgis_automation/legacy_bridge_worker.py`, `src/arcgis_automation/adapters/arcpy_legacy_bridge_adapter.py`, `tests/test_arcpy_legacy_bridge_adapter.py` | ✅ |
+| 8 | 組裝根（原 known issue #5） | 邏輯積木 | `src/arcgis_automation/composition_root.py`, `tests/test_composition_root.py` | ✅ |
 
 ---
 

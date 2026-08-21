@@ -12,9 +12,17 @@ from __future__ import annotations
 
 import glob
 import subprocess
-from typing import Iterable
+from typing import Iterable, NamedTuple
 
 from arcgis_automation.jobs_store import ADAPTER_ARCPY_LEGACY, ADAPTER_ARCPY_PRO
+
+
+class DetectedEnvironment(NamedTuple):
+    """detect_environment() 的回傳值：不只要知道 adapter_used，組裝根（composition_root）
+    組出 Legacy 橋接 Adapter 時還需要知道『是哪一個候選直譯器』回報的，不能只有字串。"""
+
+    adapter_used: str
+    python_exe: str
 
 # 常見安裝路徑的萬用字元樣式；ArcMap 版本號會變（10.3/10.4.1/...），用萬用字元涵蓋。
 _PRO_PYTHON_GLOBS = [
@@ -72,8 +80,8 @@ def _probe(python_exe: str) -> str | None:
     return output if output in {"PRO", "LEGACY", "UNLICENSED"} else None
 
 
-def detect_adapter(python_candidates: Iterable[str] | None = None) -> str:
-    """回傳這台機器應該使用的 adapter_used 值。
+def detect_environment(python_candidates: Iterable[str] | None = None) -> DetectedEnvironment:
+    """偵測這台機器應該使用的 adapter，連同回報結果的那個直譯器路徑一起回傳。
 
     依序探測候選直譯器（預設用 _discover_python_candidates() 找），
     第一個回報 PRO 或 LEGACY 的就採用；如果全部候選都探測不到但有看到
@@ -85,12 +93,18 @@ def detect_adapter(python_candidates: Iterable[str] | None = None) -> str:
     for python_exe in candidates:
         result = _probe(python_exe)
         if result == "PRO":
-            return ADAPTER_ARCPY_PRO
+            return DetectedEnvironment(ADAPTER_ARCPY_PRO, python_exe)
         if result == "LEGACY":
-            return ADAPTER_ARCPY_LEGACY
+            return DetectedEnvironment(ADAPTER_ARCPY_LEGACY, python_exe)
         if result == "UNLICENSED":
             saw_unlicensed = True
 
     if saw_unlicensed:
         raise AdapterNotFoundError("此機器偵測到 ArcGIS 安裝，但授權無效（ProductInfo 回傳 NotLicensed）。")
     raise AdapterNotFoundError("此機器找不到任何可用的 ArcGIS Pro 或 ArcMap 安裝。")
+
+
+def detect_adapter(python_candidates: Iterable[str] | None = None) -> str:
+    """回傳這台機器應該使用的 adapter_used 值。是 detect_environment() 的薄包裝，
+    給只需要字串、不需要直譯器路徑的呼叫端用（例如 requirement_intake.py）。"""
+    return detect_environment(python_candidates).adapter_used
