@@ -1,0 +1,178 @@
+"""OpenAI-compatible chat/completions 端點的 LLMClient 實作。
+
+spec: arcgis-automation-v1-spec.md Child Issue #6，補上已知問題 #1（LLM 具體串接未實作）。
+
+⚠️ 廠商選擇：不是 GPT-4V 也不是 Claude 官方 API，而是使用者提供的一個
+OpenAI-compatible 第三方端點（agnes-2.0-flash，走標準 /v1/chat/completions 格式）。
+LLMClient 是廠商無關的 Protocol（見 llm_client.py），這支實作只是眾多可能實作之一——
+換供應商只要再寫一個實作同一個 Protocol 的類別插進來，requirement_intake.py 不用改。
+"""
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+from pathlib import Path
+from typing import Any
+from urllib import error, request
+
+_ANALYZE_SYSTEM_PROMPT = (
+    "你是 GIS 專案需求分析助手。使用者會用文字描述、或提供一張範例地圖圖片，"
+    "說明想要製作的地圖。請把需求轉成結構化 JSON，至少包含 layers_needed"
+    '（字串陣列，需要哪些圖層）跟 scale（字串，比例尺，例如 "1:5000"）。'
+    "只回傳 JSON 本身，不要任何其他文字或 markdown 標記。"
+)
+
+_TRANSLATE_SYSTEM_PROMPT = (
+    "你是 GIS 地圖編輯助手。使用者會用自然語言描述想對目前地圖做的續改，"
+    "你會拿到目前專案狀態（JSON）。請把續改指令轉成可直接執行的 change_spec JSON，"
+    "至少包含 action（字串，如 set_symbology / set_label / add_layer / export_layout）。"
+    "只回傳 JSON 本身，不要任何其他文字或 markdown 標記。"
+)
+
+_PLAN_SYSTEM_PROMPT = (
+    "你是 GIS 操作規劃助手。使用者會給你一份結構化的地圖需求 spec（layers_needed、scale 等）"
+    "跟目前專案狀態（現有圖層、資料框），請規劃一串依序可執行的 ArcGIS 操作步驟。"
+    "每個步驟是一個 change_spec 物件，action 欄位必須是以下四種之一："
+    "add_layer / set_symbology / set_label / export_layout。"
+    "四種 action 各自要求的欄位【一律放在物件最外層，不要包在 params 底下】："
+    "add_layer 需要 layer（字串）跟 data_path（字串，且必須是已符號化的 .lyr 或 .lyrx 檔案，"
+    "不能是原始資料集如 .shp——對原始資料集呼叫符號化會讓 ArcMap 卡死，這是已知限制）；"
+    "set_symbology 需要 layer 跟 params（物件，內含 symbology_layer_file 欄位）；"
+    "set_label 需要 layer 跟 params（物件）；"
+    "export_layout 只需要 output_path（字串，直接放在物件最外層，不要包在 params 裡）。"
+    "範例（僅供格式參考，不代表真實內容）：\n"
+    '{"operations": ['
+    '{"action": "add_layer", "layer": "roads", "data_path": "C:\\\\data\\\\roads.lyr"}, '
+    '{"action": "export_layout", "output_path": "C:\\\\output\\\\map.pdf"}'
+    "]}\n"
+    "如果目前專案狀態沒有現成的 .lyr/.lyrx 檔案可用、需求也沒指定，"
+    "不要編造不存在的檔案路徑去規劃 add_layer 步驟——只規劃真正能達成需求且不需要"
+    "捏造資料的步驟（例如純粹匯出目前畫面就用 export_layout）。"
+    '只回傳一個 JSON 物件，格式為 {"operations": [...]}，不要任何其他文字或 markdown 標記。'
+)
+
+
+class LLMRequestError(Exception):
+    """呼叫 LLM API 失敗（網路錯誤、非 2xx 回應、回應格式不是 chat/completions 形狀）。"""
+
+
+class LLMResponseParseError(Exception):
+    """LLM 回應內容不是預期的合法 JSON 物件，帶上原始內容方便除錯。"""
+
+
+class OpenAICompatibleClient:
+    """走標準 OpenAI /v1/chat/completions 協定的通用 LLM 客戶端。
+
+    只依賴標準函式庫（urllib），不新增第三方 HTTP 依賴——這個專案目前零第三方套件，
+    一個 HTTP client 不值得為它破例。
+    """
+
+    def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 60.0) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        self._model = model
+        self._timeout = timeout
+
+    def analyze_requirement(
+        self, text_input: str | None, reference_image_path: str | None
+    ) -> dict[str, Any]:
+        content: list[dict[str, Any]] = []
+        if text_input is not None:
+            content.append({"type": "text", "text": text_input})
+        if reference_image_path is not None:
+            content.append(
+                {"type": "image_url", "image_url": {"url": _image_data_url(reference_image_path)}}
+            )
+
+        return self._chat_json(_ANALYZE_SYSTEM_PROMPT, content)
+
+    def translate_revision(self, instruction: str, current_state: dict[str, Any]) -> dict[str, Any]:
+        user_text = (
+            f"目前專案狀態：\n{json.dumps(current_state, ensure_ascii=False)}\n\n"
+            f"續改指令：{instruction}"
+        )
+        return self._chat_json(_TRANSLATE_SYSTEM_PROMPT, user_text)
+
+    def plan_operations(
+        self, requirement_spec: dict[str, Any], current_state: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        user_text = (
+            f"需求 spec：\n{json.dumps(requirement_spec, ensure_ascii=False)}\n\n"
+            f"目前專案狀態：\n{json.dumps(current_state, ensure_ascii=False)}"
+        )
+        result = self._chat_json(_PLAN_SYSTEM_PROMPT, user_text)
+        operations = result.get("operations")
+        if not isinstance(operations, list) or not all(isinstance(op, dict) for op in operations):
+            raise LLMResponseParseError(
+                f"LLM 回應的 operations 不是 change_spec 物件陣列：{result!r}"
+            )
+        return operations
+
+    def _chat_json(
+        self, system_prompt: str, user_content: str | list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        payload = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+        }
+        raw_content = self._post_chat_completions(payload)
+        return _parse_json_content(raw_content)
+
+    def _post_chat_completions(self, payload: dict[str, Any]) -> str:
+        body = json.dumps(payload).encode("utf-8")
+        req = request.Request(
+            f"{self._base_url}/chat/completions",
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self._api_key}",
+            },
+        )
+        try:
+            with request.urlopen(req, timeout=self._timeout) as resp:
+                response_body = json.loads(resp.read().decode("utf-8"))
+        except error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise LLMRequestError(f"LLM API 回應非 2xx（{exc.code}）：{detail}") from exc
+        except error.URLError as exc:
+            raise LLMRequestError(f"LLM API 連線失敗：{exc.reason}") from exc
+
+        try:
+            return str(response_body["choices"][0]["message"]["content"])
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMRequestError(
+                f"LLM API 回應格式不是預期的 chat/completions 格式：{response_body}"
+            ) from exc
+
+
+def _image_data_url(image_path: str) -> str:
+    path = Path(image_path)
+    mime_type, _ = mimetypes.guess_type(path.name)
+    mime_type = mime_type or "image/png"
+    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:{mime_type};base64,{encoded}"
+
+
+def _parse_json_content(raw_content: str) -> dict[str, Any]:
+    text = raw_content.strip()
+    # 模型偶爾還是會用 ```json ... ``` 包住，即使 prompt 明講不要——這裡剝掉常見的包裝，
+    # 剝不掉再讓 json.loads 自然失敗、丟出帶原始內容的錯誤，而不是猜測性地硬修字串。
+    if text.startswith("```"):
+        text = text.strip("`")
+        if text.startswith("json"):
+            text = text[len("json") :]
+        text = text.strip()
+
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise LLMResponseParseError(f"LLM 回應不是合法 JSON：{raw_content!r}") from exc
+
+    if not isinstance(parsed, dict):
+        raise LLMResponseParseError(f"LLM 回應 JSON 不是物件（dict）：{raw_content!r}")
+    return parsed

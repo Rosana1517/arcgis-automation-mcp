@@ -18,6 +18,7 @@ from arcgis_automation.requirement_intake import RequirementIntake
 class FakeLLMClient:
     def __init__(self) -> None:
         self.translate_calls: list[tuple[str, dict[str, Any]]] = []
+        self.plan_calls: list[tuple[dict[str, Any], dict[str, Any]]] = []
 
     def analyze_requirement(
         self, text_input: str | None, reference_image_path: str | None
@@ -27,6 +28,12 @@ class FakeLLMClient:
     def translate_revision(self, instruction: str, current_state: dict[str, Any]) -> dict[str, Any]:
         self.translate_calls.append((instruction, current_state))
         return {"action": "set_symbology", "layer": "roads", "params": {}}
+
+    def plan_operations(
+        self, requirement_spec: dict[str, Any], current_state: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        self.plan_calls.append((requirement_spec, current_state))
+        return [{"action": "export_layout", "output_path": "out.pdf"}]
 
 
 class FakeAdapter:
@@ -85,3 +92,14 @@ def test_translate_revision_reads_state_then_asks_llm(intake):
 
     assert change_spec == {"action": "set_symbology", "layer": "roads", "params": {}}
     assert llm.translate_calls == [("把道路圖層改成紅色", {"layers": ["roads"]})]
+
+
+def test_plan_operations_reads_state_then_asks_llm(intake):
+    ri, store, llm = intake
+    job_id = store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+    requirement_spec = {"layers_needed": ["roads"], "scale": "1:5000"}
+
+    operations = ri.plan_operations(job_id, requirement_spec)
+
+    assert operations == [{"action": "export_layout", "output_path": "out.pdf"}]
+    assert llm.plan_calls == [(requirement_spec, {"layers": ["roads"]})]

@@ -1,0 +1,28 @@
+# 把 real_flow_cli.py 打包成獨立 exe，方便搬到沒裝開發環境的機器（如另一台裝 ArcMap 10.4.1
+# 的機器）上手動雙擊驗證核心流程。不是 v1 正式部署形態（見 real_flow_cli.py 開頭說明）。
+#
+# 跑法：
+#   powershell -ExecutionPolicy Bypass -File build_exe.ps1
+#
+# 產物在 dist\arcgis_automation_smoke_test.exe，跟目標機器上的 .env 放同一個資料夾再執行。
+
+$ErrorActionPreference = "Stop"
+
+python -m pip install --quiet pyinstaller
+
+# ⚠️ 已知限制（打包時實測抓到）：ArcMap Legacy Bridge 在執行期用 subprocess 呼叫
+# Python 2.7 直譯器去跑 legacy_bridge_worker.py，這個 Python 2.7 行程是外部行程，
+# 只認磁碟上真實存在的 .py 檔案——PyInstaller 預設只把程式碼編譯進內部的位元組碼
+# 封存檔（PYZ），不會在執行期解壓成真正的檔案，所以 legacy_bridge_worker.py 跟它
+# import 的 arcpy_legacy_adapter.py（含各自的 __init__.py）必須用 --add-data
+# 明確指定成資料檔，PyInstaller 才會在 exe 執行時把它們解壓到 _MEIPASS 暫存目錄，
+# 讓 Python 2.7 行程真的讀得到。
+python -m PyInstaller --onefile --name arcgis_automation_smoke_test --paths src `
+  --add-data "src/arcgis_automation/__init__.py;arcgis_automation" `
+  --add-data "src/arcgis_automation/legacy_bridge_worker.py;arcgis_automation" `
+  --add-data "src/arcgis_automation/adapters/__init__.py;arcgis_automation/adapters" `
+  --add-data "src/arcgis_automation/adapters/arcpy_legacy_adapter.py;arcgis_automation/adapters" `
+  real_flow_cli.py
+
+Write-Host "打包完成：dist\arcgis_automation_smoke_test.exe"
+Write-Host "搬去別台機器前，記得把 .env（LLM_BASE_URL/LLM_API_KEY/LLM_MODEL）一起複製到 exe 同資料夾。"

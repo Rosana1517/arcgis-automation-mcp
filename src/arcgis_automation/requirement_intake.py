@@ -47,3 +47,13 @@ class RequirementIntake:
         """把既有 job 上的自然語言續改指令，轉成可直接餵給 propose_change 的 change_spec。"""
         current_state = self._mcp_tools.read_state(job_id)
         return self._llm.translate_revision(instruction, current_state)
+
+    def plan_operations(self, job_id: str, requirement_spec: dict[str, Any]) -> list[dict[str, Any]]:
+        """依 job 目前狀態 + 需求 spec，規劃出一串可依序執行的 change_spec（ArcGIS 操作步驟）。
+
+        跟 translate_revision 的差異：這裡是「從需求生出完整操作計畫」（通常在 job 剛建立、
+        專案還是空的時候用），translate_revision 是「單一自然語言指令轉單一 change_spec」
+        （用在已經有內容的 job 上做續改）。兩者共用同一個 LLM 客戶端，各自對應不同的 Prompt。
+        """
+        current_state = self._mcp_tools.read_state(job_id)
+        return self._llm.plan_operations(requirement_spec, current_state)

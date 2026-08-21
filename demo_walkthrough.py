@@ -49,6 +49,10 @@ class DemoLLMClient(LLMClient):
         print("  [DemoLLMClient] 收到續改指令：{!r}，目前狀態：{}".format(instruction, current_state))
         return {"action": "set_symbology", "layer": "roads", "params": {"color": "red"}}
 
+    def plan_operations(self, requirement_spec, current_state):
+        print("  [DemoLLMClient] 依需求規劃操作步驟：{}".format(requirement_spec))
+        return [{"action": "export_layout", "output_path": "C:\\demo\\out.pdf"}]
+
 
 def main() -> None:
     with tempfile.TemporaryDirectory() as tmp_dir:

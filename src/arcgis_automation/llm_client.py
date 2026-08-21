@@ -19,3 +19,9 @@ class LLMClient(Protocol):
 
     def translate_revision(self, instruction: str, current_state: dict[str, Any]) -> dict[str, Any]:
         """把自然語言續改指令 + 目前專案狀態，轉成可直接餵給 propose_change 的 change_spec。"""
+
+    def plan_operations(
+        self, requirement_spec: dict[str, Any], current_state: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """依 requirement_spec（analyze_requirement 的結果）+ 目前專案狀態，
+        規劃出一串依序可執行的 change_spec，每個都能直接餵給 propose_change。"""

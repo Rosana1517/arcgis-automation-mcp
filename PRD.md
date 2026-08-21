@@ -26,15 +26,16 @@
 1. 使用者輸入圖面交付需求（文字描述，或附一張範例圖面）
 2. 系統呼叫雲端多模態 LLM 分析需求，產出結構化 spec，建立新 job
 3. Engine Router 自動偵測目前機器可用的 ArcGIS 環境，決定用哪個 Adapter
-4. 系統透過 MCP 工具（read_state → propose_change → confirm_commit）操作 ArcGIS，每次變更先產出預覽，經確認才寫入專案檔
-5. 使用者對已建立的 job 下自然語言微調指令（例如「把道路圖層改成紅色」），系統翻譯成結構化變更並重複步驟 4
-6. 最終圖面交付物存在使用者指定的工作目錄，job 紀錄可查、可續改
+4. 系統再呼叫 LLM 依 requirement_spec + 目前專案狀態，規劃出一串依序可執行的 change_spec（ArcGIS 操作步驟清單）
+5. 系統依序透過 MCP 工具（read_state → propose_change → confirm_commit）執行規劃出的每一步操作，每次變更先產出預覽，經確認才寫入專案檔
+6. 使用者對已建立的 job 下自然語言微調指令（例如「把道路圖層改成紅色」），系統翻譯成結構化變更並重複步驟 5
+7. 最終圖面交付物存在使用者指定的工作目錄，job 紀錄可查、可續改
 
 ## 4. 元件清單
 
 | 元件 | 主要職責 |
 |---|---|
-| 需求輸入層 | 接收文字/圖片輸入，呼叫 LLM 產出 requirement_spec 或 change_spec |
+| 需求輸入層 | 接收文字/圖片輸入，呼叫 LLM 產出 requirement_spec；再依 requirement_spec + 專案狀態規劃出 change_spec 操作步驟清單；續改指令另外翻譯成單一 change_spec |
 | Engine Router | 偵測機器上可用的 ArcGIS 環境，回傳應使用的 adapter_used 值 |
 | Job/Session 資料模型 | 記錄 job 狀態、待確認變更（pending_changes）、修改歷史 |
 | MCP 工具介面 | action-guard 化的 read_state/propose_change/confirm_commit，統一分派給對應 Adapter |
@@ -47,7 +48,7 @@
 - **Engine Router**：在有 Pro 授權的機器上回傳 `'arcpy_pro'`，在只有 ArcMap 10.x 的機器上回傳 `'arcpy_legacy'`，都沒有時拋出明確例外（不是靜默回傳預設值）。**這個偵測不能假設自己正跑在「剛好裝了對的 arcpy」那個直譯器裡**——ArcMap 的 arcpy 只存在於它自帶的 Python 2.7，本專案主體跑 Python 3，兩者是不同進程，偵測邏輯必須用 subprocess 探測候選直譯器，不能只在目前進程裡 `import arcpy`（2026-08-20 在真實 ArcMap 10.3 機器上測出這個問題後修正）
 - **MCP 工具介面**：`confirm_commit` 沒有對應的、未過期的 `propose_change` 結果時明確拒絕；`change_token` 不符時明確拒絕；預覽檔案依 job_id 隔離
 - **ArcPy/Legacy Adapter**：`propose_change` 不修改原始檔案，`confirm_commit` 原子寫入（先寫暫存檔、成功才覆蓋）
-- **需求輸入層**：純文字輸入可產出結構完整的 requirement_spec；`translate_revision` 產出的 change_spec 可直接餵給 propose_change
+- **需求輸入層**：純文字輸入可產出結構完整的 requirement_spec；`plan_operations` 依 requirement_spec + read_state 產出的操作步驟清單，每一步都是可直接餵給 propose_change 的合法 change_spec（action 落在 v1 支援範圍內）；`translate_revision` 產出的 change_spec 可直接餵給 propose_change
 
 ## 6. 數據字段
 

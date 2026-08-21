@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Callable
 
@@ -22,9 +23,15 @@ from arcgis_automation.adapters.arcpy_pro_adapter import ArcPyProAdapter
 from arcgis_automation.adapters.protocol import GISAdapter
 from arcgis_automation.engine_router import DetectedEnvironment
 from arcgis_automation.jobs_store import ADAPTER_ARCPY_LEGACY, ADAPTER_ARCPY_PRO, JobsStore
+from arcgis_automation.llm_clients.openai_compatible_client import OpenAICompatibleClient
 from arcgis_automation.mcp_tools import MCPTools
+from arcgis_automation.requirement_intake import RequirementIntake
 
 DEFAULT_PREVIEW_DIR = Path.home() / ".arcgis-automation" / "previews"
+
+
+class LLMConfigMissingError(Exception):
+    """啟動 RequirementIntake 需要的 LLM 環境變數沒設定。"""
 
 
 def build_mcp_tools(
@@ -50,4 +57,41 @@ def build_mcp_tools(
         store=store if store is not None else JobsStore(),
         adapters=adapters,
         preview_dir=preview_dir if preview_dir is not None else DEFAULT_PREVIEW_DIR,
+    )
+
+
+def build_requirement_intake(
+    store: JobsStore | None = None,
+    preview_dir: Path | None = None,
+    detect_environment: Callable[[], DetectedEnvironment] = engine_router.detect_environment,
+) -> RequirementIntake:
+    """補上已知問題 #1：把 requirement_intake.py 接進組裝根。
+
+    LLM 廠商選定為使用者自帶的 OpenAI-compatible 端點（見 llm_clients/
+    openai_compatible_client.py 的說明），設定從環境變數讀（LLM_BASE_URL /
+    LLM_API_KEY / LLM_MODEL），缺一個就直接失敗——金鑰不該有預設值，
+    悄悄用假設定跑起來比明確報錯更危險。
+    """
+    store = store if store is not None else JobsStore()
+    mcp_tools = build_mcp_tools(store=store, preview_dir=preview_dir, detect_environment=detect_environment)
+
+    env = {
+        "LLM_BASE_URL": os.environ.get("LLM_BASE_URL"),
+        "LLM_API_KEY": os.environ.get("LLM_API_KEY"),
+        "LLM_MODEL": os.environ.get("LLM_MODEL"),
+    }
+    missing = [name for name, value in env.items() if not value]
+    if missing:
+        raise LLMConfigMissingError(f"缺少環境變數：{', '.join(missing)}（見 .env.example）。")
+
+    llm = OpenAICompatibleClient(
+        base_url=env["LLM_BASE_URL"] or "",
+        api_key=env["LLM_API_KEY"] or "",
+        model=env["LLM_MODEL"] or "",
+    )
+    return RequirementIntake(
+        store,
+        llm,
+        mcp_tools,
+        detect_adapter=lambda: detect_environment().adapter_used,
     )

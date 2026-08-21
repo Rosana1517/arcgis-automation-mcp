@@ -47,9 +47,36 @@
 
 **真機端到端驗證，完全不 mock 任何東西**：`build_mcp_tools()` 自動偵測出這台機器是 `arcpy_legacy`、自動組出 `ArcMapLegacyBridgeAdapter(python27_exe=...)`，整條 `create_job → read_state → propose_change → confirm_commit` 鏈路對著真實 `.mxd` 跑通，job revision 正確累積。這是 v1 主線（不含還沒接 LLM 的需求輸入層）第一次完整端到端跑通。
 
+## 2026-08-21：LLM 串接補上，真機真 API 端到端跑通
+
+新增 `src/arcgis_automation/llm_clients/openai_compatible_client.py`（`OpenAICompatibleClient`，實作 `LLMClient` Protocol）+ `composition_root.py` 新增 `build_requirement_intake()`（`LLMConfigMissingError`：`LLM_BASE_URL`／`LLM_API_KEY`／`LLM_MODEL` 缺一個就直接失敗，不悄悄降級）。已知問題 #1 解決。
+
+**廠商選擇**：不是 GPT-4V 也不是 Claude 官方，是使用者提供的第三方 OpenAI-compatible 端點（`agnes-2.0-flash`，走標準 `/v1/chat/completions`）。`LLMClient` 是廠商無關 Protocol，這支只是其中一種實作，換廠商不用動 `requirement_intake.py`。只用標準函式庫 `urllib`，沒加第三方 HTTP 依賴。
+
+**單元測試**：`tests/test_openai_compatible_client.py`（5 個，全部 mock `urllib.request.urlopen`，不打真網路）+ `test_composition_root.py` 補 2 個（`build_requirement_intake` 缺環境變數要噴 `LLMConfigMissingError`、正常組裝要接對 adapter）。`sh verify.sh` 全綠（64 個測試，57→64）。
+
+**真機端到端整合測試**（testing-test-automation-engineer 角色跑，不進 pytest，因為會打真網路＋真 ArcMap 行程）：用這台機器的真實 `LLM_API_KEY` 打真的 `agnes-2.0-flash` API 分析需求 → `start_new_job` → `read_state`（真的呼叫 ArcMap Legacy Bridge）→ `propose_change`（`export_layout`，真的匯出 PDF＋PNG 預覽）→ `confirm_commit`（`revision_id=1`）全部跑通，產出真實 PNG（`preview_*.png`，4898 bytes）。測試腳本在 scratchpad（`real_e2e_test.py`），非專案內建檔案，不進 repo。
+
+**⚠️ 已知限制（新）**：`.env` 已寫入使用者提供的真實 API key（`.gitignore` 已排除 `.env`，只是本機檔案不會進版控），但這是明碼存在磁碟上的憑證，長期應改用作業系統層級的密鑰管理（如 Windows Credential Manager）或至少提醒使用者定期輪替；v1 先求「能動」，密鑰管理方式的強化留給之後。
+
+## 2026-08-21（同一天，後續）：補上 plan_operations（AI 自動規劃操作步驟），打包成可攜 exe 真機驗證通過
+
+使用者發現 v1 一直沒有「AI 依需求自動規劃該執行哪些 ArcGIS 操作」這個環節——`analyze_requirement` 只產出抽象的 `requirement_spec`（layers_needed/scale），`translate_revision` 只能把單一自然語言指令轉成單一 change_spec（且要求已有 job/current_state），兩者都不是「從需求生出完整操作計畫」。這是 PRD 用戶流程第 2/4 步隱含要求、但沒有元件真正實作的缺口。
+
+**新增**：`LLMClient` Protocol（`llm_client.py`）加 `plan_operations(requirement_spec, current_state) -> list[change_spec]`；`RequirementIntake.plan_operations(job_id, requirement_spec)`（`requirement_intake.py`）把 read_state 結果餵給 LLM；`OpenAICompatibleClient.plan_operations`（`openai_compatible_client.py`）新增對應 Prompt，回傳 `{"operations": [...]}` 並驗證每個元素是 dict。PRD.md 用戶流程、元件清單、完成定義三處同步更新。單元測試補 3 個（`test_requirement_intake.py`、`test_openai_compatible_client.py`），`sh verify.sh` 67 測試全綠。
+
+**真機真 LLM 端到端驗證，過程中修正兩個真問題**：
+1. **Prompt 格式漂移**：第一版 Prompt 沒把 `export_layout` 的 `output_path` 明講成「最外層欄位」，LLM 真的把它包進 `params` 底下，導致 `KeyError`——補了具體 JSON 範例跟「不要包在 params 底下」的明確提示後穩定下來。
+2. **LLM 規劃出的輸出路徑目錄不存在**：`arcpy.mapping.ExportToPDF` 對不存在的目錄丟 `AttributeError('Invalid destination path')`——`real_flow_cli.py`（新增，專案根目錄，跟 `demo_walkthrough.py` 同定位，不算進 `src/` 套件邊界）在呼叫前補上 `Path(output_path).parent.mkdir(parents=True, exist_ok=True)`。
+
+**PyInstaller 打包成可攜 exe（`build_exe.ps1`，新增），過程中抓到並修正一個真的打包 bug**：預設 `--onefile` 只把程式碼編譯進內部位元組碼封存檔，不會在執行期解壓成真檔案；但 `ArcMapLegacyBridgeAdapter` 是用 `subprocess` 呼叫外部 Python 2.7 行程去跑 `legacy_bridge_worker.py`，這個外部行程只認磁碟上真實存在的 `.py` 檔——沒特別處理的話，exe 打包完在別的地方一定會炸 `ImportError`（這台機器上就先炸出來了）。修法：`legacy_bridge_worker.py`、`arcpy_legacy_adapter.py` 跟兩者的 `__init__.py` 一律用 `--add-data` 明確指定成資料檔，PyInstaller 才會在 `_MEIPASS` 暫存目錄解壓出真檔案。修好後 `dist\arcgis_automation_smoke_test.exe` 單獨執行（不靠開發環境、只帶同目錄 `.env`）完整跑通：真機環境偵測 → 真 LLM 分析需求 → 真 LLM 規劃操作步驟 → 真 ArcMap 匯出 PDF+PNG，`revision_id` 正確累積。
+
+**⚠️ 已知限制（新）**：`plan_operations` 不知道使用者磁碟上實際有哪些 `.lyr`/`.lyrx` 檔案，需求牽涉 `add_layer` 時容易規劃出指向不存在檔案的步驟（LLM 幻覺，已在真機測試中實際發生過一次）；`real_flow_cli.py` 目前用「單步失敗印出錯誤、跳過、繼續下一步」處理，不是根本解法。真正解法需要另外設計一個「查詢使用者可用資產」的能力餵給 LLM，v1 範圍外，留給之後。
+
 ## 已知問題
 
-1. **LLM 具體串接未實作**——`llm_client.py` 只有介面，GPT-4V 或 Claude 二選一、API key 管理方式都還沒決定（spec 明講是實作時才決定的事，故意不造假串接）。`requirement_intake.py` 也還沒串進 `composition_root.py`（同樣卡在這個未決定的廠商選擇上）。
+1. ~~LLM 具體串接未實作~~ ✅ 已解決（見上）。
+1a. **`plan_operations` 沒有使用者磁碟上真實資產清單，會規劃出指向不存在 `.lyr` 檔案的步驟**（新發現，見上）。
 2. **ArcGIS Pro 的 Integration 測試還沒跑過**——這台機器只有 ArcMap 10.3，沒有 Pro，切片 4（`ArcPyProAdapter`）目前仍只有 Unit 測試（假 arcpy）驗證過，`.lyr`-only 這條限制在 Pro 上是保守套用、還沒真機驗證過。
 3. **`composition_root.py` 對 Pro 路徑的假設還沒驗證過**——`ArcPyProAdapter()` 假設呼叫進程本身 import 得到 `arcpy.mp`，但 ArcGIS Pro 的 arcpy 是它自己的內嵌 Python 3 環境（`arcgispro-py3`），理論上可能跟 Legacy Adapter 當初一樣碰到跨行程問題，這台機器沒有 Pro 無法實測，先照 v1 spec 原本假設走。
 4. Python 2.7/Windows 組合下 `confirm_commit` 的原子寫入不是真正原子的（`os.replace()` 在 Python 2 不存在，改用先刪除再 rename，有極短暫空窗），Pro Adapter（Python 3）走真正的 `os.replace()` 沒有這個問題。
@@ -57,7 +84,6 @@
 
 ## 下一步
 
-- 決定 LLM 廠商（GPT-4V vs Claude）跟 API key 管理方式，補上 `llm_client.py` 的具體實作，並把 `requirement_intake.py` 接進 `composition_root.py`
 - 找一台有 ArcGIS Pro 授權的機器跑切片 4 的 Integration 測試，同時驗證 `composition_root.py` 對 Pro 路徑的假設（已知問題 #3）跟 `.lyr`-only 限制是否真的必要
 - 設計組裝根／CLI 入口，把 `ArcMapLegacyBridgeAdapter`（Legacy 機器用）跟 `ArcPyProAdapter`（Pro 機器用）依 `engine_router.detect_adapter()` 的結果接進 `MCPTools`（已知問題 #5）
 - 找時間修復這台機器的 ArcGIS Desktop 安裝（已知問題 #4），修好後重新評估 `.lyr`-only 限制要不要放寬
@@ -76,6 +102,8 @@
 | 6 | 需求輸入層 | AI 積木 | `src/arcgis_automation/requirement_intake.py`, `tests/test_requirement_intake.py` | ✅ |
 | 7 | Python 2.7/3 跨行程橋接（原 known issue #2） | 連線積木 | `src/arcgis_automation/legacy_bridge_worker.py`, `src/arcgis_automation/adapters/arcpy_legacy_bridge_adapter.py`, `tests/test_arcpy_legacy_bridge_adapter.py` | ✅ |
 | 8 | 組裝根（原 known issue #5） | 邏輯積木 | `src/arcgis_automation/composition_root.py`, `tests/test_composition_root.py` | ✅ |
+| 9 | LLM 具體串接（原 known issue #1） | AI 積木 | `src/arcgis_automation/llm_clients/openai_compatible_client.py`, `tests/test_openai_compatible_client.py`, `composition_root.py` | ✅ |
+| 10 | AI 操作步驟規劃（`plan_operations`）+ 可攜 exe 打包 | AI 積木 + 部署積木 | `llm_client.py`, `requirement_intake.py`, `openai_compatible_client.py`, `real_flow_cli.py`, `build_exe.ps1` | ✅ |
 
 ---
 
