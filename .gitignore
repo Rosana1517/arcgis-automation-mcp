@@ -1,4 +1,5 @@
 .env
+LLM測試.txt
 *.db
 __pycache__/
 *.pyc
