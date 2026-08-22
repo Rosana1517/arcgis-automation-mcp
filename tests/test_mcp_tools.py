@@ -130,3 +130,62 @@ def test_confirm_commit_success_clears_pending_and_records_revision(tools):
 def test_read_state_for_unknown_job_raises_job_not_found(tools):
     with pytest.raises(JobNotFoundError):
         tools.read_state("does-not-exist")
+
+
+class _UnsupportedOptionsAdapter:
+    """propose_change/confirm_commit 都回報 unsupported_options，模擬 Adapter
+    整包失敗、沒有實際套用任何變更的情況（同真實 Adapter 的 _apply_symbology 行為）。"""
+
+    def read_state(self, project_path: str) -> dict[str, Any]:
+        return {"layers": []}
+
+    def propose_change(
+        self, project_path: str, change_spec: dict[str, Any], preview_path: str
+    ) -> dict[str, Any]:
+        return {"diff_summary": "", "unsupported_options": ["color_ramp"], "success": False}
+
+    def confirm_commit(self, project_path: str, change_spec: dict[str, Any]) -> dict[str, Any]:
+        return {"success": False, "unsupported_options": ["color_ramp"]}
+
+
+def test_propose_change_with_unsupported_options_does_not_issue_token_or_claim_preview(tmp_path):
+    """2026-08-22 抓到的真 bug：Adapter 回報失敗時，MCPTools 原本還是照樣發
+    change_token、照樣宣稱 preview_path 有效，讓呼叫端誤以為預覽已經產生。"""
+    store = JobsStore(tmp_path / "jobs.db")
+    tools = MCPTools(
+        store=store,
+        adapters={ADAPTER_ARCPY_PRO: _UnsupportedOptionsAdapter()},
+        preview_dir=tmp_path / "previews",
+    )
+    job_id = tools._store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+
+    result = tools.propose_change(job_id, {"action": "set_symbology"})
+
+    assert result["change_token"] is None
+    assert result["preview_path"] is None
+    assert result["unsupported_options"] == ["color_ramp"]
+    assert tools._store.get_pending_change(job_id) is None
+
+
+def test_confirm_commit_with_adapter_failure_does_not_record_fake_revision(tmp_path):
+    """2026-08-22 抓到的真 bug：Adapter confirm_commit 回報失敗時，MCPTools 原本還是
+    照樣 record_revision——稽核紀錄裡會留下一筆「已提交」但專案檔其實沒被改過的假紀錄。"""
+    store = JobsStore(tmp_path / "jobs.db")
+    adapter = _UnsupportedOptionsAdapter()
+    tools = MCPTools(
+        store=store,
+        adapters={ADAPTER_ARCPY_PRO: adapter},
+        preview_dir=tmp_path / "previews",
+    )
+    job_id = tools._store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+    # 繞過 propose_change 的新檢查，直接埋一筆待確認變更，模擬 confirm_commit 這一步
+    # 本身回報失敗的情境（例如另一個更寬鬆的 Adapter 版本曾經讓它走到這裡）。
+    change_token = tools._store.set_pending_change(job_id, {"action": "set_symbology"})
+
+    result = tools.confirm_commit(job_id, change_token)
+
+    assert result["success"] is False
+    assert result["unsupported_options"] == ["color_ramp"]
+    job = tools._store.get_job(job_id)
+    assert job["revisions"] == []
+    assert tools._store.get_pending_change(job_id) is None

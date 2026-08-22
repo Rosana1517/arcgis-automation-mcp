@@ -73,6 +73,20 @@
 
 **⚠️ 已知限制（新）**：`plan_operations` 不知道使用者磁碟上實際有哪些 `.lyr`/`.lyrx` 檔案，需求牽涉 `add_layer` 時容易規劃出指向不存在檔案的步驟（LLM 幻覺，已在真機測試中實際發生過一次）；`real_flow_cli.py` 目前用「單步失敗印出錯誤、跳過、繼續下一步」處理，不是根本解法。真正解法需要另外設計一個「查詢使用者可用資產」的能力餵給 LLM，v1 範圍外，留給之後。
 
+## 2026-08-22：全流程真機重驗證，抓到並修正三個真 bug（MCPTools 對 Adapter 失敗結果照樣回報成功）
+
+用複製出來的測試 `.mxd`（不是使用者真正的論文檔案）重跑一次 `real_flow_cli.py` 端到端，`plan_operations` 規劃出「匯出 PDF」+「匯出 PNG」兩步驟，PDF 步驟正常，但 PNG 步驟 `confirm_commit` 回報 `success: True`，磁碟上卻完全沒有 `map_preview.png`——典型的「假綠燈」，往下追出三個根因：
+
+**Bug 1（已修）：`export_layout` 不管 `output_path` 副檔名一律呼叫 `ExportToPDF`**（`arcpy_legacy_adapter.py`、`arcpy_pro_adapter.py` 都有，Pro 這條路徑還沒真機驗證過但邏輯同樣有問題）。ArcMap 對副檔名不符的路徑不會丟例外，只是靜默不寫檔。修法：依副檔名（`.pdf`/`.png`）分流呼叫 `ExportToPDF`/`ExportToPNG`（Legacy）、`exportToPDF`/`exportToPNG`（Pro），副檔名不支援就明確 `raise ValueError`，不再靜默降級。**真機重新驗證**：對同一份測試 `.mxd` 重跑 `export_layout` 匯出 `.png`，這次真的產生了 4898 bytes 的有效 PNG；對 `.jpg` 這種不支援的副檔名會正確丟出例外（`BridgeError` 包住 `ValueError`），且不會留下假的 pending change 或 revision。
+
+**Bug 2（已修）：`MCPTools.confirm_commit` 不檢查 Adapter 回傳的 `success`，失敗也照樣 `record_revision`**——`_apply_symbology` 遇到不支援的參數會整包失敗、回傳 `success: False`，但 `MCPTools.confirm_commit` 原本完全沒看這個欄位，無條件寫入一筆 revision、清掉 pending change，等於稽核紀錄裡多一筆「已提交」但專案檔其實沒被改過的假紀錄。修法：先檢查 `result.get("success", True)`，失敗就不寫 revision（但清掉 pending change，逼使用者重新 `propose_change`）。
+
+**Bug 3（已修，同一次順手抓到）：`MCPTools.propose_change` 不檢查 `unsupported_options`，失敗也照樣發 `change_token`、照樣宣稱 `preview_path` 有效**——`preview_path` 是固定依 job_id 命名、覆蓋式的檔案，Adapter 失敗時根本沒有匯出新預覽，回傳的 `preview_path` 其實可能是前一次成功 propose 留下的舊圖，會誤導呼叫端。修法：`unsupported_options` 非空時回傳 `change_token: None`、`preview_path: None`，不寫入 pending change。
+
+**Bug 4（已修，程式碼審查抓到，還沒真機驗證因為這台機器沒有 Pro）：`ArcPyProAdapter` 的 `export_layout` 要求 `change_spec["layout"]` 一定要有值，沒有就直接 `KeyError`——但 `openai_compatible_client.py` 的 `_PLAN_SYSTEM_PROMPT` 明講「export_layout 只需要 output_path」，LLM 根本不會給 `layout` 欄位。兩邊契約對不上，Pro 機器一旦真的跑 `plan_operations` 規劃出的 `export_layout` 步驟就會炸。修法：沒給 `layout` 就預設用 `project.listLayouts()[0]`，跟 Legacy Adapter「隱含用唯一的 data frame」同一種寬鬆策略。**只有 Unit 測試（假 arcpy）驗證過，真機驗證留給拿到 Pro 授權機器之後。**
+
+**新增測試**：`test_arcpy_legacy_adapter.py` +2（PNG 分流、不支援副檔名丟例外）、`test_arcpy_pro_adapter.py` +3（PNG 分流、不支援副檔名丟例外、`layout` 缺欄位預設第一個）、`test_mcp_tools.py` +2（`propose_change`/`confirm_commit` 對 Adapter 失敗結果的正確處理）。`sh verify.sh` 74 測試全綠（67→74）。
+
 ## 已知問題
 
 1. ~~LLM 具體串接未實作~~ ✅ 已解決（見上）。

@@ -16,6 +16,10 @@ from typing import Any
 
 _SUPPORTED_ACTIONS = frozenset({"add_layer", "set_symbology", "set_label", "export_layout"})
 
+# 同 arcpy_legacy_adapter.py 的修正：依 output_path 副檔名決定呼叫 exportToPDF 還是
+# exportToPNG，不能不管副檔名一律匯出 PDF。
+_EXPORT_METHODS_BY_EXTENSION = {".pdf": "exportToPDF", ".png": "exportToPNG"}
+
 
 def _import_arcpy() -> Any:
     import arcpy  # type: ignore[import-not-found]
@@ -99,11 +103,27 @@ class ArcPyProAdapter:
             return f"added layer from {data_path}"
 
         if action == "export_layout":
-            layout = next(
-                lo for lo in project.listLayouts() if lo.name == change_spec["layout"]
-            )
-            layout.exportToPDF(change_spec["output_path"])
-            return f"exported layout {change_spec['layout']} to {change_spec['output_path']}"
+            # plan_operations 的 LLM prompt 明講 export_layout 只需要 output_path，
+            # 不會提供 layout 欄位（見 openai_compatible_client.py）；沒指定就取第一個
+            # layout，跟 Legacy Adapter「隱含用唯一的 data frame」是同一種寬鬆策略，
+            # 不能對缺 layout 欄位的 change_spec 直接 KeyError。
+            layout_name = change_spec.get("layout")
+            if layout_name is not None:
+                layout = next(
+                    lo for lo in project.listLayouts() if lo.name == layout_name
+                )
+            else:
+                layout = project.listLayouts()[0]
+
+            output_path = change_spec["output_path"]
+            extension = Path(output_path).suffix.lower()
+            export_method_name = _EXPORT_METHODS_BY_EXTENSION.get(extension)
+            if export_method_name is None:
+                raise ValueError(
+                    f"export_layout 的 output_path 副檔名不支援（只接受 .pdf/.png）：{output_path}"
+                )
+            getattr(layout, export_method_name)(output_path)
+            return f"exported layout {layout.name} to {output_path}"
 
         # 只有 set_symbology / set_label 需要先找到目標圖層。
         layer = next(

@@ -44,6 +44,11 @@ import tempfile
 
 _SUPPORTED_ACTIONS = frozenset(["add_layer", "set_symbology", "set_label", "export_layout"])
 
+# export_layout 依 output_path 副檔名決定呼叫哪個 arcpy.mapping 匯出函式——2026-08-22
+# 實測抓到：原本不管副檔名一律呼叫 ExportToPDF，要求 .png 的步驟會靜默不產生任何檔案
+# （ArcMap 對副檔名不符的路徑不丟例外，只是不寫檔），confirm_commit 卻照樣回報成功。
+_EXPORT_FUNCS_BY_EXTENSION = {".pdf": "ExportToPDF", ".png": "ExportToPNG"}
+
 # arcpy.mapping 的符號化能力遠不如 arcpy.mp（Pro），v1 只支援透過整份 .lyr 檔案替換樣式，
 # 不支援單一屬性微調——這是 arcpy.mapping.UpdateLayer 這個 API 本身的能力上限，不是刻意閹割。
 _SUPPORTED_SYMBOLOGY_PARAM = "symbology_layer_file"
@@ -151,9 +156,17 @@ class ArcMapLegacyAdapter(object):
             }
 
         if action == "export_layout":
-            self._arcpy.mapping.ExportToPDF(mxd, change_spec["output_path"])
+            output_path = change_spec["output_path"]
+            extension = os.path.splitext(output_path)[1].lower()
+            export_func_name = _EXPORT_FUNCS_BY_EXTENSION.get(extension)
+            if export_func_name is None:
+                raise ValueError(
+                    "export_layout 的 output_path 副檔名不支援（只接受 .pdf/.png）：%s"
+                    % output_path
+                )
+            getattr(self._arcpy.mapping, export_func_name)(mxd, output_path)
             return {
-                "summary": "exported layout to %s" % change_spec["output_path"],
+                "summary": "exported layout to %s" % output_path,
                 "unsupported_options": [],
             }
 

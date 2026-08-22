@@ -68,11 +68,26 @@ class MCPTools:
         preview_path = self._preview_dir / f"preview_{job_id}.png"
         result = adapter.propose_change(job["project_path"], change_spec, str(preview_path))
 
+        unsupported_options = result.get("unsupported_options", [])
+        if unsupported_options:
+            # 2026-08-22 抓到的真 bug：Adapter 回報 unsupported_options 時完全沒套用
+            # 變更、也沒匯出預覽（見各 Adapter 的提早回傳邏輯），但這裡原本還是照樣發
+            # change_token、照樣宣稱 preview_path 有效——preview_path 那個檔案其實
+            # 可能是前一次成功 propose 留下的舊圖，會誤導使用者。不能發 token 讓
+            # confirm_commit 之後去確認一個從未真的被提出的變更。
+            return {
+                "preview_path": None,
+                "diff_summary": result.get("diff_summary", ""),
+                "change_token": None,
+                "unsupported_options": unsupported_options,
+            }
+
         change_token = self._store.set_pending_change(job_id, change_spec)
         return {
             "preview_path": str(preview_path),
             "diff_summary": result["diff_summary"],
             "change_token": change_token,
+            "unsupported_options": [],
         }
 
     def confirm_commit(self, job_id: str, change_token: str) -> dict[str, Any]:
@@ -95,9 +110,18 @@ class MCPTools:
         adapter = self._adapter_for(job)
         result = adapter.confirm_commit(job["project_path"], pending["change_spec"])
 
+        if not result.get("success", True):
+            # 2026-08-22 抓到的真 bug：Adapter 回報失敗（例如 unsupported_options
+            # 導致整包沒寫入）時，這裡原本還是照樣 record_revision——等於在稽核紀錄裡
+            # 留下一筆「已提交」的修訂，但專案檔其實完全沒被改過。失敗就不能假裝有
+            # 提交；pending change 對應的內容已確定不會成功，清掉逼使用者重新
+            # propose_change，而不是留著一個注定會再次失敗的 token。
+            self._store.clear_pending_change(job_id)
+            return {"success": False, "unsupported_options": result.get("unsupported_options", [])}
+
         revision_id = self._store.record_revision(
             job_id, change_summary=str(pending["change_spec"])
         )
         self._store.clear_pending_change(job_id)
 
-        return {"success": bool(result.get("success", True)), "revision_id": revision_id}
+        return {"success": True, "revision_id": revision_id}

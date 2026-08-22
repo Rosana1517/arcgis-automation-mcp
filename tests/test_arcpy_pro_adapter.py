@@ -166,3 +166,51 @@ def test_export_layout_finds_layout_by_name_and_exports_pdf(tmp_path):
 
     layouts[1].exportToPDF.assert_called_once_with("C:\\out\\d.pdf")
     layouts[0].exportToPDF.assert_not_called()
+
+
+def test_export_layout_with_png_output_path_calls_export_to_png_not_pdf(tmp_path):
+    """同 Legacy Adapter 的修正：依副檔名分流，不能不管副檔名一律匯出 PDF。"""
+    fake_arcpy, project, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+    layouts = project.listLayouts.return_value
+
+    adapter.propose_change(
+        "C:\\proj\\a.aprx",
+        {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\d.png"},
+        str(tmp_path / "p.png"),
+    )
+
+    layouts[0].exportToPNG.assert_any_call("C:\\out\\d.png")
+    layouts[0].exportToPDF.assert_not_called()
+
+
+def test_export_layout_with_unsupported_extension_raises(tmp_path):
+    fake_arcpy, project, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+    layouts = project.listLayouts.return_value
+
+    with pytest.raises(ValueError):
+        adapter.propose_change(
+            "C:\\proj\\a.aprx",
+            {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\d.jpg"},
+            str(tmp_path / "p.png"),
+        )
+
+    layouts[0].exportToPDF.assert_not_called()
+
+
+def test_export_layout_without_layout_field_defaults_to_first_layout(tmp_path):
+    """plan_operations 的 LLM prompt 明講 export_layout 只需要 output_path，不會給
+    layout 欄位——沒指定就該用第一個 layout，不能 KeyError。"""
+    fake_arcpy, project, *_ = _make_fake_arcpy(["roads"], ["Overview", "Detail"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+    layouts = project.listLayouts.return_value
+
+    adapter.propose_change(
+        "C:\\proj\\a.aprx",
+        {"action": "export_layout", "output_path": "C:\\out\\d.pdf"},
+        str(tmp_path / "p.png"),
+    )
+
+    layouts[0].exportToPDF.assert_called_once_with("C:\\out\\d.pdf")
+    layouts[1].exportToPDF.assert_not_called()

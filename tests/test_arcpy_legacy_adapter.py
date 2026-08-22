@@ -179,3 +179,35 @@ def test_export_layout_calls_export_to_pdf(tmp_path):
     )
 
     fake_mapping.ExportToPDF.assert_called_once_with(mxd, "C:\\out\\d.pdf")
+
+
+def test_export_layout_with_png_output_path_calls_export_to_png_not_pdf(tmp_path):
+    """2026-08-22 真機測試抓到：原本不管副檔名一律呼叫 ExportToPDF，要求 .png 的步驟
+    會靜默不產生任何檔案（ArcMap 對副檔名不符的路徑不丟例外），但 confirm_commit
+    照樣回報成功——這裡釘住修正後的行為：依副檔名分流。"""
+    fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    mxd = fake_mapping.MapDocument.return_value
+
+    adapter.propose_change(
+        "C:\\proj\\a.mxd",
+        {"action": "export_layout", "output_path": "C:\\out\\d.png"},
+        str(tmp_path / "p.png"),
+    )
+
+    fake_mapping.ExportToPNG.assert_any_call(mxd, "C:\\out\\d.png")
+    fake_mapping.ExportToPDF.assert_not_called()
+
+
+def test_export_layout_with_unsupported_extension_raises(tmp_path):
+    fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+
+    with pytest.raises(ValueError):
+        adapter.propose_change(
+            "C:\\proj\\a.mxd",
+            {"action": "export_layout", "output_path": "C:\\out\\d.jpg"},
+            str(tmp_path / "p.png"),
+        )
+
+    fake_mapping.ExportToPDF.assert_not_called()
