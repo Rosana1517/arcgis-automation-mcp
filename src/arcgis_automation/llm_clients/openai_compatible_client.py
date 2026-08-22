@@ -30,6 +30,10 @@ _TRANSLATE_SYSTEM_PROMPT = (
     "只回傳 JSON 本身，不要任何其他文字或 markdown 標記。"
 )
 
+# 2026-08-22：套用 agency-agents/gis/gis-geoprocessing-specialist.md 的工作流程紀律
+# （步驟依賴順序要正確、不做需求以外的多餘操作）到這份 Prompt——這是 v1 目前唯一會產出
+# 多步驟操作序列的 LLM 呼叫，順序錯誤（例如先 export_layout 才 add_layer）會讓匯出的
+# 版面缺圖層，是實際會發生的規劃錯誤，不是假設性風險。
 _PLAN_SYSTEM_PROMPT = (
     "你是 GIS 操作規劃助手。使用者會給你一份結構化的地圖需求 spec（layers_needed、scale 等）"
     "跟目前專案狀態（現有圖層、資料框），請規劃一串依序可執行的 ArcGIS 操作步驟。"
@@ -41,9 +45,15 @@ _PLAN_SYSTEM_PROMPT = (
     "set_symbology 需要 layer 跟 params（物件，內含 symbology_layer_file 欄位）；"
     "set_label 需要 layer 跟 params（物件）；"
     "export_layout 只需要 output_path（字串，直接放在物件最外層，不要包在 params 裡）。"
+    "步驟順序規則（依賴關係，違反會讓整條流程失敗）："
+    "對某個圖層做 set_symbology 或 set_label 之前，那個圖層名稱必須已經存在於目前專案狀態的"
+    "圖層清單裡，或是規劃序列中更早的一個 add_layer 步驟已經加進去；"
+    "export_layout 一定是整串步驟的最後一步，確保匯出時所有圖層都已經就緒；"
+    "只規劃需求真正需要的步驟，不要為了看起來完整而多加不影響達成需求的操作。"
     "範例（僅供格式參考，不代表真實內容）：\n"
     '{"operations": ['
     '{"action": "add_layer", "layer": "roads", "data_path": "C:\\\\data\\\\roads.lyr"}, '
+    '{"action": "set_label", "layer": "roads", "params": {}}, '
     '{"action": "export_layout", "output_path": "C:\\\\output\\\\map.pdf"}'
     "]}\n"
     "如果目前專案狀態沒有現成的 .lyr/.lyrx 檔案可用、需求也沒指定，"

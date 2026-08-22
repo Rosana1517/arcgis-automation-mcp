@@ -102,6 +102,24 @@ console codepage 影響，給不熟命令列的人用更可靠。
 雙擊不跳 console 黑窗，推薦）跟 `arcgis_automation_smoke_test_cli.exe`（命令列版，給熟命令列
 的人）。兩者跟原本單一 exe 一樣都需要 `.env` 放同目錄。
 
+## 2026-08-22（同一天，再後續）：把 GIS Agent 角色的專業紀律套進 plan_operations 的 LLM Prompt
+
+使用者問能不能把 `~/.claude/agency-agents/gis/` 底下的 GIS 角色（Technical Consultant、
+Geoprocessing Specialist 等）實際應用進工具本身，確認過是要**改產品的 LLM system
+prompt**（不是純文件層面的協作規範）。
+
+`_PLAN_SYSTEM_PROMPT`（`openai_compatible_client.py`）原本完全沒講步驟順序，套用
+Geoprocessing Specialist「工作流程紀律」補上明確規則：對某圖層做 `set_symbology`/
+`set_label` 前，該圖層必須已存在於目前專案狀態或更早的 `add_layer` 步驟已加入；
+`export_layout` 一定是最後一步；不規劃無助於達成需求的多餘操作。這不是假設性風險——
+順序錯了（例如先 export 才 add_layer）匯出的版面會缺圖層，是真的會發生的規劃錯誤。
+
+**真機真 LLM 驗證**：兩種情境都測過。(1) 沒有現成 `.lyr` 素材時，LLM 正確只規劃
+`export_layout`（不編造不存在的資料）；(2) 需求指定了一個 `.lyr` 路徑時，LLM 規劃出
+`add_layer → set_label → export_layout` 三步驟，順序完全符合新規則（用程式驗證過，
+不是肉眼看過去覺得對）。`sh verify.sh` 74 測試全綠（純 Prompt 文字調整，沒動任何
+測試斷言的程式邏輯，不需要新增測試）。
+
 ## 已知問題
 
 1. ~~LLM 具體串接未實作~~ ✅ 已解決（見上）。
