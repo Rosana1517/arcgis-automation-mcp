@@ -1,10 +1,14 @@
-# 把 real_flow_cli.py 打包成獨立 exe，方便搬到沒裝開發環境的機器（如另一台裝 ArcMap 10.4.1
-# 的機器）上手動雙擊驗證核心流程。不是 v1 正式部署形態（見 real_flow_cli.py 開頭說明）。
+# 把核心流程打包成兩顆獨立 exe，方便搬到沒裝開發環境的機器（如另一台裝 ArcMap 10.4.1
+# 的機器）上驗證核心流程。不是 v1 正式部署形態（見 real_flow_core.py 開頭說明）。
 #
 # 跑法：
 #   powershell -ExecutionPolicy Bypass -File build_exe.ps1
 #
-# 產物在 dist\arcgis_automation_smoke_test.exe，跟目標機器上的 .env 放同一個資料夾再執行。
+# 產物：
+#   dist\arcgis_automation_smoke_test_gui.exe  ← 對話框版，雙擊直接用，推薦給不熟命令列的人
+#   dist\arcgis_automation_smoke_test_cli.exe  ← 命令列版，給熟命令列的人（console 互動輸入
+#                                                中文字有 codepage 亂碼風險，已知限制，見 GUI 版說明）
+# 兩顆都要跟目標機器上的 .env 放同一個資料夾再執行。
 
 $ErrorActionPreference = "Stop"
 
@@ -17,12 +21,19 @@ python -m pip install --quiet pyinstaller
 # import 的 arcpy_legacy_adapter.py（含各自的 __init__.py）必須用 --add-data
 # 明確指定成資料檔，PyInstaller 才會在 exe 執行時把它們解壓到 _MEIPASS 暫存目錄，
 # 讓 Python 2.7 行程真的讀得到。
-python -m PyInstaller --onefile --name arcgis_automation_smoke_test --paths src `
-  --add-data "src/arcgis_automation/__init__.py;arcgis_automation" `
-  --add-data "src/arcgis_automation/legacy_bridge_worker.py;arcgis_automation" `
-  --add-data "src/arcgis_automation/adapters/__init__.py;arcgis_automation/adapters" `
-  --add-data "src/arcgis_automation/adapters/arcpy_legacy_adapter.py;arcgis_automation/adapters" `
-  real_flow_cli.py
+$legacyBridgeData = @(
+  "--add-data", "src/arcgis_automation/__init__.py;arcgis_automation",
+  "--add-data", "src/arcgis_automation/legacy_bridge_worker.py;arcgis_automation",
+  "--add-data", "src/arcgis_automation/adapters/__init__.py;arcgis_automation/adapters",
+  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_adapter.py;arcgis_automation/adapters"
+)
 
-Write-Host "打包完成：dist\arcgis_automation_smoke_test.exe"
+python -m PyInstaller --onefile --windowed --name arcgis_automation_smoke_test_gui --paths src `
+  @legacyBridgeData real_flow_gui.py
+
+python -m PyInstaller --onefile --name arcgis_automation_smoke_test_cli --paths src `
+  @legacyBridgeData real_flow_cli.py
+
+Write-Host "打包完成：dist\arcgis_automation_smoke_test_gui.exe（推薦，雙擊即可用）"
+Write-Host "          dist\arcgis_automation_smoke_test_cli.exe（命令列版）"
 Write-Host "搬去別台機器前，記得把 .env（LLM_BASE_URL/LLM_API_KEY/LLM_MODEL）一起複製到 exe 同資料夾。"

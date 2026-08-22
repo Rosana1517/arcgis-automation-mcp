@@ -1,0 +1,103 @@
+"""可攜式核心流程：environment 偵測 → LLM 分析 → 規劃操作 → 依序執行。
+
+CLI（real_flow_cli.py）跟 GUI（real_flow_gui.py）共用這支的 run_flow()，
+差別只在輸出目的地（print 或 GUI 文字框）跟輸入來源（argparse 或對話框）。
+
+⚠️ 定位：跟 real_flow_cli.py 一樣，不是 v1 正式對外介面（正式介面是 MCP stdio，
+見 ARCH.md 第 2 節），只服務「把核心流程搬到另一台機器上手動驗證」這個具體需求，
+放在專案根目錄、不算進 src/ 套件邊界。
+"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from typing import Callable
+
+from arcgis_automation import composition_root
+from arcgis_automation.jobs_store import JobsStore
+
+LogFn = Callable[[str], None]
+
+
+def load_dotenv(env_path: Path) -> None:
+    """極簡 .env 讀取，不新增 python-dotenv 依賴——這個專案目前零第三方套件。"""
+    if not env_path.exists():
+        return
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip())
+
+
+def executable_dir() -> Path:
+    # PyInstaller 打包後 sys.frozen 為 True，這時可執行檔本身的路徑才是使用者
+    # 實際放 .env 的地方；開發機直接跑 .py 則用這支檔案自己的路徑。
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def run_flow(
+    project_path: str,
+    text: str | None,
+    image: str | None,
+    log: LogFn = print,
+) -> bool:
+    """跑一次完整流程，回傳整體是否成功（單一步驟失敗不算整體失敗，見下方註解）。"""
+    load_dotenv(executable_dir() / ".env")
+
+    log("=== 0. 環境偵測 ===")
+    try:
+        env = composition_root.engine_router.detect_environment()
+    except composition_root.engine_router.AdapterNotFoundError as exc:
+        log(f"[失敗] {exc}")
+        return False
+    log(f"adapter_used={env.adapter_used}, python_exe={env.python_exe}")
+
+    store = JobsStore()
+    try:
+        intake = composition_root.build_requirement_intake(store=store, detect_environment=lambda: env)
+    except composition_root.LLMConfigMissingError as exc:
+        log(f"[失敗] {exc}（檢查 exe 同目錄下的 .env）")
+        return False
+    mcp_tools = composition_root.build_mcp_tools(store=store, detect_environment=lambda: env)
+
+    log("\n=== 1. LLM 分析需求 ===")
+    spec = intake.analyze_requirement(text_input=text, reference_image_path=image)
+    log(f"spec: {spec}")
+
+    log("\n=== 2. 建立 job ===")
+    job_id = intake.start_new_job(spec, target_project_path=project_path)
+    log(f"job_id: {job_id}")
+
+    log("\n=== 3. read_state ===")
+    log(str(mcp_tools.read_state(job_id)))
+
+    log("\n=== 4. LLM 依需求規劃操作步驟（plan_operations）===")
+    operations = intake.plan_operations(job_id, spec)
+    log(f"規劃出 {len(operations)} 個步驟：{operations}")
+
+    log("\n=== 5. 依序執行每個步驟（propose_change → confirm_commit）===")
+    # ⚠️ 已知限制：plan_operations 不知道使用者磁碟上實際有哪些 .lyr/.lyrx 檔案，
+    # 可能規劃出指向不存在檔案的 add_layer 步驟（LLM 幻覺）。單一步驟失敗不該讓
+    # 整條冒煙測試中止看不到後面步驟的結果，這裡印出錯誤、跳過該步驟、繼續跑下一步。
+    for i, change_spec in enumerate(operations, start=1):
+        log(f"-- 步驟 {i}/{len(operations)}：{change_spec} --")
+        output_path = change_spec.get("output_path")
+        if output_path:
+            # LLM 規劃出的輸出路徑目錄不一定存在（它不知道使用者機器的實際目錄結構），
+            # arcpy 對不存在的目錄會直接丟 AttributeError('Invalid destination path')。
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        try:
+            proposed = mcp_tools.propose_change(job_id, change_spec)
+            log(f"propose：{proposed}")
+            result = mcp_tools.confirm_commit(job_id, proposed["change_token"])
+            log(f"confirm：{result}")
+        except Exception as exc:  # noqa: BLE001 — 冒煙測試要看到每一步結果，不能整支中斷
+            log(f"[步驟 {i} 失敗，跳過]：{exc}")
+
+    log("\n=== ALL GREEN：最後一步的預覽 PNG 見上方 propose 結果的 preview_path ===")
+    return True

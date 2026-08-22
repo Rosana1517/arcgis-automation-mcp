@@ -87,6 +87,21 @@
 
 **新增測試**：`test_arcpy_legacy_adapter.py` +2（PNG 分流、不支援副檔名丟例外）、`test_arcpy_pro_adapter.py` +3（PNG 分流、不支援副檔名丟例外、`layout` 缺欄位預設第一個）、`test_mcp_tools.py` +2（`propose_change`/`confirm_commit` 對 Adapter 失敗結果的正確處理）。`sh verify.sh` 74 測試全綠（67→74）。
 
+## 2026-08-22（同一天，後續）：real_flow_cli.py 邏輯抽成 real_flow_core.py，補上 GUI 入口
+
+把 `real_flow_cli.py` 原本內嵌的核心流程（環境偵測 → LLM 分析 → plan_operations →
+逐步 propose_change/confirm_commit）抽成 `real_flow_core.py` 的 `run_flow()`，CLI 跟
+新增的 `real_flow_gui.py` 共用同一份邏輯，差別只在輸出目的地（`print` 或 GUI 文字框
+的 log callback）跟輸入來源（argparse 或對話框）。
+
+新增 `real_flow_gui.py`：tkinter 對話框介面，補上 CLI 版的已知坑——用 console `set /p`
+接中文字在不同 codepage 之間會亂碼（已實測踩到），tkinter 文字框走 Unicode 不受
+console codepage 影響，給不熟命令列的人用更可靠。
+
+`build_exe.ps1` 同步更新成打包兩顆 exe：`arcgis_automation_smoke_test_gui.exe`（`--windowed`，
+雙擊不跳 console 黑窗，推薦）跟 `arcgis_automation_smoke_test_cli.exe`（命令列版，給熟命令列
+的人）。兩者跟原本單一 exe 一樣都需要 `.env` 放同目錄。
+
 ## 已知問題
 
 1. ~~LLM 具體串接未實作~~ ✅ 已解決（見上）。
