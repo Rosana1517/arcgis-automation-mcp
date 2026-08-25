@@ -64,6 +64,16 @@ class UnsupportedActionError(Exception):
     """change_spec 的 action 完全不在 v1 支援範圍內。"""
 
 
+class CommitWriteError(Exception):
+    """confirm_commit 寫入最終檔案失敗時拋出（PRD 2026-08-25 錯誤復原機制）。
+
+    見下方 confirm_commit 的實作註解：正常路徑是「saveACopy 到暫存檔 -> 刪除原檔
+    -> rename 暫存檔到位」，如果 rename 這一步失敗、原檔又已經被刪除，沒有任何
+    保護的話原檔會憑空消失——這個例外連同還原動作，保證呼叫端看到的最壞情況
+    也只是「跟寫入前一樣的原檔」，而不是檔案不見。
+    """
+
+
 class LayerNotFoundError(Exception):
     """change_spec 指定的 layer 名稱在目前專案裡找不到。
 
@@ -110,6 +120,11 @@ class ArcMapLegacyAdapter(object):
             return {"success": False, "unsupported_options": result["unsupported_options"]}
 
         tmp_dir = tempfile.mkdtemp()
+        backup_path = project_path + ".bak"
+        backed_up = False
+        # 只有「還原成功」才清掉備份；還原失敗（極端情況）要留著當使用者最後
+        # 的手動救援手段，不能被 finally 清掉。
+        cleanup_backup = True
         try:
             tmp_path = os.path.join(tmp_dir, "commit.mxd")
             mxd.saveACopy(tmp_path)
@@ -120,10 +135,43 @@ class ArcMapLegacyAdapter(object):
             # 的行為，不是我們程式碼的邏輯錯誤，只有連真實 ArcMap 才測得出來。
             del mxd
             if os.path.exists(project_path):
+                # 2026-08-25 補上：先把原檔備份起來，才刪除它。原本「刪除原檔 ->
+                # rename 暫存檔到位」這兩步之間如果 rename 失敗（例如另一支程式
+                # 剛好又搶著鎖住 project_path），原檔已經被刪光、暫存檔也還沒能
+                # 佔到目標路徑，什麼都補救不回來——這正是 PRD 錯誤復原機制要堵的
+                # 那個空窗。
+                shutil.copy2(project_path, backup_path)
+                backed_up = True
                 os.remove(project_path)
-            os.rename(tmp_path, project_path)
+            try:
+                os.rename(tmp_path, project_path)
+            except OSError as rename_error:
+                if not backed_up:
+                    raise CommitWriteError(
+                        "寫入最終檔案失敗，原檔案本來就不存在無需還原：%s（原因：%s）"
+                        % (project_path, rename_error)
+                    )
+                try:
+                    shutil.copy2(backup_path, project_path)
+                except OSError as restore_error:
+                    # 還原也失敗是最壞情況：原檔可能真的遺失了，備份是唯一線索，
+                    # 絕對不能被下面的 finally 清掉，訊息要講清楚備份還在哪。
+                    cleanup_backup = False
+                    raise CommitWriteError(
+                        "寫入最終檔案失敗（%s），且還原備份也失敗（%s）："
+                        "原檔可能已遺失，備份仍保留在 %s，請手動處理"
+                        % (rename_error, restore_error, backup_path)
+                    )
+                raise CommitWriteError(
+                    "寫入最終檔案失敗，已還原成寫入前的內容：%s（原因：%s）"
+                    % (project_path, rename_error)
+                )
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+            if backed_up and cleanup_backup and os.path.exists(backup_path):
+                # 成功或「已還原」都清掉備份——留著只會讓使用者誤以為 .bak 才是
+                # 「安全版本」而手動去動它，備份的用途只在覆蓋那一瞬間的空窗。
+                os.remove(backup_path)
 
         return {"success": True, "unsupported_options": []}
 

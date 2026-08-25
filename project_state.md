@@ -191,6 +191,85 @@ Checker 角色）獨立重跑 `verify.sh`、逐行讀程式碼推演六種輸入
 `read_state` 在 42.3 秒內正常完成、正確讀到 64 個圖層——完整走 `composition_root` 這條真正的
 組裝路徑，不是手動建構 Adapter 繞過組裝根測試。
 
+## 2026-08-25（同一天，再後續）：新增 `licensing.py`，離線機器碼綁定授權驗證（PRD v1.1 第一項）
+
+實作 PRD.md v1.1「授權驗證」與 ARCH.md 已預告的 `licensing` 模組（模式 C 功能修改流程：
+先確認影響範圍限於這個獨立新模組，不牽動既有積木，直接動手）。
+
+**設計**：
+- `get_machine_id()`：讀 Windows 登錄檔 `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`
+  （標準庫 `winreg`，零第三方依賴）。選登錄檔不選 `wmic csproduct get uuid`：wmic 在較新版
+  Windows 已標記淘汰、未來可能移除；讀登錄檔不必開子行程，沒有 subprocess 逾時/編碼等
+  額外失敗模式。登錄值不存在時拋 `MachineIdUnavailableError`，不悄悄回退假機器碼。
+- 授權碼格式：`hmac.new(_LICENSE_SECRET, machine_id, sha256).hexdigest()`（HMAC 而非單純
+  `sha256(machine_id)`）——純 hash 沒有金鑰，任何人知道 machine_id 就能自算出「正確答案」
+  等於沒驗證；HMAC 需要金鑰才能算出合法值。issuer（開發者）核發流程：呼叫
+  `generate_license_key(machine_id)` 算出字串交付客戶，客戶存成 `license.key`
+  （範例檔 `license.key.example`，已加入 `.gitignore`）。
+  ⚠️ 已知限制：金鑰內嵌在原始碼/打包 exe 裡，逆向工程可還原金鑰自行核發——這是「離線授權、
+  不維運伺服器」（PRD 明確排除線上授權伺服器）本身的固有代價，已在模組 docstring 註明。
+- `verify_license(license_key)`：比對用 `hmac.compare_digest`（避免 timing attack），失敗訊息
+  固定「此授權碼與本機不符。」，刻意不附上正確答案，避免錯誤訊息本身變成偽造授權碼的線索。
+- `read_license_key(path)`：檔案不存在/讀取失敗/內容為空都轉成統一的 `LicenseInvalidError`，
+  不讓底層 `FileNotFoundError`/`OSError` 直接曝露。
+
+**RED 證據**：`tests/test_licensing.py` 先寫好後執行 `pytest -q tests/test_licensing.py`，
+因為 `licensing.py` 還不存在，收集階段直接報
+`ImportError: cannot import name 'licensing' from 'arcgis_automation'`；實作後 11 個測試全過。
+
+**新增測試** 11 個：合法授權碼通過、不合法授權碼拋例外且錯誤訊息不含正確授權碼字串、
+授權碼前後空白會被 strip、授權檔案不存在/內容為空的明確錯誤、授權檔案內容正確 strip 後回傳、
+`get_machine_id()` 在這台真實 Windows 機器上直接跑（不 mock，OS 相依邏輯值得一個真機測試）、
+登錄檔讀取失敗時的例外、`generate_license_key` 對同一 machine_id 具決定性／不同 machine_id
+產生不同結果、模組原始碼不含任何網路相關標準庫關鍵字（呼應 ARCH.md「licensing 純本機驗證，
+不呼叫網路」）。`sh verify.sh` 全綠（84→95），ruff/mypy 皆無新增問題。
+
+**尚未整合**：這輪只做 `licensing.py` 本身（PRD 完成定義的驗證邏輯），還沒接進
+`real_flow_cli.py`/`real_flow_gui.py` 啟動流程（PRD 用戶流程第 0 步：啟動時就要擋下未授權機器）。
+這是下一步。
+
+## 2026-08-25（同一天，再後續）：錯誤復原機制（PRD v1.1 第三項）——jobs.db 備份 + Legacy Adapter 寫入失敗還原
+
+實作 PRD.md v1.1「錯誤復原機制」（模式 C 功能修改流程，先寫 RED 測試再實作）：
+
+**Task 1（`jobs_store.py`）：`jobs.db` 寫入前自動備份。** `JobsStore` 新增
+`_backup_before_write()`（`shutil.copy2` 整檔複製成 `jobs.db.bak`，db 檔案還不存在
+時跳過），在 `create_job`/`record_revision`/`set_pending_change`/`clear_pending_change`
+四個寫入方法的交易前呼叫；`get_job`/`get_pending_change` 這類純讀取不觸發備份。
+低寫入量單機工具，整檔複製足夠，沒有做 diff/多版本備份。新增
+`restore_from_backup()`：先用 `PRAGMA integrity_check` 驗證 `.bak` 本身完整，才複製
+覆蓋回 `jobs.db`；`.bak` 不存在或本身也損毀，統一拋新例外 `JobsStoreCorruptionError`
+（呼應 PRD「備份也壞掉才視為不可回復，不靜默建立空白資料庫蓋過去」）。
+
+**Task 2（`arcpy_legacy_adapter.py`）：`.mxd` 寫入失敗時還原原檔。** `confirm_commit`
+原本「saveACopy 到暫存檔 → `os.remove(project_path)` → `os.rename(tmp_path,
+project_path)`」這個順序有個真正的缺口：如果 `os.remove` 已經執行、`os.rename`
+才失敗（例如另一支程式搶著鎖住目標路徑），原檔已經被刪光、暫存檔也還沒能佔到
+目標路徑，什麼都補救不回來。修法：刪除原檔前先 `shutil.copy2` 備份成
+`project_path + ".bak"`；`os.rename` 失敗時從備份 `copy2` 回去，再拋新例外
+`CommitWriteError`（訊息帶上失敗原因）。**備份檔案的去留決策**：還原成功後立即
+刪除 `.bak`（不像 jobs.db 的備份一樣長期保留）——因為它的用途只在覆蓋那一瞬間的
+空窗，成功還原後留著只會讓使用者誤以為 `.bak` 才是「安全版本」而手動去動它；
+但如果連還原本身都失敗（極端情況，`shutil.copy2` 回寫也炸），`.bak` 是唯一線索，
+`cleanup_backup` 旗標會讓它不被 `finally` 清掉，例外訊息明講備份還在哪。
+
+**RED 證據**：
+- Task 1：`tests/test_jobs_store.py` 新增 5 個測試，實作前執行報
+  `AttributeError: 'JobsStore' object has no attribute 'restore_from_backup'`／
+  `module 'arcgis_automation.jobs_store' has no attribute 'JobsStoreCorruptionError'`。
+- Task 2：`tests/test_arcpy_legacy_adapter.py` 新增 1 個測試（`mock.patch` 讓
+  `os.rename` 拋 `OSError`，驗證原檔內容存活），實作前整個測試模組收集階段就報
+  `ImportError: cannot import name 'CommitWriteError' from
+  'arcgis_automation.adapters.arcpy_legacy_adapter'`。
+
+**新增測試** 6 個（jobs_store 5、arcpy_legacy_adapter 1）。`sh verify.sh` 全綠
+（101 個測試，95→101），ruff/mypy 皆無新增問題。
+
+**尚未做**：`ArcPyProAdapter` 依 PRD 明講「`os.replace()` 已經是原子寫入，不用額外
+處理」，這輪沒有動 Pro Adapter；`restore_from_backup()` 目前只有方法本身，還沒有
+任何呼叫端（`real_flow_cli.py`/`real_flow_gui.py`）在偵測到 `jobs.db` 損毀時自動
+呼叫它，串接留給下一步（跟 `licensing.py` 尚未接進 CLI/GUI 啟動流程是同一類缺口）。
+
 ## 已知問題
 
 1. ~~LLM 具體串接未實作~~ ✅ 已解決（見上）。
@@ -198,11 +277,12 @@ Checker 角色）獨立重跑 `verify.sh`、逐行讀程式碼推演六種輸入
 2. **ArcGIS Pro 的 Integration 測試還沒跑過**——這台機器只有 ArcMap 10.3，沒有 Pro，切片 4（`ArcPyProAdapter`）目前仍只有 Unit 測試（假 arcpy）驗證過，`.lyr`-only 這條限制在 Pro 上是保守套用、還沒真機驗證過。
 3. **`composition_root.py` 對 Pro 路徑的假設還沒驗證過**——`ArcPyProAdapter()` 假設呼叫進程本身 import 得到 `arcpy.mp`，但 ArcGIS Pro 的 arcpy 是它自己的內嵌 Python 3 環境（`arcgispro-py3`），理論上可能跟 Legacy Adapter 當初一樣碰到跨行程問題，這台機器沒有 Pro 無法實測，先照 v1 spec 原本假設走。
 4. Python 2.7/Windows 組合下 `confirm_commit` 的原子寫入不是真正原子的（`os.replace()` 在 Python 2 不存在，改用先刪除再 rename，有極短暫空窗），Pro Adapter（Python 3）走真正的 `os.replace()` 沒有這個問題。
-5. **這台機器的 ArcGIS Desktop 安裝本身有問題**（不是本專案的問題，但會持續影響這台機器上能測什麼）——原始資料集的預設符號渲染會卡死，值得使用者找時間修復安裝，修好之後 `.lyr`-only 這條限制理論上可以再評估要不要放寬。
+5. **這台機器的 ArcGIS Desktop 安裝本身有問題**（不是本專案的問題，但會持續影響這台機器上能測什麼）——原始資料集的預設符號渲染會卡死，值得使用者找時間修復安裝，修好之後 `.lyr`-only 這條限制理論上可以再評估要不要放寬。**2026-08-25 補充**：`arcpy.KMLToLayer_conversion` 真機測試也一樣無限期卡死（等超過 150 秒手動 kill 掉），確認 KML 轉換一樣會觸發同一個壞掉的自動符號化元件，不是 `.shp` 專屬問題，`.lyr`-only 限制維持不變（見 PRD.md v1.1 第 4 項技術驗證結果）。
 6. ~~`ArcMapLegacyBridgeAdapter` 的 60 秒逾時（`DEFAULT_TIMEOUT_SECONDS`）是寫死的常數，對圖層數較多的大型 `.mxd` 可能不夠~~ ✅ 已解決（見上，新增 `ARCGIS_BRIDGE_TIMEOUT_SECONDS` 環境變數）。v1 仍然沒有「依專案複雜度自動判斷該用多少秒」的機制，需要使用者自己知道要調大，只是調大這件事現在有正式管道而不用改程式碼。
 
 ## 下一步
 
+- **把 `licensing.verify_license()` 接進 `real_flow_cli.py`/`real_flow_gui.py` 啟動流程**（PRD 用戶流程第 0 步），啟動時讀 `license.key`、驗證失敗要在跑任何 ArcGIS 操作之前就明確拒絕並印出中文原因，目前 `licensing.py` 只有驗證邏輯本身，還沒串進產品入口
 - 找一台有 ArcGIS Pro 授權的機器跑切片 4 的 Integration 測試，同時驗證 `composition_root.py` 對 Pro 路徑的假設（已知問題 #3）跟 `.lyr`-only 限制是否真的必要
 - 設計組裝根／CLI 入口，把 `ArcMapLegacyBridgeAdapter`（Legacy 機器用）跟 `ArcPyProAdapter`（Pro 機器用）依 `engine_router.detect_adapter()` 的結果接進 `MCPTools`（已知問題 #5）
 - 找時間修復這台機器的 ArcGIS Desktop 安裝（已知問題 #4），修好後重新評估 `.lyr`-only 限制要不要放寬
@@ -223,6 +303,32 @@ Checker 角色）獨立重跑 `verify.sh`、逐行讀程式碼推演六種輸入
 | 8 | 組裝根（原 known issue #5） | 邏輯積木 | `src/arcgis_automation/composition_root.py`, `tests/test_composition_root.py` | ✅ |
 | 9 | LLM 具體串接（原 known issue #1） | AI 積木 | `src/arcgis_automation/llm_clients/openai_compatible_client.py`, `tests/test_openai_compatible_client.py`, `composition_root.py` | ✅ |
 | 10 | AI 操作步驟規劃（`plan_operations`）+ 可攜 exe 打包 | AI 積木 + 部署積木 | `llm_client.py`, `requirement_intake.py`, `openai_compatible_client.py`, `real_flow_cli.py`, `build_exe.ps1` | ✅ |
+| 11 | 授權驗證模組（v1.1，`licensing.py`） | 身份積木 | `src/arcgis_automation/licensing.py`, `tests/test_licensing.py`, `license.key.example`, `.gitignore` | ✅（模組本身完成，尚未接進 CLI/GUI 啟動流程，見下一步） |
+| 12 | 錯誤復原機制（v1.1） | 記憶積木 | `jobs_store.py`（備份/還原）、`arcpy_legacy_adapter.py`（`confirm_commit` 寫入失敗還原） | ✅ |
+
+## 2026-08-25（同一天，再後續）：授權驗證 + 錯誤復原兩批 agent 交叉監督，補 3 個小缺口
+
+兩批（licensing、錯誤復原）都照 Agent A 實作 + Agent B（Reality Checker）獨立驗證的流程跑。
+licensing 那批 B 判定 ship as-is，無需修。錯誤復原那批 B 抓到 3 點：①「rename 失敗+還原也
+失敗」分支沒有測試釘住，只靠人工讀程式碼確認、②`_backup_before_write` 註解描述的「db 檔案
+還不存在」情境實際不成立（`__init__` 已經 commit 過 schema）、③要求確認 `project_state.md`
+真的補上這次記錄。三點都已修正：新增
+`test_confirm_commit_keeps_backup_when_rename_and_restore_both_fail` 測試（真的 mock 兩層失敗，
+驗證 `.bak` 在最壞情況下不會被清掉）、改掉不準確的註解、確認本節記錄已存在。
+
+**過程中順手抓到一個新測試自己的 bug**：補測試時把兩個測試的斷言貼錯位置（新測試混進了
+只適用於「還原成功」情境的斷言，斷言「rename+還原都失敗」時 `.bak` 已被清掉——邏輯上矛盾，
+這種情況 `.bak` 該留著才對），修正後也順便發現新增的 2 個測試把
+`test_arcpy_legacy_adapter.py` 推到 306 行，超過 300 行上限（ARCH.md 第 11 節），拆成獨立檔案
+`tests/test_arcpy_legacy_adapter_commit_recovery.py` 專門放這兩個 commit 寫入失敗還原測試。
+
+`sh verify.sh` 全綠，102 測試（101→102）。
+
+## 下一步（更新）
+
+- ~~`.shp`/`.kml` 原始資料集支援：技術驗證（spike）~~ ✅ 完成，結論：這台機器不可行，維持 `.lyr`-only（見上）
+- `licensing.verify_license()` 接進 `real_flow_cli.py`/`real_flow_gui.py` 啟動流程
+- `restore_from_backup()` 目前沒有任何呼叫端在偵測到 `jobs.db` 損毀時自動呼叫
 
 ---
 

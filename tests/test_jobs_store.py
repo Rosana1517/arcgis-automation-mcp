@@ -100,3 +100,79 @@ def test_revisions_and_pending_changes_never_store_binary_image_data(store):
     assert isinstance(pending["change_spec"]["preview_path"], str)
     job = store.get_job(job_id)
     assert isinstance(job["revisions"][0]["change_summary"], str)
+
+
+# --- 錯誤復原機制（PRD 2026-08-25 新增）：寫入前自動備份 ---------------------------
+
+
+def test_write_operation_creates_backup_of_previous_db_state(tmp_path):
+    """每次寫入交易前，先把目前的 db 檔案內容複製成 .bak——備份內容應該是
+    「這次寫入之前」的狀態，而不是這次寫入之後的狀態。"""
+    db_path = tmp_path / "jobs.db"
+    backup_path = tmp_path / "jobs.db.bak"
+    store = jobs_store.JobsStore(db_path)
+
+    # __init__ 已經透過 executescript 建立 db 檔案本身（只有空 schema），所以第一次
+    # create_job 呼叫時就已經有東西可備份，備份內容應該是「還沒有任何 job」的狀態。
+    job_id_1 = store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+    assert backup_path.exists()
+    assert jobs_store.JobsStore(backup_path).get_job(job_id_1) is None
+
+    store.create_job("C:\\proj\\b.aprx", ADAPTER_ARCPY_PRO, {})
+
+    assert backup_path.exists()
+    backup_store = jobs_store.JobsStore(backup_path)
+    assert backup_store.get_job(job_id_1) is not None
+
+
+def test_record_revision_set_pending_change_clear_pending_change_all_trigger_backup(tmp_path):
+    db_path = tmp_path / "jobs.db"
+    backup_path = tmp_path / "jobs.db.bak"
+    store = jobs_store.JobsStore(db_path)
+    job_id = store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+
+    store.record_revision(job_id, "改動 1")
+    assert backup_path.exists()
+    backup_path.unlink()
+
+    store.set_pending_change(job_id, {"action": "set_label"})
+    assert backup_path.exists()
+    backup_path.unlink()
+
+    store.clear_pending_change(job_id)
+    assert backup_path.exists()
+
+
+def test_restore_from_backup_recovers_job_after_db_file_corrupted(tmp_path):
+    db_path = tmp_path / "jobs.db"
+    store = jobs_store.JobsStore(db_path)
+    job_id = store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+    # 再寫一次，讓 .bak 確實存在（.bak 是這次寫入前的狀態，含第一筆 job）。
+    store.record_revision(job_id, "test revision")
+
+    # 模擬 jobs.db 損毀（例如程序被中斷寫到一半）。
+    db_path.write_bytes(b"corrupted garbage, not a sqlite file")
+
+    store.restore_from_backup()
+
+    restored_store = jobs_store.JobsStore(db_path)
+    assert restored_store.get_job(job_id) is not None
+
+
+def test_restore_from_backup_raises_when_no_backup_exists(tmp_path):
+    db_path = tmp_path / "jobs.db"
+    store = jobs_store.JobsStore(db_path)  # 從沒寫入過，沒有 .bak 可用
+
+    with pytest.raises(jobs_store.JobsStoreCorruptionError):
+        store.restore_from_backup()
+
+
+def test_restore_from_backup_raises_when_backup_itself_is_corrupt(tmp_path):
+    db_path = tmp_path / "jobs.db"
+    backup_path = tmp_path / "jobs.db.bak"
+    store = jobs_store.JobsStore(db_path)
+    store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+    backup_path.write_bytes(b"not a valid sqlite file either")
+
+    with pytest.raises(jobs_store.JobsStoreCorruptionError):
+        store.restore_from_backup()

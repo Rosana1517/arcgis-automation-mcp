@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import shutil
 import sqlite3
 import uuid
 from collections.abc import Iterator
@@ -49,6 +50,15 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+class JobsStoreCorruptionError(Exception):
+    """jobs.db 損毀，且 .bak 備份也無法拿來還原時拋出。
+
+    對應 PRD 2026-08-25「錯誤復原機制」的錯誤狀態：「備份也壞掉才視為不可回復
+    （明確告知使用者，不靜默建立空白資料庫蓋過去）」——不能吞掉這個情況、
+    也不能悄悄用一個空白 db 取代，讓使用者以為資料還在。
+    """
+
+
 class JobsStore:
     """一個 SQLite-backed 的 Job/Session store。
 
@@ -61,6 +71,53 @@ class JobsStore:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._transaction() as conn:
             conn.executescript(_SCHEMA)
+
+    @property
+    def _backup_path(self) -> Path:
+        return self._db_path.with_name(self._db_path.name + ".bak")
+
+    def _backup_before_write(self) -> None:
+        """寫入交易前，把目前的 db 檔案複製成 `.bak`。
+
+        單一使用者、低寫入量的工具，用「每次寫入前整檔複製」這種最簡單的做法
+        就夠了，不需要 diff/多版本備份這類過度設計——db 檔案本身通常不大，
+        複製一次的成本可忽略。`exists()` 這個 guard 正常流程下不會擋到什麼
+        （`__init__` 的 `executescript` 已經是一次真正的 commit，db 檔案在第一次
+        呼叫這裡之前就存在），保留只是防禦 db 檔案被外部意外刪除的極端情況。
+        """
+        if self._db_path.exists():
+            shutil.copy2(self._db_path, self._backup_path)
+
+    def restore_from_backup(self) -> None:
+        """從 `.bak` 還原 jobs.db，供呼叫端在偵測到 db 損毀時使用。
+
+        還原前先用 `PRAGMA integrity_check` 驗證備份本身是完整的 SQLite 檔案——
+        如果連備份都壞了才悄悄複製過去，使用者會以為資料救回來了，實際上換了
+        一顆一樣壞的檔案，比明確報錯更糟。備份不存在或備份本身損毀，兩種情況
+        都對應 PRD 的「備份也壞掉才視為不可回復」，統一拋 JobsStoreCorruptionError。
+        """
+        if not self._backup_path.exists():
+            raise JobsStoreCorruptionError(
+                "jobs.db 已損毀，且找不到備份檔案可還原：%s" % self._backup_path
+            )
+
+        try:
+            conn = sqlite3.connect(self._backup_path)
+            with contextlib.closing(conn):
+                result = conn.execute("PRAGMA integrity_check").fetchone()
+        except sqlite3.DatabaseError as exc:
+            raise JobsStoreCorruptionError(
+                "jobs.db 已損毀，且備份檔案本身也無法讀取，不可回復：%s（%s）"
+                % (self._backup_path, exc)
+            ) from exc
+
+        if result is None or result[0] != "ok":
+            raise JobsStoreCorruptionError(
+                "jobs.db 已損毀，且備份檔案本身完整性檢查失敗，不可回復：%s"
+                % self._backup_path
+            )
+
+        shutil.copy2(self._backup_path, self._db_path)
 
     @contextlib.contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -82,6 +139,7 @@ class JobsStore:
     ) -> str:
         job_id = str(uuid.uuid4())
         now = _now()
+        self._backup_before_write()
         with self._transaction() as conn:
             conn.execute(
                 """
@@ -126,6 +184,7 @@ class JobsStore:
     def record_revision(self, job_id: str, change_summary: str) -> int:
         """寫入一筆修改紀錄，回傳新建立的 revision_id（confirm_commit 要把它回傳給呼叫端）。"""
         now = _now()
+        self._backup_before_write()
         with self._transaction() as conn:
             cursor = conn.execute(
                 "INSERT INTO revisions (job_id, committed_at, change_summary) VALUES (?, ?, ?)",
@@ -143,6 +202,7 @@ class JobsStore:
         「一個 job 同時只有一筆待確認變更、新的覆蓋舊的」這條 spec 規則。
         """
         change_token = str(uuid.uuid4())
+        self._backup_before_write()
         with self._transaction() as conn:
             conn.execute(
                 """
@@ -170,5 +230,6 @@ class JobsStore:
         }
 
     def clear_pending_change(self, job_id: str) -> None:
+        self._backup_before_write()
         with self._transaction() as conn:
             conn.execute("DELETE FROM pending_changes WHERE job_id = ?", (job_id,))

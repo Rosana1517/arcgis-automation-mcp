@@ -1,5 +1,6 @@
 .env
 LLM測試.txt
+license.key
 *.db
 __pycache__/
 *.pyc
