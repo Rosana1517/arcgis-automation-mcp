@@ -8,21 +8,30 @@
 ## 2. 功能列表（v1）
 
 ### 必須有（MVP，對應 arcgis-automation-v1-spec.md 六個 child issue）
-- [ ] Job/Session 資料模型：每個案子各自存檔、可續改（Child Issue #1）
-- [ ] Engine Router：自動偵測機器該用 ArcGIS Pro 還是 ArcMap Legacy（Child Issue #2）
-- [ ] MCP action-guard 工具介面：read_state / propose_change（含預覽）/ confirm_commit（Child Issue #3）
-- [ ] ArcPy Adapter（ArcGIS Pro）：headless 操作 `.aprx`（Child Issue #4）
-- [ ] Legacy ArcMap Adapter（10.3/10.4.1）：headless 操作 `.mxd`（Child Issue #5）
-- [ ] 需求輸入層：對話式文字輸入 + 圖面解析（多模態）+ 續改指令翻譯（Child Issue #6）
+- [x] Job/Session 資料模型：每個案子各自存檔、可續改（Child Issue #1）
+- [x] Engine Router：自動偵測機器該用 ArcGIS Pro 還是 ArcMap Legacy（Child Issue #2）
+- [x] MCP action-guard 工具介面：read_state / propose_change（含預覽）/ confirm_commit（Child Issue #3）
+- [x] ArcPy Adapter（ArcGIS Pro）：headless 操作 `.aprx`（Child Issue #4，只有 Unit 測試，無 Pro 機器真機驗證）
+- [x] Legacy ArcMap Adapter（10.3/10.4.1）：headless 操作 `.mxd`（Child Issue #5）
+- [x] 需求輸入層：對話式文字輸入 + 圖面解析（多模態）+ 續改指令翻譯（Child Issue #6，圖面解析路徑未真機驗證）
+
+### 必須有（v1.1，2026-08-25 新增：從「驗證概念的原型」走向「可商業化」的四項決策）
+- [ ] **正式產品介面**：把 `real_flow_cli.py`/`real_flow_gui.py` 從「開發者冒煙測試腳本」補強成正式產品介面（參數驗證、可讀的錯誤訊息、進度顯示）。**這輪不做 MCP/AI client 協定層**（不接 Claude Desktop/Code 這類外部 client），CLI/GUI 就是唯一對外介面，之後有需要再加協定層，不衝突
+- [ ] **授權驗證**：離線機器碼綁定，每台機器啟動時驗證授權碼跟本機機器碼是否對應。授權以公司為單位採購（一組授權碼可對應多台機器的授權數量上限），每台機器各自單機單使用者，機器之間不互通、不做多人協作
+- [ ] **錯誤復原機制**：`jobs.db` 寫入前自動備份；Legacy Adapter 的 `.mxd` 寫入失敗時還原原檔（Pro Adapter 的 `os.replace()` 已經是原子寫入，不用額外處理）
+- [x] **原始資料集支援**：**2026-08-25 技術驗證（spike）結果：這台機器上不可行，維持 `.lyr`-only**。`arcpy.KMLToLayer_conversion`（原本認為可能繞過崩潰路徑，因為樣式來自 KML 本身）真機實測一樣無限期卡死（等超過 150 秒手動 kill），確認 KML 轉換一樣會觸發「自動產生預設符號」這個壞掉的元件——跟 `.shp` 是同一類根因，不是猜測。結論：`.lyr`-only 限制維持不變，這條 PRD 驗收標準改用預先寫好的退路（見第 9 節）
 
 ### 將來再說
 - Ollama 本地 LLM 整合
 - Windows-MCP 保底層（無 API 機器的 RPA 方案）
-- 多人協作／多使用者權限管理
-- 商業化完整安裝包 + 前端 UI
+- 多人協作／多使用者權限管理（授權驗證不等於多人協作，見上——每台機器仍是單機單使用者）
+- MCP/AI client 協定層（官方 MCP SDK 或自訂協定）——這輪先用 CLI/GUI 當正式介面
+- 線上授權伺服器（先用離線機器碼綁定，不需要你維運後端）
+- 商業化完整安裝精靈 + 前端 UI（CLI/GUI 已是這輪定案的介面形態）
 
 ## 3. 用戶流程
 
+0. 使用者透過 CLI/GUI 啟動工具，先驗證離線授權碼是否對應這台機器的機器碼，不通過就拒絕執行並明確告知原因
 1. 使用者輸入圖面交付需求（文字描述，或附一張範例圖面）
 2. 系統呼叫雲端多模態 LLM 分析需求，產出結構化 spec，建立新 job
 3. Engine Router 自動偵測目前機器可用的 ArcGIS 環境，決定用哪個 Adapter
@@ -41,6 +50,9 @@
 | MCP 工具介面 | action-guard 化的 read_state/propose_change/confirm_commit，統一分派給對應 Adapter |
 | ArcPy Adapter（Pro） | 實際呼叫 `arcpy.mp` 操作 `.aprx` |
 | Legacy ArcMap Adapter | 實際呼叫 `arcpy.mapping` 操作 `.mxd` |
+| 授權驗證模組（新） | 啟動時驗證離線授權碼是否對應本機機器碼，不通過就拒絕執行 |
+| 錯誤復原機制（新） | `jobs.db` 寫入前備份；`.mxd`/`.aprx` 寫入失敗時還原原檔 |
+| 正式產品介面（新） | CLI/GUI 補齊參數驗證、可讀錯誤訊息、進度顯示，取代原本的冒煙測試腳本定位 |
 
 ## 5. 每個功能的完成定義
 
@@ -49,6 +61,9 @@
 - **MCP 工具介面**：`confirm_commit` 沒有對應的、未過期的 `propose_change` 結果時明確拒絕；`change_token` 不符時明確拒絕；預覽檔案依 job_id 隔離
 - **ArcPy/Legacy Adapter**：`propose_change` 不修改原始檔案，`confirm_commit` 原子寫入（先寫暫存檔、成功才覆蓋）
 - **需求輸入層**：純文字輸入可產出結構完整的 requirement_spec；`plan_operations` 依 requirement_spec + read_state 產出的操作步驟清單，每一步都是可直接餵給 propose_change 的合法 change_spec（action 落在 v1 支援範圍內）；`translate_revision` 產出的 change_spec 可直接餵給 propose_change
+- **授權驗證模組**：授權碼跟本機機器碼不對應時，工具在跑任何 ArcGIS 操作之前就明確拒絕並印出原因，不會跑到一半才失敗；合法授權碼在同一台機器上重複驗證要一致通過
+- **錯誤復原機制**：`jobs.db` 損毀時能從備份還原、不會整組 job 歷史遺失；Legacy Adapter 的 `.mxd` 寫入中途失敗（如磁碟滿、程序被中斷）時原檔案維持寫入前的內容，不會留下半寫壞檔
+- **正式產品介面**：CLI/GUI 對缺參數、路徑不存在、授權失敗等常見錯誤都有可讀的中文錯誤訊息，不是讓底層例外的 traceback 直接曝露給使用者
 
 ## 6. 數據字段
 
@@ -60,14 +75,20 @@
 - 機器沒有可用 ArcGIS 環境：Engine Router 拋出 `AdapterNotFoundError`，明確告知使用者
 - 變更已過期（超過 15 分鐘未確認）：`confirm_commit` 回傳明確的「已過期，請重新 propose_change」錯誤
 - LLM 圖面解析結果不確定：v1 不做自動重試或多輪追問，由使用者重新輸入
+- 授權碼跟本機機器碼不對應：拒絕執行，明確告知「這台機器未授權」，不模糊成其他錯誤訊息
+- `jobs.db` 損毀：從備份還原，備份也壞掉才視為不可回復（明確告知使用者，不靜默建立空白資料庫蓋過去）
+- `.mxd`/`.aprx` 寫入中途失敗：還原成寫入前的內容，`confirm_commit` 回傳明確的寫入失敗訊息，不是靜默當作成功
 
 ## 8. 不做什麼 ⚠️
 
 - 不做 Ollama／本地 LLM 整合
 - 不做 Windows-MCP／RPA 保底層的實際實作（設計已定案，暫緩實作）
-- 不做多人協作／多使用者權限管理
-- 不做完整商業化安裝包與前端 UI（v1 先以 MCP client 形態驗證核心流程）
+- 不做多人協作／多使用者權限管理（授權驗證只確認「這台機器有沒有被授權」，不等於多人協作，見 2.）
+- 不做 MCP/AI client 協定層（官方 MCP SDK 或自訂協定）——CLI/GUI 是這輪定案的正式對外介面，之後有需要再加，不衝突
+- 不做線上授權伺服器（離線機器碼綁定，不需要維運後端，代價是不能遠端撤銷或動態調整授權數量）
+- 不做完整商業化安裝精靈（CLI/GUI + PyInstaller 打包已足夠這輪的部署形態）
 - 不做多輪對話式追問澄清（單次輸入產出結果，不夠清楚由使用者自己重新輸入）
+- **原始資料集支援的範圍不承諾**：`.kml`／`.shp` 支援到什麼程度視技術驗證（spike）結果而定，`.shp` 有已知的真機崩潰風險（見 ARCH.md），驗證不出安全做法就維持現有 `.lyr`-only 限制，不會為了硬做而繞過已知的當機風險
 
 ## 9. 驗收清單
 
@@ -76,3 +97,6 @@
 - [ ] 同一流程在 ArcMap 10.3 或 10.4.1 機器上也能跑通，Engine Router 正確自動偵測
 - [ ] 所有 confirm_commit 動作都有對應 job/session 紀錄可查
 - [ ] `sh verify.sh` 全綠
+- [ ] 未授權機器（機器碼不對應）無法執行任何 ArcGIS 操作，錯誤訊息明確
+- [ ] `jobs.db` 或專案檔寫入失敗有可驗證的復原路徑（不是「理論上應該可以」，要真的測過壞掉後能還原）
+- [x] ~~至少一種非 `.lyr` 的原始資料格式可以直接餵給 `add_layer`~~ → **技術驗證證明這台機器不可行**（`.kml` 真機測試跟 `.shp` 一樣無限期卡死），改成「已產出明確的技術驗證報告，說明為何維持 `.lyr`-only」，見上方第 8 節與 ARCH.md 已知限制
