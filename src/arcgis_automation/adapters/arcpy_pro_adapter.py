@@ -31,6 +31,19 @@ class UnsupportedActionError(Exception):
     """change_spec 的 action 不在 v1 支援範圍內。"""
 
 
+class LayerNotFoundError(Exception):
+    """change_spec 指定的 layer 名稱在目前地圖裡找不到。
+
+    2026-08-22 code review 抓到：原本用 next(... ) 找不到會丟沒有任何訊息的
+    StopIteration，看不出是哪個圖層名稱找錯——跟 arcpy_legacy_adapter.py 的
+    LayerNotFoundError 是同一類問題，這裡是 Pro 這條路徑的對應修正。
+    """
+
+
+class LayoutNotFoundError(Exception):
+    """change_spec 指定的 layout 名稱在目前專案裡找不到。"""
+
+
 class ArcPyProAdapter:
     """實作 adapters.protocol.GISAdapter，底層呼叫 arcpy.mp。
 
@@ -61,7 +74,13 @@ class ArcPyProAdapter:
         layout = project.listLayouts()[0]
         layout.exportToPNG(preview_path)
 
-        return {"diff_summary": summary}
+        # 2026-08-22 code review 抓到：這裡原本只回傳 diff_summary，跟
+        # ArcMapLegacyAdapter 的 propose_change（含 success/unsupported_options）
+        # 形狀不對稱——MCPTools 用 result.get("unsupported_options", []) 判斷是否
+        # 失敗，兩個 Adapter 的回傳形狀不一致是脆弱契約，明講成一致的形狀。
+        # Pro 這條路徑目前沒有「部分失敗」的概念（_apply_change 失敗一律直接
+        # raise，不會走到這裡），所以固定回傳 success=True/unsupported_options=[]。
+        return {"diff_summary": summary, "success": True, "unsupported_options": []}
 
     def confirm_commit(self, project_path: str, change_spec: dict[str, Any]) -> dict[str, Any]:
         project = self._arcpy.mp.ArcGISProject(project_path)
@@ -73,7 +92,7 @@ class ArcPyProAdapter:
             project.saveACopy(tmp_path)
             os.replace(tmp_path, project_path)
 
-        return {"success": True}
+        return {"success": True, "unsupported_options": []}
 
     def _apply_change(self, project: Any, change_spec: dict[str, Any]) -> str:
         action = change_spec.get("action")
@@ -109,9 +128,12 @@ class ArcPyProAdapter:
             # 不能對缺 layout 欄位的 change_spec 直接 KeyError。
             layout_name = change_spec.get("layout")
             if layout_name is not None:
-                layout = next(
-                    lo for lo in project.listLayouts() if lo.name == layout_name
-                )
+                try:
+                    layout = next(
+                        lo for lo in project.listLayouts() if lo.name == layout_name
+                    )
+                except StopIteration:
+                    raise LayoutNotFoundError(f"找不到 layout：{layout_name}") from None
             else:
                 layout = project.listLayouts()[0]
 
@@ -126,9 +148,13 @@ class ArcPyProAdapter:
             return f"exported layout {layout.name} to {output_path}"
 
         # 只有 set_symbology / set_label 需要先找到目標圖層。
-        layer = next(
-            layer for layer in active_map.listLayers() if layer.name == change_spec["layer"]
-        )
+        layer_name = change_spec["layer"]
+        try:
+            layer = next(
+                layer for layer in active_map.listLayers() if layer.name == layer_name
+            )
+        except StopIteration:
+            raise LayerNotFoundError(f"找不到圖層：{layer_name}") from None
 
         if action == "set_symbology":
             symbology = layer.symbology

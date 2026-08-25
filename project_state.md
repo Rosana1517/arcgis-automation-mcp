@@ -120,6 +120,46 @@ Geoprocessing Specialist「工作流程紀律」補上明確規則：對某圖�
 不是肉眼看過去覺得對）。`sh verify.sh` 74 測試全綠（純 Prompt 文字調整，沒動任何
 測試斷言的程式邏輯，不需要新增測試）。
 
+## 2026-08-25：兩個 agent 交叉審查（/coding-standards）抓到 4 個問題，已修 3 個
+
+使用者要求叫 agent 互相監督做 code review。流程：Agent A（Code Reviewer 角色）先對照
+`/coding-standards` 檢查清單審查，Agent B（Reality Checker 角色）不預設信任 A、自己重讀
+程式碼＋獨立重跑 `verify.sh`，逐條查證 A 的結論有沒有誇大或遺漏。
+
+**B 查證後的結論**（比 A 原始報告更準確）：
+1. **（B 新發現，A 沒提到）`ArcPyProAdapter.propose_change` 完全不回傳
+   `success`/`unsupported_options`，跟 `ArcMapLegacyAdapter` 的回傳形狀不對稱**——已修：
+   兩個方法都明確回傳這兩個欄位（Pro 目前沒有部分失敗的概念，固定
+   `success=True`/`unsupported_options=[]`）。`protocol.py` 的 docstring 也補上這個
+   延伸契約的說明。
+2. **Legacy／Pro 兩個 Adapter 找不到指定圖層/layout 時丟出無訊息的
+   `IndexError`／`StopIteration`**——已修：新增 `LayerNotFoundError`（兩個檔案各自定義，
+   跟現有 `UnsupportedActionError` 一樣不共用）、Pro 額外新增 `LayoutNotFoundError`，
+   訊息帶上實際查詢的名稱。**A 一度以為 2026-08-22 新加的 plan_operations 順序規則能
+   降低這個風險，B 查證後駁回**——那條規則只是自然語言指令，`requirement_intake.py`
+   完全沒有程式碼驗證 LLM 是否遵守，防線是假的，風險不下修。
+3. **`mcp_tools.propose_change` 只看 `unsupported_options`，沒看 `success`**——已修：
+   兩個欄位都查，`unsupported_options` 用 `or []` 防 `None` 被吃掉（B 指出 `.get(key,
+   default)` 的預設值只在鍵不存在時生效，`None` 不會觸發預設值）。
+4. **action 字串（`add_layer` 等）多處重複裸字面值，無共用常數**——B 判定為最低優先的
+   風格問題，這次**沒有**跟著修（範圍之外，避免順手重構）。
+
+**新增測試** 5 個（Legacy 1、Pro 3、MCPTools 1），`sh verify.sh` 79 測試全綠（74→79）。
+
+**真機驗證（補測，環境恢復後）**：第一次嘗試時 `import arcpy` 直接炸
+`ImportError: DLL load failed`（`arcgisscripting` 載入失敗），`engine_router.
+detect_environment()` 也回報偵測不到任何 ArcGIS 安裝——確認不是本專案程式碼造成
+（`ArcGIS License Manager` 服務仍在跑、無殘留卡住的程序），過一段時間重試後環境
+自行恢復（`ProductInfo() = ArcInfo`），懷疑是當下的 Windows Update／防毒軟體鎖檔
+之類的暫時性狀態。環境恢復後對真實 ArcMap 10.3 跑通：查詢不存在的圖層名稱
+（`does_not_exist_layer_xyz`）正確拋出帶圖層名稱的 `LayerNotFoundError`（透過
+Python 2.7/3 橋接正確序列化回傳，不是裸的 `IndexError`），且不會留下假的
+pending change 或 revision。測試用的 `.mxd` 是使用者真實論文檔案的副本
+（64 個圖層，比先前的輕量測試 fixture 大很多，讀取較慢——這次測試同時發現
+`ArcMapLegacyBridgeAdapter` 預設 60 秒逾時對這種大小的專案偏緊，實際跑用了
+180 秒逾時才順利完成，**這個逾時值目前是寫死的常數，值得記一筆已知限制**，
+一般使用情境的 `.mxd` 複雜度若跟論文等級的圖層數相近，預設 60 秒可能不夠）。
+
 ## 已知問題
 
 1. ~~LLM 具體串接未實作~~ ✅ 已解決（見上）。
@@ -128,6 +168,7 @@ Geoprocessing Specialist「工作流程紀律」補上明確規則：對某圖�
 3. **`composition_root.py` 對 Pro 路徑的假設還沒驗證過**——`ArcPyProAdapter()` 假設呼叫進程本身 import 得到 `arcpy.mp`，但 ArcGIS Pro 的 arcpy 是它自己的內嵌 Python 3 環境（`arcgispro-py3`），理論上可能跟 Legacy Adapter 當初一樣碰到跨行程問題，這台機器沒有 Pro 無法實測，先照 v1 spec 原本假設走。
 4. Python 2.7/Windows 組合下 `confirm_commit` 的原子寫入不是真正原子的（`os.replace()` 在 Python 2 不存在，改用先刪除再 rename，有極短暫空窗），Pro Adapter（Python 3）走真正的 `os.replace()` 沒有這個問題。
 5. **這台機器的 ArcGIS Desktop 安裝本身有問題**（不是本專案的問題，但會持續影響這台機器上能測什麼）——原始資料集的預設符號渲染會卡死，值得使用者找時間修復安裝，修好之後 `.lyr`-only 這條限制理論上可以再評估要不要放寬。
+6. **`ArcMapLegacyBridgeAdapter` 的 60 秒逾時（`DEFAULT_TIMEOUT_SECONDS`）是寫死的常數，對圖層數較多的大型 `.mxd` 可能不夠**——2026-08-25 用一份 64 圖層的真實 `.mxd` 測試時，預設 60 秒逾時，拉到 180 秒才順利完成。v1 目前沒有依專案複雜度動態調整逾時的機制。
 
 ## 下一步
 

@@ -10,7 +10,12 @@ from unittest import mock
 
 import pytest
 
-from arcgis_automation.adapters.arcpy_pro_adapter import ArcPyProAdapter, UnsupportedActionError
+from arcgis_automation.adapters.arcpy_pro_adapter import (
+    ArcPyProAdapter,
+    LayerNotFoundError,
+    LayoutNotFoundError,
+    UnsupportedActionError,
+)
 
 
 def _make_fake_arcpy(layer_names: list[str], layout_names: list[str]):
@@ -138,6 +143,50 @@ def test_add_layer_with_raw_dataset_path_rejected(tmp_path):
     active_map.addDataFromPath.assert_not_called()
 
     active_map.addDataFromPath.assert_not_called()
+
+
+def test_set_symbology_with_unknown_layer_raises_layer_not_found_error(tmp_path):
+    """2026-08-22 code review 抓到：原本用 next(...) 找不到圖層會丟沒有訊息的
+    StopIteration，同一類問題 arcpy_legacy_adapter.py 也有，這是 Pro 這條路徑
+    的對應修正。"""
+    fake_arcpy, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+
+    with pytest.raises(LayerNotFoundError, match="parcels"):
+        adapter.propose_change(
+            "C:\\proj\\a.aprx",
+            {"action": "set_symbology", "layer": "parcels", "params": {}},
+            "C:\\tmp\\p.png",
+        )
+
+
+def test_export_layout_with_unknown_layout_raises_layout_not_found_error(tmp_path):
+    fake_arcpy, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+
+    with pytest.raises(LayoutNotFoundError, match="DoesNotExist"):
+        adapter.propose_change(
+            "C:\\proj\\a.aprx",
+            {"action": "export_layout", "layout": "DoesNotExist", "output_path": "C:\\out\\x.pdf"},
+            "C:\\tmp\\p.png",
+        )
+
+
+def test_propose_change_return_shape_includes_success_and_unsupported_options(tmp_path):
+    """2026-08-22 code review 抓到：propose_change 原本只回傳 diff_summary，
+    跟 ArcMapLegacyAdapter 的回傳形狀不對稱，MCPTools 檢查 success/
+    unsupported_options 時只能依賴預設值猜測——明講成一致的形狀。"""
+    fake_arcpy, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+
+    result = adapter.propose_change(
+        "C:\\proj\\a.aprx",
+        {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\x.pdf"},
+        str(tmp_path / "p.png"),
+    )
+
+    assert result["success"] is True
+    assert result["unsupported_options"] == []
 
 
 def test_set_symbology_updates_named_layer(tmp_path):

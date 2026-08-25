@@ -68,8 +68,12 @@ class MCPTools:
         preview_path = self._preview_dir / f"preview_{job_id}.png"
         result = adapter.propose_change(job["project_path"], change_spec, str(preview_path))
 
-        unsupported_options = result.get("unsupported_options", [])
-        if unsupported_options:
+        # 2026-08-22 code review 抓到：這裡原本只看 unsupported_options，沒看
+        # success——兩者目前剛好同步（unsupported_options 非空則 success 必為
+        # False），但這是隱含不變式而非型別保證的契約，任一 Adapter 未來只改
+        # 其中一個欄位就會悄悄失效。兩個欄位都查，任一個代表失敗就視為失敗。
+        unsupported_options = result.get("unsupported_options") or []
+        if unsupported_options or not result.get("success", True):
             # 2026-08-22 抓到的真 bug：Adapter 回報 unsupported_options 時完全沒套用
             # 變更、也沒匯出預覽（見各 Adapter 的提早回傳邏輯），但這裡原本還是照樣發
             # change_token、照樣宣稱 preview_path 有效——preview_path 那個檔案其實

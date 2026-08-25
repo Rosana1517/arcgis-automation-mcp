@@ -11,6 +11,7 @@ import pytest
 
 from arcgis_automation.adapters.arcpy_legacy_adapter import (
     ArcMapLegacyAdapter,
+    LayerNotFoundError,
     UnsupportedActionError,
 )
 
@@ -165,6 +166,22 @@ def test_set_symbology_with_supported_param_calls_update_layer(tmp_path):
     assert result["success"] is True
     assert result["unsupported_options"] == []
     fake_mapping.UpdateLayer.assert_called_once()
+
+
+def test_set_label_with_unknown_layer_raises_layer_not_found_error(tmp_path):
+    """2026-08-22 code review 抓到：原本 ListLayers() 查無圖層時直接 layers[0]
+    會丟沒有訊息的 IndexError，看不出是哪個圖層名稱找錯——這是 plan_operations
+    已知會發生的情境（LLM 幻覺圖層名稱），不是理論風險。"""
+    fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    fake_mapping.ListLayers.return_value = []  # 模擬指定的圖層名稱查無結果
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+
+    with pytest.raises(LayerNotFoundError, match="parcels"):
+        adapter.propose_change(
+            "C:\\proj\\a.mxd",
+            {"action": "set_label", "layer": "parcels", "params": {}},
+            str(tmp_path / "p.png"),
+        )
 
 
 def test_export_layout_calls_export_to_pdf(tmp_path):

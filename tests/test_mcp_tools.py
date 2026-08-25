@@ -148,6 +148,40 @@ class _UnsupportedOptionsAdapter:
         return {"success": False, "unsupported_options": ["color_ramp"]}
 
 
+class _SuccessFalseWithoutUnsupportedOptionsAdapter:
+    """回傳 success: False 但完全不含 unsupported_options 鍵——模擬「只同步了一個
+    欄位」的 Adapter 契約漂移情境（2026-08-22 code review 抓到的脆弱契約）。"""
+
+    def read_state(self, project_path: str) -> dict[str, Any]:
+        return {"layers": []}
+
+    def propose_change(
+        self, project_path: str, change_spec: dict[str, Any], preview_path: str
+    ) -> dict[str, Any]:
+        return {"diff_summary": "", "success": False}
+
+    def confirm_commit(self, project_path: str, change_spec: dict[str, Any]) -> dict[str, Any]:
+        return {"success": False}
+
+
+def test_propose_change_checks_success_even_when_unsupported_options_missing(tmp_path):
+    """只看 unsupported_options 不夠——success: False 但沒有 unsupported_options
+    鍵時，原本會被 .get(..., []) 的預設值吃掉、誤判成功。"""
+    store = JobsStore(tmp_path / "jobs.db")
+    tools = MCPTools(
+        store=store,
+        adapters={ADAPTER_ARCPY_PRO: _SuccessFalseWithoutUnsupportedOptionsAdapter()},
+        preview_dir=tmp_path / "previews",
+    )
+    job_id = tools._store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+
+    result = tools.propose_change(job_id, {"action": "export_layout"})
+
+    assert result["change_token"] is None
+    assert result["preview_path"] is None
+    assert tools._store.get_pending_change(job_id) is None
+
+
 def test_propose_change_with_unsupported_options_does_not_issue_token_or_claim_preview(tmp_path):
     """2026-08-22 抓到的真 bug：Adapter 回報失敗時，MCPTools 原本還是照樣發
     change_token、照樣宣稱 preview_path 有效，讓呼叫端誤以為預覽已經產生。"""

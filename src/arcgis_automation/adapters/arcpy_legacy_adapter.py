@@ -64,6 +64,16 @@ class UnsupportedActionError(Exception):
     """change_spec 的 action 完全不在 v1 支援範圍內。"""
 
 
+class LayerNotFoundError(Exception):
+    """change_spec 指定的 layer 名稱在目前專案裡找不到。
+
+    2026-08-22 code review 抓到：原本沒有這個例外類型，找不到圖層時
+    ListLayers() 回傳空 list、直接 layers[0] 會丟 IndexError，沒有任何訊息
+    看得出是哪個圖層名稱找錯——但這正是 plan_operations 已知會發生的情境
+    （LLM 幻覺圖層名稱，見 project_state.md 已知問題 1a），不是理論風險。
+    """
+
+
 class ArcMapLegacyAdapter(object):
     def __init__(self, arcpy_module=None):
         self._arcpy = arcpy_module if arcpy_module is not None else _import_arcpy()
@@ -170,7 +180,10 @@ class ArcMapLegacyAdapter(object):
                 "unsupported_options": [],
             }
 
-        layers = self._arcpy.mapping.ListLayers(mxd, change_spec["layer"], df)
+        layer_name = change_spec["layer"]
+        layers = self._arcpy.mapping.ListLayers(mxd, layer_name, df)
+        if not layers:
+            raise LayerNotFoundError("找不到圖層：%s" % layer_name)
         layer = layers[0]
 
         if action == "set_symbology":
