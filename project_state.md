@@ -324,9 +324,70 @@ licensing 那批 B 判定 ship as-is，無需修。錯誤復原那批 B 抓到 3
 
 `sh verify.sh` 全綠，102 測試（101→102）。
 
+## 2026-08-25（同一天，再後續）：追查「為何手動可以、自動化卡住」，鎖定授權子系統壞死，三條繞路方案全部撞牆
+
+使用者質疑「GUI 手動操作沒事，為什麼獨立腳本會卡住」，逼出比 `.kml` 也會卡死更深一層
+的根因，也逼出三個候選解法，全部真機驗證過：
+
+**根因精確化**：`ArcGIS Administrator` 截圖直接證實這台機器的 Desktop 授權設定是
+**Advanced (ArcInfo) Concurrent Use**，License Manager 欄位顯示 `Not_Set`——設定成要找
+一台網路授權伺服器，但根本沒指定是哪一台。改選 **Advanced (ArcInfo) Single Use**（登錄檔
+`SingleUse_Installed: Professional` 確認本機這份授權存在）+ `Apply` + 重開機，
+`SEAT_PREFERENCE` 確認從 `Float` 改成 `Fixed` 且撐過重開機——**但 `CheckProduct('ArcInfo')`
+依然回報 `NotLicensed`，地理處理工具依然卡死**。結論：不是模式選錯，是這台機器的
+Single Use「Professional」授權本身很可能沒有真正跑完 Esri 的啟用手續（`Authorize Now`
+按鈕當時是灰的），需要授權序號重新授權，純設定切換解決不了。
+
+**NeuroArxiv 交叉驗證**（8 篇論文，cs.SE + cs.HC）：這個問題本質是系統整合/授權問題，
+不是 arXiv 會收的研究題目，7 篇全部離題（RPA 任務選型、UI 理解與對話類），唯一有用的
+是 *UFO2: The Desktop AgentOS*（2025）——常駐 per-app agent、能走原生 API 就不要每次
+重開新行程。這推出兩個候選方案，但**都在真機上被同一個根因擋住**：
+
+1. **方案 1（常駐 arcpy 行程）— 已排除**：回頭檢視 `verify_license_fix.py` 的既有證據，
+   同一個行程裡先成功呼叫 `ProductInfo`/`CheckProduct`、接著才卡在
+   `CreateFeatureclass_management`——證明卡死點是「行程第一次真的呼叫 GP 工具」那一刻，
+   跟行程活多久、常駐與否無關，不用額外測試就能排除。
+2. **方案 2（COM 連已開啟的 ArcMap session）— 已排除**：`[Runtime.InteropServices.Marshal]::GetActiveObject("esriFramework.AppRef")`
+   → `MK_E_UNAVAILABLE`（沒有註冊 ROT 物件）；改用官方文件的
+   `CoCreate AppRef + GetAppFromHWnd(hwnd)` 模式，先踩到 64-bit PowerShell 查錯
+   32-bit COM registry view 導致 `Class not registered`，換 32-bit PowerShell
+   （`SysWOW64`）後對齊，結果是 `CLASS_E_CLASSNOTAVAILABLE`——連建立一個輕量 COM
+   自動化物件都要重新過一次授權檢查，一樣卡在壞掉的授權子系統，只是這次秒拒不是卡死。
+3. **方案 3（ArcMap Python Add-In 常駐 process 內執行）— 已排除**：先用 ArcMap 內建
+   Python 視窗手動驗證「process 內執行 arcpy GP 工具完全正常」（`CreateFeatureclass`
+   0.05 秒成功），證實問題只在外部新行程/新物件。照 Esri 官方 Add-In 規格手刻
+   `.esriaddinx`（沒裝 Add-In Wizard 工具，手刻 `Config.xml` + Python 模組），
+   放進 `Documents\ArcGIS\AddIns\Desktop10.3` 讓 ArcMap 自動掃描——`Add-In Manager`
+   確認有正確載入、`Commands` 底下也列出 Button，但 **Customize → Commands 對話框
+   搜尋不到這個指令，工具列拖不出來**。做了第二個完全獨立、極簡（純 ASCII、無
+   arcpy、只彈 MessageBox）的對照組 `MiniPing`，一樣的失敗模式——排除是
+   `SpikeQueueWorker.py` 內容本身的問題（中文/編碼/arcpy import），確認是這台機器
+   Add-In Command 注冊這個環節本身壞掉，兩個獨立測試百分之百一致重現。
+
+**三條完全不同的技術路線，卡在三個不同的環節，指向同一個結論**：這台機器除了
+「已經開著、一直沒關過的那個 ArcMap 互動視窗」本身，其他所有新的自動化進入點
+（新行程／新 COM 物件／新 Command 注冊）都不穩定——不是單一 bug，是整個授權/
+擴充元件層級都被拖累，不是能繞過去的範圍。已清掉兩個測試用 Add-In
+（`SpikeQueueWorker`、`MiniPing`）不留殘留。
+
+**產出**：新增 `raw_dataset_diagnostic.py` + `run_raw_dataset_diagnostic.bat` +
+`raw_dataset_diagnostic_README.txt`（打包成 `raw_dataset_diagnostic_for_10.4.1.zip`），
+獨立診斷工具，故意不透過 `arcgis_automation` 套件（該套件的 Adapter 已經把原始資料集
+擋掉了），直接測 arcpy 本身在新機器上還會不會卡死。每一步都在**獨立子行程**執行
+（不是同行程背景執行緒——實測 threading 版本會炸 `TypeError: 'NoneType' object is
+not callable`，arcpy 部分函式在非主執行緒呼叫不安全），逾時用 `Popen.kill()` 真的能
+中止，不像執行緒逾時後可能還在背景卡著。在這台已知壞掉的機器上實測過整支腳本本身：
+`license` 步驟秒過（4.6s），`gp_baseline`/`kml_convert` 正確在逾時秒數精準中止、
+沒有殘留殭屍行程——工具本身可靠，可以直接帶去 10.4.1 機器用。跟 `real_flow_cli.py`
+一樣不算進 `src/` 套件邊界。`sh verify.sh` 102 測試依然全綠（純新增獨立腳本，不影響
+既有測試）。
+
 ## 下一步（更新）
 
 - ~~`.shp`/`.kml` 原始資料集支援：技術驗證（spike）~~ ✅ 完成，結論：這台機器不可行，維持 `.lyr`-only（見上）
+- ~~追查「GUI 沒事、腳本卡住」的根因~~ ✅ 完成，鎖定授權子系統壞死，三條繞路方案全部驗證排除（見上）
+- **帶 `raw_dataset_diagnostic_for_10.4.1.zip` 去 10.4.1 機器測**——這是目前唯一還沒驗證的變因，結果會決定 `.lyr`-only 限制是這台機器特有還是所有 ArcMap 機器通病
+- 找到這台機器的 ArcGIS 10.3 授權序號，重新跑 Esri Software Authorization Wizard（治本，但需要使用者/IT 才能取得序號）
 - `licensing.verify_license()` 接進 `real_flow_cli.py`/`real_flow_gui.py` 啟動流程
 - `restore_from_backup()` 目前沒有任何呼叫端在偵測到 `jobs.db` 損毀時自動呼叫
 
