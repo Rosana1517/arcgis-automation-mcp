@@ -31,7 +31,11 @@ def test_pro_environment_wires_arcpy_pro_adapter(tmp_path):
     assert ADAPTER_ARCPY_LEGACY not in tools._adapters
 
 
-def test_legacy_environment_wires_bridge_adapter_with_detected_python_exe(tmp_path):
+def test_legacy_environment_wires_bridge_adapter_with_detected_python_exe(tmp_path, monkeypatch):
+    # 2026-08-25 code review 抓到：這條測試原本沒清掉
+    # ARCGIS_BRIDGE_TIMEOUT_SECONDS，如果剛好跑在設過這個變數的機器/CI 上，
+    # 「沒設環境變數」這個前提就不成立，斷言會無端失敗。
+    monkeypatch.delenv("ARCGIS_BRIDGE_TIMEOUT_SECONDS", raising=False)
     fake_env = DetectedEnvironment(
         adapter_used=ADAPTER_ARCPY_LEGACY, python_exe="C:\\Python27\\ArcGIS10.3\\python.exe"
     )
@@ -51,6 +55,65 @@ def test_legacy_environment_wires_bridge_adapter_with_detected_python_exe(tmp_pa
     assert isinstance(tools, MCPTools)
     assert tools._adapters[ADAPTER_ARCPY_LEGACY] is fake_bridge_adapter
     assert ADAPTER_ARCPY_PRO not in tools._adapters
+
+
+def test_legacy_environment_with_valid_timeout_env_var_passes_timeout_seconds(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCGIS_BRIDGE_TIMEOUT_SECONDS", "180")
+    fake_env = DetectedEnvironment(
+        adapter_used=ADAPTER_ARCPY_LEGACY, python_exe="C:\\Python27\\ArcGIS10.3\\python.exe"
+    )
+    fake_bridge_adapter = mock.Mock()
+
+    with mock.patch(
+        "arcgis_automation.composition_root.ArcMapLegacyBridgeAdapter",
+        return_value=fake_bridge_adapter,
+    ) as BridgeCls:
+        tools = composition_root.build_mcp_tools(
+            store=JobsStore(tmp_path / "jobs.db"),
+            preview_dir=tmp_path / "previews",
+            detect_environment=lambda: fake_env,
+        )
+
+    BridgeCls.assert_called_once_with(
+        python27_exe="C:\\Python27\\ArcGIS10.3\\python.exe", timeout_seconds=180
+    )
+    assert isinstance(tools, MCPTools)
+
+
+@pytest.mark.parametrize("invalid_value", ["abc", "-5", "0"])
+def test_legacy_environment_with_invalid_timeout_env_var_raises(tmp_path, monkeypatch, invalid_value):
+    monkeypatch.setenv("ARCGIS_BRIDGE_TIMEOUT_SECONDS", invalid_value)
+    fake_env = DetectedEnvironment(
+        adapter_used=ADAPTER_ARCPY_LEGACY, python_exe="C:\\Python27\\ArcGIS10.3\\python.exe"
+    )
+
+    with pytest.raises(composition_root.BridgeTimeoutConfigError):
+        composition_root.build_mcp_tools(
+            store=JobsStore(tmp_path / "jobs.db"),
+            preview_dir=tmp_path / "previews",
+            detect_environment=lambda: fake_env,
+        )
+
+
+def test_legacy_environment_with_blank_timeout_env_var_uses_default(tmp_path, monkeypatch):
+    """顯式設成空字串要跟「完全沒設」同一種效果（都用類別預設值），不是不合法值。"""
+    monkeypatch.setenv("ARCGIS_BRIDGE_TIMEOUT_SECONDS", "")
+    fake_env = DetectedEnvironment(
+        adapter_used=ADAPTER_ARCPY_LEGACY, python_exe="C:\\Python27\\ArcGIS10.3\\python.exe"
+    )
+    fake_bridge_adapter = mock.Mock()
+
+    with mock.patch(
+        "arcgis_automation.composition_root.ArcMapLegacyBridgeAdapter",
+        return_value=fake_bridge_adapter,
+    ) as BridgeCls:
+        composition_root.build_mcp_tools(
+            store=JobsStore(tmp_path / "jobs.db"),
+            preview_dir=tmp_path / "previews",
+            detect_environment=lambda: fake_env,
+        )
+
+    BridgeCls.assert_called_once_with(python27_exe="C:\\Python27\\ArcGIS10.3\\python.exe")
 
 
 def test_uses_default_store_and_preview_dir_when_not_provided():

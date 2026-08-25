@@ -34,6 +34,35 @@ class LLMConfigMissingError(Exception):
     """啟動 RequirementIntake 需要的 LLM 環境變數沒設定。"""
 
 
+class BridgeTimeoutConfigError(Exception):
+    """ARCGIS_BRIDGE_TIMEOUT_SECONDS 設了值，但不是合法的正整數秒數。"""
+
+
+def _resolve_bridge_timeout_seconds() -> int | None:
+    """讀取可選的逾時環境變數，回傳解析後的秒數；沒設就回傳 None。
+
+    回傳 None（而不是類別的預設值 60）讓呼叫端可以選擇完全不傳
+    timeout_seconds 這個 kwarg，交給 ArcMapLegacyBridgeAdapter 自己的
+    預設值生效——避免這裡的 60 跟類別裡的 60 兩處常數各自維護、將來改
+    其中一處忘了改另一處。
+    """
+    raw_value = os.environ.get("ARCGIS_BRIDGE_TIMEOUT_SECONDS", "").strip()
+    if not raw_value:
+        return None
+
+    try:
+        parsed = int(raw_value)
+    except ValueError:
+        parsed = None
+
+    if parsed is None or parsed <= 0:
+        raise BridgeTimeoutConfigError(
+            f"環境變數 ARCGIS_BRIDGE_TIMEOUT_SECONDS 的值不合法：{raw_value!r}"
+            "（必須是正整數秒數，例如 180）。"
+        )
+    return parsed
+
+
 def build_mcp_tools(
     store: JobsStore | None = None,
     preview_dir: Path | None = None,
@@ -51,7 +80,13 @@ def build_mcp_tools(
     if env.adapter_used == ADAPTER_ARCPY_PRO:
         adapters[ADAPTER_ARCPY_PRO] = ArcPyProAdapter()
     elif env.adapter_used == ADAPTER_ARCPY_LEGACY:
-        adapters[ADAPTER_ARCPY_LEGACY] = ArcMapLegacyBridgeAdapter(python27_exe=env.python_exe)
+        timeout_seconds = _resolve_bridge_timeout_seconds()
+        if timeout_seconds is None:
+            adapters[ADAPTER_ARCPY_LEGACY] = ArcMapLegacyBridgeAdapter(python27_exe=env.python_exe)
+        else:
+            adapters[ADAPTER_ARCPY_LEGACY] = ArcMapLegacyBridgeAdapter(
+                python27_exe=env.python_exe, timeout_seconds=timeout_seconds
+            )
 
     return MCPTools(
         store=store if store is not None else JobsStore(),

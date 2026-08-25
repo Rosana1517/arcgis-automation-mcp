@@ -160,6 +160,37 @@ pending change 或 revision。測試用的 `.mxd` 是使用者真實論文檔案
 180 秒逾時才順利完成，**這個逾時值目前是寫死的常數，值得記一筆已知限制**，
 一般使用情境的 `.mxd` 複雜度若跟論文等級的圖層數相近，預設 60 秒可能不夠）。
 
+## 2026-08-25（同一天，再後續）：`ARCGIS_BRIDGE_TIMEOUT_SECONDS` 可選環境變數，解決已知問題 #6
+
+`composition_root.build_mcp_tools()` 組裝 `ArcMapLegacyBridgeAdapter` 時原本完全沒把
+`timeout_seconds` 參數暴露出來，永遠用類別預設的 60 秒，2026-08-25 稍早用 64 圖層真實
+`.mxd` 測試時已經記錄過這對大型專案偏緊。新增可選環境變數 `ARCGIS_BRIDGE_TIMEOUT_SECONDS`：
+沒設或空字串就完全不傳這個 kwarg（讓類別自己的預設值 60 秒生效，避免兩處各自維護同一個
+常數）；設了合法正整數字串就解析成 int 傳入；設了但不是合法正整數（非數字、負數、0）就丟出
+新的 `BridgeTimeoutConfigError`，訊息帶上環境變數名稱與收到的原始值，比照 `LLMConfigMissingError`
+「缺一個就直接失敗，不悄悄用假設定跑起來」的哲學。
+
+**測試**：`tests/test_composition_root.py` 新增 2 個（合法值時 `ArcMapLegacyBridgeAdapter` 真的用
+該值被呼叫、不合法值時丟出 `BridgeTimeoutConfigError`），先確認紅燈（`BridgeCls.assert_called_once_with`
+斷言失敗、`AttributeError: module 'arcgis_automation.composition_root' has no attribute
+'BridgeTimeoutConfigError'`）後才實作。`sh verify.sh` 全綠（79→81），既有的
+`test_legacy_environment_wires_bridge_adapter_with_detected_python_exe`（沒設環境變數時不傳
+`timeout_seconds` kwarg）維持通過，斷言內容沒有被改動。`.env.example` 補上這個變數的說明行。
+
+**兩個 agent 交叉監督**（同一套流程比照 8/25 稍早的 code review）：agent A 實作，agent B（Reality
+Checker 角色）獨立重跑 `verify.sh`、逐行讀程式碼推演六種輸入情境（沒設／空字串／合法值／非數字／
+負數／`"0"`）確認邏輯無誤、核對舊測試斷言真的沒被偷改。B 抓到 2 個真缺口：①新測試沒有實際涵蓋
+負數/`"0"`/顯式空字串這三種聲稱支援的情境，只驗證了程式碼、沒驗證測試；②舊測試沒清
+`ARCGIS_BRIDGE_TIMEOUT_SECONDS`，理論上會被使用者機器上剛好設過的同名環境變數污染。兩點都已
+補測試修正（`tests/test_composition_root.py` 再加 4 個：3 個不合法值參數化、1 個空字串情境，
+舊測試加 `monkeypatch.delenv`），`sh verify.sh` 84 測試全綠（81→84）。
+
+**真機驗證**：用同一份 64 圖層的真實 `.mxd`，`ARCGIS_BRIDGE_TIMEOUT_SECONDS=2` 時 `read_state`
+真的在 2.0 秒準時逾時、丟出 `BridgeTimeoutError`（證明環境變數真的傳到底層 subprocess 逾時，
+不是只在 mock 測試裡看起來對）；`ARCGIS_BRIDGE_TIMEOUT_SECONDS=180` 時同一份 `.mxd` 的
+`read_state` 在 42.3 秒內正常完成、正確讀到 64 個圖層——完整走 `composition_root` 這條真正的
+組裝路徑，不是手動建構 Adapter 繞過組裝根測試。
+
 ## 已知問題
 
 1. ~~LLM 具體串接未實作~~ ✅ 已解決（見上）。
@@ -168,7 +199,7 @@ pending change 或 revision。測試用的 `.mxd` 是使用者真實論文檔案
 3. **`composition_root.py` 對 Pro 路徑的假設還沒驗證過**——`ArcPyProAdapter()` 假設呼叫進程本身 import 得到 `arcpy.mp`，但 ArcGIS Pro 的 arcpy 是它自己的內嵌 Python 3 環境（`arcgispro-py3`），理論上可能跟 Legacy Adapter 當初一樣碰到跨行程問題，這台機器沒有 Pro 無法實測，先照 v1 spec 原本假設走。
 4. Python 2.7/Windows 組合下 `confirm_commit` 的原子寫入不是真正原子的（`os.replace()` 在 Python 2 不存在，改用先刪除再 rename，有極短暫空窗），Pro Adapter（Python 3）走真正的 `os.replace()` 沒有這個問題。
 5. **這台機器的 ArcGIS Desktop 安裝本身有問題**（不是本專案的問題，但會持續影響這台機器上能測什麼）——原始資料集的預設符號渲染會卡死，值得使用者找時間修復安裝，修好之後 `.lyr`-only 這條限制理論上可以再評估要不要放寬。
-6. **`ArcMapLegacyBridgeAdapter` 的 60 秒逾時（`DEFAULT_TIMEOUT_SECONDS`）是寫死的常數，對圖層數較多的大型 `.mxd` 可能不夠**——2026-08-25 用一份 64 圖層的真實 `.mxd` 測試時，預設 60 秒逾時，拉到 180 秒才順利完成。v1 目前沒有依專案複雜度動態調整逾時的機制。
+6. ~~`ArcMapLegacyBridgeAdapter` 的 60 秒逾時（`DEFAULT_TIMEOUT_SECONDS`）是寫死的常數，對圖層數較多的大型 `.mxd` 可能不夠~~ ✅ 已解決（見上，新增 `ARCGIS_BRIDGE_TIMEOUT_SECONDS` 環境變數）。v1 仍然沒有「依專案複雜度自動判斷該用多少秒」的機制，需要使用者自己知道要調大，只是調大這件事現在有正式管道而不用改程式碼。
 
 ## 下一步
 
