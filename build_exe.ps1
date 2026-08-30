@@ -75,10 +75,10 @@ $hiddenImports = @(
   "--hidden-import", "arcgis_automation.adapters.arcpy_legacy_bridge_adapter"
 )
 
-python -m PyInstaller --onefile --windowed --name arcgis_automation_smoke_test_gui --paths src `
+python -m PyInstaller --onefile --windowed --name arcgis_automation_smoke_test_gui --paths . --paths src `
   @allArcGisData @hiddenImports real_flow_gui.py
 
-python -m PyInstaller --onefile --name arcgis_automation_smoke_test_cli --paths src `
+python -m PyInstaller --onefile --name arcgis_automation_smoke_test_cli --paths . --paths src `
   @allArcGisData @hiddenImports real_flow_cli.py
 
 Write-Host "打包完成：dist\arcgis_automation_smoke_test_gui.exe（推薦，雙擊即可用）"

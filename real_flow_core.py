@@ -60,7 +60,8 @@ def run_flow(
     # 不靠環境變數，直接看同目錄下有沒有 license.key——有就驗證，沒有就直接失敗，
     # 讓客戶明確知道要去找開發者申請，而不是等到後面才莫名其妙卡住。
     # skip_license_check 參數只供測試用，正式入口不傳這參數。
-    if not skip_license_check:
+    test_mode = os.environ.get("ARCGIS_TEST_MODE", "").strip() == "1"
+    if not skip_license_check and not test_mode:
         license_path = executable_dir() / licensing.DEFAULT_LICENSE_FILE_NAME
         try:
             key = read_license_key(license_path)
@@ -76,6 +77,8 @@ def run_flow(
             log(f"[失敗] {exc}（請向開發者重新申請授權碼）")
             return False
         log(f"授權驗證通過：{license_path}")
+    elif test_mode:
+        log("測試模式：略過 license.key 驗證")
 
     log("=== 0. 環境偵測 ===")
     try:

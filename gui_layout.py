@@ -6,16 +6,16 @@ import tkinter as tk
 from tkinter import scrolledtext
 
 from gui_widgets import (
-    _StructuredLog,
     _TaskCard,
     browse_image,
     browse_project,
     build_field_row,
     build_sources_area,
+    on_project_path_changed,
     refresh_sources_display,
 )
-from src.arcgis_automation.gui_presets import HELP_TEXTS, STEP_MARKERS, TASK_FIELDS, TASKS
-from src.arcgis_automation.llm_clients.agent_registry import LLMAgent
+from arcgis_automation.gui_presets import TASKS
+from arcgis_automation.llm_clients.agent_registry import LLMAgent
 
 # ── Retro / Vintage color palette ──────────────────────────────────────────────
 _FG      = "#3d2b1f"

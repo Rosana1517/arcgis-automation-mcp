@@ -6,7 +6,7 @@ import os
 import queue
 import threading
 import tkinter as tk
-from tkinter import messagebox, scrolledtext
+from tkinter import messagebox
 
 from gui_handlers import (
     _set_running,
@@ -16,9 +16,9 @@ from gui_handlers import (
     validate_inputs,
 )
 from gui_layout import attach_layout_methods
-from gui_widgets import _StructuredLog, on_project_path_changed, refresh_sources_display
-from src.arcgis_automation.gui_presets import HELP_TEXTS, STEP_MARKERS, TASK_FIELDS, TASKS
-from src.arcgis_automation.llm_clients.agent_registry import LLMAgent
+from gui_widgets import _StructuredLog, refresh_sources_display
+from arcgis_automation.gui_presets import HELP_TEXTS, STEP_MARKERS, TASK_FIELDS, TASKS
+from arcgis_automation.llm_clients.agent_registry import LLMAgent
 
 
 class SmokeTestGUI:
@@ -50,6 +50,8 @@ class SmokeTestGUI:
 
         self._total_steps = len(STEP_MARKERS)
         self._log_handler = _StructuredLog(lambda et, v: self._log_queue.put((et, v)))
+        # 首次開啟就顯示完整輸入表單，使用者不必先猜要點哪裡才能開始。
+        self._select_task(TASKS[0]["id"])
         poll_log_queue(self)
 
     def _select_task(self, task_id: str) -> None:

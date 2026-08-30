@@ -6,7 +6,7 @@ import os
 import tkinter as tk
 from tkinter import filedialog
 
-from src.arcgis_automation.gui_presets import STEP_MARKERS
+from arcgis_automation.gui_presets import STEP_MARKERS
 
 _FG      = "#3d2b1f"
 _BG      = "#f5efe6"
@@ -46,7 +46,9 @@ class _TaskCard(tk.Frame):
     """單一任務卡片，以復古地圖卡片風格呈現；被選中時以深綠色勾勒。"""
 
     def __init__(self, parent, task: dict, on_select) -> None:
-        super().__init__(parent, bg=_SURFACE, highlightthickness=0, cursor="hand2")
+        super().__init__(parent, bg=_SURFACE, highlightthickness=0, cursor="hand2",
+                         height=126)
+        self.pack_propagate(False)
         self._task = task
         self._on_select = on_select
         self._selected = False
@@ -61,30 +63,30 @@ class _TaskCard(tk.Frame):
 
         # 內容區
         content = tk.Frame(self, bg=_SURFACE)
-        content.pack(fill="x", padx=12, pady=10)
+        content.pack(fill="both", expand=True, padx=10, pady=6)
 
         self._title = tk.Label(content,
                 text=f"  {task['icon']}  {task['label']}",
-                font=("Georgia", 11, "bold"), fg=_FG, bg=_SURFACE, anchor="w")
+                font=("Georgia", 10, "bold"), fg=_FG, bg=_SURFACE, anchor="w")
         self._title.pack(fill="x")
 
         self._description = tk.Label(content, text=task["desc"],
-                font=("Microsoft JhengHei", 9), fg=_MUT, bg=_SURFACE,
+                font=("Microsoft JhengHei", 8), fg=_MUT, bg=_SURFACE,
                 anchor="w", wraplength=180)
-        self._description.pack(fill="x", pady=(3, 0))
+        self._description.pack(fill="x", pady=(2, 0))
 
         # 分隔虛線
         sep = tk.Canvas(content, width=180, height=1, bg=_RULE,
                          highlightthickness=0, bd=0)
-        sep.pack(fill="x", pady=(7, 0))
+        sep.pack(fill="x", pady=(4, 0))
 
         self._button = tk.Button(content, text="選擇 →",
                 command=lambda: on_select(task["id"]),
-                font=("Georgia", 9, "bold"), fg=_ACCENT,
+                font=("Georgia", 8, "bold"), fg=_ACCENT,
                 bg=_LIGHT, activebackground=_ACCENT, activeforeground="#ffffff",
                 relief="flat", cursor="hand2", bd=1, highlightthickness=1,
                 highlightbackground=_BDR)
-        self._button.pack(anchor="w", pady=(7, 8))
+        self._button.pack(anchor="w", pady=(4, 2))
 
         self.bind("<Button-1>", lambda _event: on_select(task["id"]))
 

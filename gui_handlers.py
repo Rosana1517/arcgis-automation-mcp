@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import queue
 
-from src.arcgis_automation.gui_presets import RESULT_MESSAGES, STEP_LABELS, TASKS
+from arcgis_automation.gui_presets import RESULT_MESSAGES, STEP_LABELS, TASKS
 from real_flow_core import run_flow
 
 _LOG_TAGS = {"success": "#68d391", "error": "#fc8181", "step": "#90cdf4"}
