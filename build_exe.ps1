@@ -31,6 +31,7 @@ python -m pip install --quiet pyinstaller
 # 同理由 adapter 的 import 清單帶入，一并加入 --add-data。
 $legacyBridgeData = @(
   "--add-data", "src/arcgis_automation/__init__.py;arcgis_automation",
+  "--add-data", "src/arcgis_automation/composition_root.py;arcgis_automation",
   "--add-data", "src/arcgis_automation/legacy_bridge_worker.py;arcgis_automation",
   "--add-data", "src/arcgis_automation/adapters/__init__.py;arcgis_automation/adapters",
   "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_adapter.py;arcgis_automation/adapters",
