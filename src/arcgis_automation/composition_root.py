@@ -23,7 +23,7 @@ from arcgis_automation.adapters.arcpy_pro_adapter import ArcPyProAdapter
 from arcgis_automation.adapters.protocol import GISAdapter
 from arcgis_automation.engine_router import DetectedEnvironment
 from arcgis_automation.jobs_store import ADAPTER_ARCPY_LEGACY, ADAPTER_ARCPY_PRO, JobsStore
-from arcgis_automation.llm_clients.openai_compatible_client import OpenAICompatibleClient
+from arcgis_automation.llm_clients.agent_registry import LLMAgent, build_llm_client
 from arcgis_automation.mcp_tools import MCPTools
 from arcgis_automation.requirement_intake import RequirementIntake
 
@@ -106,6 +106,12 @@ def build_requirement_intake(
     openai_compatible_client.py 的說明），設定從環境變數讀（LLM_BASE_URL /
     LLM_API_KEY / LLM_MODEL），缺一個就直接失敗——金鑰不該有預設值，
     悄悄用假設定跑起來比明確報錯更危險。
+
+    LLM_AGENT 環境變數決定使用哪種人格：
+      openai_compatible（預設）→ 一般需求分析助手
+      gis_analyst              → msitarzewski/agency-agents GIS Analyst 專家人格
+                                 （CRS 一致性、ColorBrewer 配色、步驟依賴檢查等）
+    支援後續持續新增第三方 agent，只需在 agent_registry.py 補一筆即可。
     """
     store = store if store is not None else JobsStore()
     mcp_tools = build_mcp_tools(store=store, preview_dir=preview_dir, detect_environment=detect_environment)
@@ -119,10 +125,13 @@ def build_requirement_intake(
     if missing:
         raise LLMConfigMissingError(f"缺少環境變數：{', '.join(missing)}（見 .env.example）。")
 
-    llm = OpenAICompatibleClient(
-        base_url=env["LLM_BASE_URL"] or "",
-        api_key=env["LLM_API_KEY"] or "",
-        model=env["LLM_MODEL"] or "",
+    llm = build_llm_client(
+        agent=LLMAgent(os.environ.get("LLM_AGENT", "").strip().lower())
+        if os.environ.get("LLM_AGENT", "").strip()
+        else None,
+        base_url=env["LLM_BASE_URL"],
+        api_key=env["LLM_API_KEY"],
+        model=env["LLM_MODEL"],
     )
     return RequirementIntake(
         store,

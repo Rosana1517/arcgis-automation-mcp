@@ -1,9 +1,12 @@
 """spec: arcgis-automation-v1-spec.md Child Issue #5.
 
 本機沒有 ArcMap 10.3/10.4.1 可測，用假的 arcpy.mapping module 驗證邏輯（Unit 測試）。
+GDB/MDB/ACCDB 匯入與 JPEG/TIFF 匯出的擴充測試請見
+test_arcpy_legacy_adapter_extensions.py（原檔案已達 300 行上限）。
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from unittest import mock
 
@@ -36,20 +39,30 @@ def _make_fake_arcpy(layer_names: list[str]):
 
 
 def test_read_state_returns_layer_and_data_frame_names():
-    fake_arcpy, fake_mapping, df, _ = _make_fake_arcpy(["roads"])
+    fake_arcpy, fake_mapping, df, layers = _make_fake_arcpy(["roads"])
     df.name = "Layers"
+    df_sr = mock.Mock()
+    df.spatialReference = df_sr
+    df_sr.latestWkid = 3826
+    for layer in layers:
+        layer.spatialReference = None
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
 
     state = adapter.read_state("C:\\proj\\a.mxd")
 
     assert state["layers"] == ["roads"]
-    assert state["data_frames"] == ["Layers"]
+    assert state["data_frames"] == [{"name": "Layers", "spatial_reference": 3826}]
+    assert state["spatial_reference"] == 3826
+    assert state["layer_spatial_references"][0]["name"] == "roads"
+    assert state["layer_spatial_references"][0]["spatial_reference"] is None
 
 
-def test_propose_change_never_saves_the_project(tmp_path):
+def test_propose_change_never_saves_the_project(tmp_path, monkeypatch):
     fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
     mxd = fake_mapping.MapDocument.return_value
+    # 專案檔「存在」：_ensure_project_path 不會再建空白 .mxd，saveACopy 不被呼叫
+    monkeypatch.setattr(os.path, "exists", lambda _: True)
 
     adapter.propose_change(
         "C:\\proj\\a.mxd",
@@ -96,24 +109,68 @@ def test_add_layer_with_nonexistent_lyr_path_raises_instead_of_calling_arcpy(tmp
         )
 
 
-def test_add_layer_with_raw_dataset_path_rejected(tmp_path):
-    """2026-08-20 根查確認：對原始資料集（如 .shp）觸發自動符號化會讓進程無限期卡死
-    （150 秒實測仍無回應），排除了資料本身／window station／殘留鎖定程序等可能，鎖定
-    在這台機器的 ArcGIS Desktop 安裝的預設符號渲染元件本身壞掉。已驗證 .lyr 檔案（符號
-    化已內建）能穩定跑通，所以 v1 只接受 .lyr，原始資料集要在呼叫 arcpy 之前就擋下來。"""
+def test_add_layer_accepts_raw_shapefile(tmp_path):
+    """2026-08-29：原本 .lyr-only 限制放寬——根查發現當初卡死是這台開發機的授權
+    子系統壞死，不是原始資料集本身有問題，已在授權正常的 ArcMap 10.4.1 機器上
+    真機驗證過 .shp 直接呼叫 Layer()/AddLayer() 完全正常（見 project_state.md
+    2026-08-29 紀錄）。"""
     fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
     raw_shp = tmp_path / "roads.shp"
     raw_shp.write_bytes(b"fake shapefile")
 
+    adapter.propose_change(
+        "C:\\proj\\a.mxd",
+        {"action": "add_layer", "data_path": str(raw_shp)},
+        str(tmp_path / "p.png"),
+    )
+
+    fake_mapping.Layer.assert_called_once_with(str(raw_shp))
+    fake_mapping.AddLayer.assert_called_once()
+
+
+def test_add_layer_converts_kml_to_layer_first(tmp_path):
+    """.kml 不是 Layer() 直接吃得下的格式，要先用 KMLToLayer_conversion 轉成
+    .lyr（真機驗證過，見 raw_dataset_diagnostic.py 的 kml_convert 步驟），
+    轉出的 .lyr 才拿去呼叫 Layer()。"""
+    fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    kml_path = tmp_path / "sample.kml"
+    kml_path.write_bytes(b"<kml></kml>")
+
+    out_dir = tmp_path / "_kml_converted"
+    converted_lyr = out_dir / "sample.lyr"
+
+    def fake_kml_to_layer(in_kml, out_folder, name):
+        os.makedirs(out_folder, exist_ok=True)
+        (Path(out_folder) / (name + ".lyr")).write_bytes(b"fake converted lyr")
+
+    fake_arcpy.conversion.KMLToLayer.side_effect = fake_kml_to_layer
+
+    adapter.propose_change(
+        "C:\\proj\\a.mxd",
+        {"action": "add_layer", "data_path": str(kml_path)},
+        str(tmp_path / "p.png"),
+    )
+
+    fake_arcpy.conversion.KMLToLayer.assert_called_once_with(str(kml_path), str(out_dir), "sample")
+    fake_mapping.Layer.assert_called_once_with(str(converted_lyr))
+
+
+def test_add_layer_with_unsupported_extension_rejected(tmp_path):
+    """Excel/CSV/影像檔等目前沒有轉換邏輯，要在呼叫 arcpy 之前就明確擋下來，
+    不是 v1 支援的原始資料格式清單（.lyr/.lyrx/.shp/.kml/.kmz/.gdb/.mdb/.accdb）。"""
+    fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    unsupported = tmp_path / "coords.csv"
+    unsupported.write_bytes(b"x,y\n1,2\n")
+
     with pytest.raises(IOError):
         adapter.propose_change(
             "C:\\proj\\a.mxd",
-            {"action": "add_layer", "data_path": str(raw_shp)},
+            {"action": "add_layer", "data_path": str(unsupported)},
             str(tmp_path / "p.png"),
         )
-
-    fake_mapping.Layer.assert_not_called()
 
     fake_mapping.Layer.assert_not_called()
 
@@ -223,7 +280,7 @@ def test_export_layout_with_unsupported_extension_raises(tmp_path):
     with pytest.raises(ValueError):
         adapter.propose_change(
             "C:\\proj\\a.mxd",
-            {"action": "export_layout", "output_path": "C:\\out\\d.jpg"},
+            {"action": "export_layout", "output_path": "C:\\out\\d.bmp"},
             str(tmp_path / "p.png"),
         )
 

@@ -20,13 +20,19 @@ _ANALYZE_SYSTEM_PROMPT = (
     "你是 GIS 專案需求分析助手。使用者會用文字描述、或提供一張範例地圖圖片，"
     "說明想要製作的地圖。請把需求轉成結構化 JSON，至少包含 layers_needed"
     '（字串陣列，需要哪些圖層）跟 scale（字串，比例尺，例如 "1:5000"）。'
+    "2026-08-29 補充：如果需求提到用座標表格（Excel/CSV，裡面是 X/Y 或經緯度欄位）"
+    "當資料來源，額外整理出 xy_tables（陣列，每筆物件盡量包含 data_path、x_field、"
+    "y_field、spatial_reference 這幾個你能從需求文字裡確實找到的資訊，找不到的"
+    "欄位就省略，不要自己編造內容，尤其是 spatial_reference——沒看到使用者明確"
+    "講座標系統（例如 TWD97、WGS84、EPSG/WKID 數字）就不要填這個欄位，寧可留白"
+    "讓下一步知道還缺這項資訊，也不要猜一個可能是錯的值）。"
     "只回傳 JSON 本身，不要任何其他文字或 markdown 標記。"
 )
 
 _TRANSLATE_SYSTEM_PROMPT = (
     "你是 GIS 地圖編輯助手。使用者會用自然語言描述想對目前地圖做的續改，"
     "你會拿到目前專案狀態（JSON）。請把續改指令轉成可直接執行的 change_spec JSON，"
-    "至少包含 action（字串，如 set_symbology / set_label / add_layer / export_layout）。"
+    "至少包含 action（字串，如 set_symbology / set_label / add_layer / export_layout / definition_query）。"
     "只回傳 JSON 本身，不要任何其他文字或 markdown 標記。"
 )
 
@@ -37,22 +43,48 @@ _TRANSLATE_SYSTEM_PROMPT = (
 _PLAN_SYSTEM_PROMPT = (
     "你是 GIS 操作規劃助手。使用者會給你一份結構化的地圖需求 spec（layers_needed、scale 等）"
     "跟目前專案狀態（現有圖層、資料框），請規劃一串依序可執行的 ArcGIS 操作步驟。"
-    "每個步驟是一個 change_spec 物件，action 欄位必須是以下四種之一："
-    "add_layer / set_symbology / set_label / export_layout。"
-    "四種 action 各自要求的欄位【一律放在物件最外層，不要包在 params 底下】："
-    "add_layer 需要 layer（字串）跟 data_path（字串，且必須是已符號化的 .lyr 或 .lyrx 檔案，"
-    "不能是原始資料集如 .shp——對原始資料集呼叫符號化會讓 ArcMap 卡死，這是已知限制）；"
+    "每個步驟是一個 change_spec 物件，action 欄位必須是以下十三種之一："
+    "add_layer / add_xy_table / set_symbology / set_label / export_layout / calibrate_raster / definition_query / "
+    "buffer / clip / intersection / set_legend / add_north_arrow / add_scale_bar。"
+    "各 action 要求的欄位【一律放在物件最外層，不要包在 params 底下】："
+    "add_layer 需要 layer（字串）跟 data_path（字串，接受 .lyr/.lyrx/.shp/.kml/.kmz，"
+    "副檔名要對應實際檔案格式）；"
+    "add_xy_table 需要 layer、data_path（座標表格路徑，.xlsx/.xls/.csv，Excel 多分頁"
+    '要用 "檔案路徑\\分頁名稱$" 這種格式，例如 "C:\\\\data\\\\座標.xlsx\\\\Sheet1$"）、'
+    "x_field（字串，X 或經度欄位名稱）、y_field（字串，Y 或緯度欄位名稱）、"
+    "spatial_reference（整數，WKID，例如 4326=WGS84、3826=TWD97 TM2）——"
+    "【spatial_reference 絕對不能自己猜】，只有 requirement spec 裡的 xy_tables 明確"
+    "提供這個欄位時才能規劃 add_xy_table 步驟，沒有就完全不要規劃這個 action，"
+    "猜錯座標系統會讓每個點位偏移到錯的地方，而且不會報錯，比不做這步更危險；"
     "set_symbology 需要 layer 跟 params（物件，內含 symbology_layer_file 欄位）；"
     "set_label 需要 layer 跟 params（物件）；"
-    "export_layout 只需要 output_path（字串，直接放在物件最外層，不要包在 params 裡）。"
+    "export_layout 只需要 output_path（字串，直接放在物件最外層，不要包在 params 裡）；"
+    "calibrate_raster 用於為有 world file（.jgw/.tfw）但缺少投影定義的底圖影像"
+    "（JPEG/TIFF 等）補上座標系統，僅做 DefineProjection，不做任何幾何校正。"
+    "需要 layer（字串，該底圖圖層的名稱，必須已經在專案狀態的圖層清單中存在）"
+    "跟 spatial_reference（整數，WKID，例如 4326=WGS84、3826=TWD97 TM2）。"
+    "只有當需求提到某張底圖照片/掃描圖需要定位校準、且已知其座標系統時才規劃此 action；"
+    "spatial_reference 同樣絕對不能自己猜，必須來自使用者明確提供的資訊。"
+    "⚠️ 重要前提：底圖影像必須已經存在對應的 world file（.jgw / .tfw）記錄像素與"
+    "地面座標的對應關係。若底圖是完全沒有 world file 的純掃描照片，此 action 執行後"
+    "圖層位置仍然錯誤且不報錯；此情況需先進行 georeferencing（設定 GCP）才能使用。"
+    "definition_query 用於篩選圖層顯示的內容（不刪除資料，只改變可見範圍），"
+    "需要 layer（字串，該圖層名稱，必須已經在專案狀態的圖層清單中存在）"
+    "跟 where_clause（字串，SQL WHERE 條件，例如 \"area > 1000\"、\"type = '住宅'\"）。"
+    "常見使用情境：只顯示某一類用地、只顯示面積大於某值的區劃、只顯示特定類別的地物。"
     "步驟順序規則（依賴關係，違反會讓整條流程失敗）："
     "對某個圖層做 set_symbology 或 set_label 之前，那個圖層名稱必須已經存在於目前專案狀態的"
-    "圖層清單裡，或是規劃序列中更早的一個 add_layer 步驟已經加進去；"
+    "圖層清單裡，或是規劃序列中更早的一個 add_layer/add_xy_table 步驟已經加進去；"
+    "calibrate_raster 必須排在所有依賴該底圖的 set_symbology/set_label 之前（底圖要先有座標"
+    "系統，後續符號化才能正確對齊）；"
     "export_layout 一定是整串步驟的最後一步，確保匯出時所有圖層都已經就緒；"
     "只規劃需求真正需要的步驟，不要為了看起來完整而多加不影響達成需求的操作。"
     "範例（僅供格式參考，不代表真實內容）：\n"
     '{"operations": ['
+    '{"action": "calibrate_raster", "layer": "aerial_photo.jpg", "spatial_reference": 3826}, '
     '{"action": "add_layer", "layer": "roads", "data_path": "C:\\\\data\\\\roads.lyr"}, '
+    '{"action": "add_xy_table", "layer": "sites", "data_path": "C:\\\\data\\\\coords.xlsx\\\\Sheet1$", '
+    '"x_field": "X", "y_field": "Y", "spatial_reference": 3826}, '
     '{"action": "set_label", "layer": "roads", "params": {}}, '
     '{"action": "export_layout", "output_path": "C:\\\\output\\\\map.pdf"}'
     "]}\n"

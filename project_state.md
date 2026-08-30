@@ -1,37 +1,50 @@
-# project_state — 當前狀態文檔
+# project\_state — 當前狀態文檔
 
 ## 當前階段
 
-**六個切片全部完成 + Python 2.7/3 跨行程橋接 + 組裝根，全部真機驗證過，`sh verify.sh` 全綠（57 個測試）。尚未 commit，等使用者確認。**
+**六個切片全部完成 + Python 2.7/3 跨行程橋接 + 組裝根，全部真機驗證過，`sh verify.sh`** **全綠（57 個測試）。尚未 commit，等使用者確認。**
 
 已完成：
-- PRD.md / ARCH.md / project_state.md 建立
-- 專案地基設定（git init、.gitignore、verify.sh、pre-commit hook、pyproject.toml、300 行檔案上限自動掃描測試）
-- 切片 1：`src/arcgis_automation/jobs_store.py`（`JobsStore`：6 個 API），9 個測試
-  - senior-dev review 修正：SQLite 連線洩漏，改用 `_transaction()` + `contextlib.closing`
-- 切片 2：`src/arcgis_automation/engine_router.py`（`detect_adapter()` + `AdapterNotFoundError`），4 個測試
-- 切片 3：`src/arcgis_automation/adapters/protocol.py`（`GISAdapter` Protocol）、`src/arcgis_automation/mcp_tools.py`（`MCPTools` + 4 個例外型別 + 15 分鐘 TTL），7 個測試，只靠 mock Adapter 驗證
-  - 順手把 `jobs_store.record_revision` 改成回傳 `revision_id`（`confirm_commit` 需要）
-- 切片 4：`src/arcgis_automation/adapters/arcpy_pro_adapter.py`（`ArcPyProAdapter`，支援 add_layer/set_symbology/set_label/export_layout），7 個測試
-  - 紅燈抓到真 bug：`_apply_change` 對 `export_layout` 這種不需要 `layer` 欄位的 action，原本還是無條件先找 layer，導致 KeyError；已修成依 action 分流
-- 切片 5：`src/arcgis_automation/adapters/arcpy_legacy_adapter.py`（`ArcMapLegacyAdapter`，Python 2/3 相容語法），7 個測試
-  - set_symbology 統一成整包失敗＋回傳 unsupported_options 清單（跟 Pro Adapter 同一套「不能靜默降級」原則）
-- 切片 6：`src/arcgis_automation/llm_client.py`（`LLMClient` Protocol，故意不含具體實作）、`src/arcgis_automation/requirement_intake.py`（`RequirementIntake`：analyze_requirement/start_new_job/translate_revision），4 個測試
+
+* PRD.md / ARCH.md / project\_state.md 建立
+
+* 專案地基設定（git init、.gitignore、verify.sh、pre-commit hook、pyproject.toml、300 行檔案上限自動掃描測試）
+
+* 切片 1：`src/arcgis_automation/jobs_store.py`（`JobsStore`：6 個 API），9 個測試
+
+  * senior-dev review 修正：SQLite 連線洩漏，改用 `_transaction()` + `contextlib.closing`
+
+* 切片 2：`src/arcgis_automation/engine_router.py`（`detect_adapter()` + `AdapterNotFoundError`），4 個測試
+
+* 切片 3：`src/arcgis_automation/adapters/protocol.py`（`GISAdapter` Protocol）、`src/arcgis_automation/mcp_tools.py`（`MCPTools` + 4 個例外型別 + 15 分鐘 TTL），7 個測試，只靠 mock Adapter 驗證
+
+  * 順手把 `jobs_store.record_revision` 改成回傳 `revision_id`（`confirm_commit` 需要）
+
+* 切片 4：`src/arcgis_automation/adapters/arcpy_pro_adapter.py`（`ArcPyProAdapter`，支援 add\_layer/set\_symbology/set\_label/export\_layout），7 個測試
+
+  * 紅燈抓到真 bug：`_apply_change` 對 `export_layout` 這種不需要 `layer` 欄位的 action，原本還是無條件先找 layer，導致 KeyError；已修成依 action 分流
+
+* 切片 5：`src/arcgis_automation/adapters/arcpy_legacy_adapter.py`（`ArcMapLegacyAdapter`，Python 2/3 相容語法），7 個測試
+
+  * set\_symbology 統一成整包失敗＋回傳 unsupported\_options 清單（跟 Pro Adapter 同一套「不能靜默降級」原則）
+
+* 切片 6：`src/arcgis_automation/llm_client.py`（`LLMClient` Protocol，故意不含具體實作）、`src/arcgis_automation/requirement_intake.py`（`RequirementIntake`：analyze\_requirement/start\_new\_job/translate\_revision），4 個測試
 
 ## 2026-08-20：在使用者真實 ArcMap 10.3 機器上實測，抓到並修正兩個真 bug，發現一個未解決風險
 
 這台機器裝的是 ArcMap 10.3（`C:\Python27\ArcGIS10.3\python.exe`，`arcpy.ProductInfo() = 'ArcInfo'`，授權有效）。用它實測 spec 裡標記「需要授權機器才能驗」的項目：
 
 **已修正**：
+
 1. **Engine Router 在純 ArcMap 機器上必然誤判為「沒有 ArcGIS」**——原本的 `detect_adapter()` 假設自己正跑在裝了對的 arcpy 的那個直譯器裡，但 ArcMap 的 arcpy 只存在於它自帶的 Python 2.7，本專案主體是 Python 3，兩者是不同進程，Python 3 天生 import 不到。改成用 subprocess 探測候選直譯器（`_discover_python_candidates()` 找 `C:\Python27\ArcGIS*\python.exe` 這類路徑），在這台真機上實測 `detect_adapter()` 現在能正確回傳 `'arcpy_legacy'`。
-2. **`confirm_commit` 對已開啟的 `.mxd` 做覆蓋寫入時噴 `WindowsError: 檔案正由另一個程式使用`**——`arcpy.mapping.MapDocument()` 開著的期間會一直鎖住來源檔案，沒有先 `del mxd` 釋放就想 `os.remove()` 同一個路徑，一定失敗。已修正，並在真機上重新驗證 `confirm_commit` 能正確覆蓋原檔且檔案內容真的改變。
-3. **`add_layer` 對不存在的路徑／原始資料集會讓整個 Python 進程卡死**（不是乾淨地丟例外）——已加上前置檢查，兩個 Adapter 都補了，詳見下方根因說明。
+2. **`confirm_commit`** **對已開啟的** **`.mxd`** **做覆蓋寫入時噴** **`WindowsError: 檔案正由另一個程式使用`**——`arcpy.mapping.MapDocument()` 開著的期間會一直鎖住來源檔案，沒有先 `del mxd` 釋放就想 `os.remove()` 同一個路徑，一定失敗。已修正，並在真機上重新驗證 `confirm_commit` 能正確覆蓋原檔且檔案內容真的改變。
+3. **`add_layer`** **對不存在的路徑／原始資料集會讓整個 Python 進程卡死**（不是乾淨地丟例外）——已加上前置檢查，兩個 Adapter 都補了，詳見下方根因說明。
 
-**驗證成功、確認可行**：spec 裡最大的風險點——`arcpy.mapping.MapDocument()` 完全可以不開 ArcMap 視窗、純背景執行（實測 ~8 秒開啟一份範本 `.mxd`），`read_state`／`propose_change`（`export_layout` 動作，真的產出了一份有效 PDF）都在真機上跑通且行為符合 spec（`propose_change` 後原始 `.mxd` 檔案 hash 不變）。
+**驗證成功、確認可行**：spec 裡最大的風險點——`arcpy.mapping.MapDocument()` 完全可以不開 ArcMap 視窗、純背景執行（實測 \~8 秒開啟一份範本 `.mxd`），`read_state`／`propose_change`（`export_layout` 動作，真的產出了一份有效 PDF）都在真機上跑通且行為符合 spec（`propose_change` 後原始 `.mxd` 檔案 hash 不變）。
 
-**✅ `add_layer` 卡死根因已鎖定並修正（2026-08-20）**：照 Mode D 排錯流程（最小復現→加日誌定位→逐一排除假設→驗證繞法），依序排除「資料本身的問題」（換完全不同的 shapefile一樣卡）、「只是很慢不是死鎖」（等滿 150 秒仍無回應）、「執行環境沒有互動桌面／window station」（用 PowerShell `Start-Process -WindowStyle Normal` 開一個真實可見的視窗還是一樣卡）、「殘留背景程序卡住鎖」（`tasklist` 查無相關程序）。最後定位到：**對「原始資料集」（如 `.shp`）呼叫 `arcpy.mapping.Layer()` 或標準地理處理工具 `arcpy.MakeFeatureLayer_management()` 都會讓進程無限期卡死**——這是這台機器的 ArcGIS Desktop 安裝在「幫原始資料自動產生預設符號」這一步本身壞掉了（推測是樣式快取或渲染元件層級問題），不是我們程式碼邏輯錯誤，也超出程式碼能修的範圍。
+**✅** **`add_layer`** **卡死根因已鎖定並修正（2026-08-20）**：照 Mode D 排錯流程（最小復現→加日誌定位→逐一排除假設→驗證繞法），依序排除「資料本身的問題」（換完全不同的 shapefile一樣卡）、「只是很慢不是死鎖」（等滿 150 秒仍無回應）、「執行環境沒有互動桌面／window station」（用 PowerShell `Start-Process -WindowStyle Normal` 開一個真實可見的視窗還是一樣卡）、「殘留背景程序卡住鎖」（`tasklist` 查無相關程序）。最後定位到：**對「原始資料集」（如** **`.shp`）呼叫** **`arcpy.mapping.Layer()`** **或標準地理處理工具** **`arcpy.MakeFeatureLayer_management()`** **都會讓進程無限期卡死**——這是這台機器的 ArcGIS Desktop 安裝在「幫原始資料自動產生預設符號」這一步本身壞掉了（推測是樣式快取或渲染元件層級問題），不是我們程式碼邏輯錯誤，也超出程式碼能修的範圍。
 
-**已驗證繞法**：改用**已經包含符號化設定的 `.lyr` 檔案**——`Layer()` 建構（1.1 秒）、`AddLayer()`（0.22 秒）、完整 `propose_change` 流程（8.9 秒）全部正常跑完。已把這個限制收斂進兩個 Adapter 的 API 合約：`add_layer` 的 `data_path` 現在**必須是 `.lyr`／`.lyrx`**，原始資料集會在呼叫 arcpy 之前就被擋下來，不再有卡死風險——這是 v1 對這個動作新增的使用限制（呼叫端要先把資料做成 `.lyr`），不是能力倒退。
+**已驗證繞法**：改用**已經包含符號化設定的** **`.lyr`** **檔案**——`Layer()` 建構（1.1 秒）、`AddLayer()`（0.22 秒）、完整 `propose_change` 流程（8.9 秒）全部正常跑完。已把這個限制收斂進兩個 Adapter 的 API 合約：`add_layer` 的 `data_path` 現在**必須是** **`.lyr`／`.lyrx`**，原始資料集會在呼叫 arcpy 之前就被擋下來，不再有卡死風險——這是 v1 對這個動作新增的使用限制（呼叫端要先把資料做成 `.lyr`），不是能力倒退。
 
 ## 2026-08-20（同一天，後續）：補上 Python 2.7/3 跨行程橋接，真機端到端驗證通過
 
@@ -59,13 +72,14 @@
 
 **⚠️ 已知限制（新）**：`.env` 已寫入使用者提供的真實 API key（`.gitignore` 已排除 `.env`，只是本機檔案不會進版控），但這是明碼存在磁碟上的憑證，長期應改用作業系統層級的密鑰管理（如 Windows Credential Manager）或至少提醒使用者定期輪替；v1 先求「能動」，密鑰管理方式的強化留給之後。
 
-## 2026-08-21（同一天，後續）：補上 plan_operations（AI 自動規劃操作步驟），打包成可攜 exe 真機驗證通過
+## 2026-08-21（同一天，後續）：補上 plan\_operations（AI 自動規劃操作步驟），打包成可攜 exe 真機驗證通過
 
-使用者發現 v1 一直沒有「AI 依需求自動規劃該執行哪些 ArcGIS 操作」這個環節——`analyze_requirement` 只產出抽象的 `requirement_spec`（layers_needed/scale），`translate_revision` 只能把單一自然語言指令轉成單一 change_spec（且要求已有 job/current_state），兩者都不是「從需求生出完整操作計畫」。這是 PRD 用戶流程第 2/4 步隱含要求、但沒有元件真正實作的缺口。
+使用者發現 v1 一直沒有「AI 依需求自動規劃該執行哪些 ArcGIS 操作」這個環節——`analyze_requirement` 只產出抽象的 `requirement_spec`（layers\_needed/scale），`translate_revision` 只能把單一自然語言指令轉成單一 change\_spec（且要求已有 job/current\_state），兩者都不是「從需求生出完整操作計畫」。這是 PRD 用戶流程第 2/4 步隱含要求、但沒有元件真正實作的缺口。
 
-**新增**：`LLMClient` Protocol（`llm_client.py`）加 `plan_operations(requirement_spec, current_state) -> list[change_spec]`；`RequirementIntake.plan_operations(job_id, requirement_spec)`（`requirement_intake.py`）把 read_state 結果餵給 LLM；`OpenAICompatibleClient.plan_operations`（`openai_compatible_client.py`）新增對應 Prompt，回傳 `{"operations": [...]}` 並驗證每個元素是 dict。PRD.md 用戶流程、元件清單、完成定義三處同步更新。單元測試補 3 個（`test_requirement_intake.py`、`test_openai_compatible_client.py`），`sh verify.sh` 67 測試全綠。
+**新增**：`LLMClient` Protocol（`llm_client.py`）加 `plan_operations(requirement_spec, current_state) -> list[change_spec]`；`RequirementIntake.plan_operations(job_id, requirement_spec)`（`requirement_intake.py`）把 read\_state 結果餵給 LLM；`OpenAICompatibleClient.plan_operations`（`openai_compatible_client.py`）新增對應 Prompt，回傳 `{"operations": [...]}` 並驗證每個元素是 dict。PRD.md 用戶流程、元件清單、完成定義三處同步更新。單元測試補 3 個（`test_requirement_intake.py`、`test_openai_compatible_client.py`），`sh verify.sh` 67 測試全綠。
 
 **真機真 LLM 端到端驗證，過程中修正兩個真問題**：
+
 1. **Prompt 格式漂移**：第一版 Prompt 沒把 `export_layout` 的 `output_path` 明講成「最外層欄位」，LLM 真的把它包進 `params` 底下，導致 `KeyError`——補了具體 JSON 範例跟「不要包在 params 底下」的明確提示後穩定下來。
 2. **LLM 規劃出的輸出路徑目錄不存在**：`arcpy.mapping.ExportToPDF` 對不存在的目錄丟 `AttributeError('Invalid destination path')`——`real_flow_cli.py`（新增，專案根目錄，跟 `demo_walkthrough.py` 同定位，不算進 `src/` 套件邊界）在呼叫前補上 `Path(output_path).parent.mkdir(parents=True, exist_ok=True)`。
 
@@ -77,20 +91,20 @@
 
 用複製出來的測試 `.mxd`（不是使用者真正的論文檔案）重跑一次 `real_flow_cli.py` 端到端，`plan_operations` 規劃出「匯出 PDF」+「匯出 PNG」兩步驟，PDF 步驟正常，但 PNG 步驟 `confirm_commit` 回報 `success: True`，磁碟上卻完全沒有 `map_preview.png`——典型的「假綠燈」，往下追出三個根因：
 
-**Bug 1（已修）：`export_layout` 不管 `output_path` 副檔名一律呼叫 `ExportToPDF`**（`arcpy_legacy_adapter.py`、`arcpy_pro_adapter.py` 都有，Pro 這條路徑還沒真機驗證過但邏輯同樣有問題）。ArcMap 對副檔名不符的路徑不會丟例外，只是靜默不寫檔。修法：依副檔名（`.pdf`/`.png`）分流呼叫 `ExportToPDF`/`ExportToPNG`（Legacy）、`exportToPDF`/`exportToPNG`（Pro），副檔名不支援就明確 `raise ValueError`，不再靜默降級。**真機重新驗證**：對同一份測試 `.mxd` 重跑 `export_layout` 匯出 `.png`，這次真的產生了 4898 bytes 的有效 PNG；對 `.jpg` 這種不支援的副檔名會正確丟出例外（`BridgeError` 包住 `ValueError`），且不會留下假的 pending change 或 revision。
+**Bug 1（已修）：`export_layout`** **不管** **`output_path`** **副檔名一律呼叫** **`ExportToPDF`**（`arcpy_legacy_adapter.py`、`arcpy_pro_adapter.py` 都有，Pro 這條路徑還沒真機驗證過但邏輯同樣有問題）。ArcMap 對副檔名不符的路徑不會丟例外，只是靜默不寫檔。修法：依副檔名（`.pdf`/`.png`）分流呼叫 `ExportToPDF`/`ExportToPNG`（Legacy）、`exportToPDF`/`exportToPNG`（Pro），副檔名不支援就明確 `raise ValueError`，不再靜默降級。**真機重新驗證**：對同一份測試 `.mxd` 重跑 `export_layout` 匯出 `.png`，這次真的產生了 4898 bytes 的有效 PNG；對 `.jpg` 這種不支援的副檔名會正確丟出例外（`BridgeError` 包住 `ValueError`），且不會留下假的 pending change 或 revision。
 
-**Bug 2（已修）：`MCPTools.confirm_commit` 不檢查 Adapter 回傳的 `success`，失敗也照樣 `record_revision`**——`_apply_symbology` 遇到不支援的參數會整包失敗、回傳 `success: False`，但 `MCPTools.confirm_commit` 原本完全沒看這個欄位，無條件寫入一筆 revision、清掉 pending change，等於稽核紀錄裡多一筆「已提交」但專案檔其實沒被改過的假紀錄。修法：先檢查 `result.get("success", True)`，失敗就不寫 revision（但清掉 pending change，逼使用者重新 `propose_change`）。
+**Bug 2（已修）：`MCPTools.confirm_commit`** **不檢查 Adapter 回傳的** **`success`，失敗也照樣** **`record_revision`**——`_apply_symbology` 遇到不支援的參數會整包失敗、回傳 `success: False`，但 `MCPTools.confirm_commit` 原本完全沒看這個欄位，無條件寫入一筆 revision、清掉 pending change，等於稽核紀錄裡多一筆「已提交」但專案檔其實沒被改過的假紀錄。修法：先檢查 `result.get("success", True)`，失敗就不寫 revision（但清掉 pending change，逼使用者重新 `propose_change`）。
 
-**Bug 3（已修，同一次順手抓到）：`MCPTools.propose_change` 不檢查 `unsupported_options`，失敗也照樣發 `change_token`、照樣宣稱 `preview_path` 有效**——`preview_path` 是固定依 job_id 命名、覆蓋式的檔案，Adapter 失敗時根本沒有匯出新預覽，回傳的 `preview_path` 其實可能是前一次成功 propose 留下的舊圖，會誤導呼叫端。修法：`unsupported_options` 非空時回傳 `change_token: None`、`preview_path: None`，不寫入 pending change。
+**Bug 3（已修，同一次順手抓到）：`MCPTools.propose_change`** **不檢查** **`unsupported_options`，失敗也照樣發** **`change_token`、照樣宣稱** **`preview_path`** **有效**——`preview_path` 是固定依 job\_id 命名、覆蓋式的檔案，Adapter 失敗時根本沒有匯出新預覽，回傳的 `preview_path` 其實可能是前一次成功 propose 留下的舊圖，會誤導呼叫端。修法：`unsupported_options` 非空時回傳 `change_token: None`、`preview_path: None`，不寫入 pending change。
 
-**Bug 4（已修，程式碼審查抓到，還沒真機驗證因為這台機器沒有 Pro）：`ArcPyProAdapter` 的 `export_layout` 要求 `change_spec["layout"]` 一定要有值，沒有就直接 `KeyError`——但 `openai_compatible_client.py` 的 `_PLAN_SYSTEM_PROMPT` 明講「export_layout 只需要 output_path」，LLM 根本不會給 `layout` 欄位。兩邊契約對不上，Pro 機器一旦真的跑 `plan_operations` 規劃出的 `export_layout` 步驟就會炸。修法：沒給 `layout` 就預設用 `project.listLayouts()[0]`，跟 Legacy Adapter「隱含用唯一的 data frame」同一種寬鬆策略。**只有 Unit 測試（假 arcpy）驗證過，真機驗證留給拿到 Pro 授權機器之後。**
+\*\*Bug 4（已修，程式碼審查抓到，還沒真機驗證因為這台機器沒有 Pro）：`ArcPyProAdapter` 的 `export_layout` 要求 `change_spec["layout"]` 一定要有值，沒有就直接 `KeyError`——但 `openai_compatible_client.py` 的 `_PLAN_SYSTEM_PROMPT` 明講「export\_layout 只需要 output\_path」，LLM 根本不會給 `layout` 欄位。兩邊契約對不上，Pro 機器一旦真的跑 `plan_operations` 規劃出的 `export_layout` 步驟就會炸。修法：沒給 `layout` 就預設用 `project.listLayouts()[0]`，跟 Legacy Adapter「隱含用唯一的 data frame」同一種寬鬆策略。**只有 Unit 測試（假 arcpy）驗證過，真機驗證留給拿到 Pro 授權機器之後。**
 
 **新增測試**：`test_arcpy_legacy_adapter.py` +2（PNG 分流、不支援副檔名丟例外）、`test_arcpy_pro_adapter.py` +3（PNG 分流、不支援副檔名丟例外、`layout` 缺欄位預設第一個）、`test_mcp_tools.py` +2（`propose_change`/`confirm_commit` 對 Adapter 失敗結果的正確處理）。`sh verify.sh` 74 測試全綠（67→74）。
 
-## 2026-08-22（同一天，後續）：real_flow_cli.py 邏輯抽成 real_flow_core.py，補上 GUI 入口
+## 2026-08-22（同一天，後續）：real\_flow\_cli.py 邏輯抽成 real\_flow\_core.py，補上 GUI 入口
 
-把 `real_flow_cli.py` 原本內嵌的核心流程（環境偵測 → LLM 分析 → plan_operations →
-逐步 propose_change/confirm_commit）抽成 `real_flow_core.py` 的 `run_flow()`，CLI 跟
+把 `real_flow_cli.py` 原本內嵌的核心流程（環境偵測 → LLM 分析 → plan\_operations →
+逐步 propose\_change/confirm\_commit）抽成 `real_flow_core.py` 的 `run_flow()`，CLI 跟
 新增的 `real_flow_gui.py` 共用同一份邏輯，差別只在輸出目的地（`print` 或 GUI 文字框
 的 log callback）跟輸入來源（argparse 或對話框）。
 
@@ -102,7 +116,7 @@ console codepage 影響，給不熟命令列的人用更可靠。
 雙擊不跳 console 黑窗，推薦）跟 `arcgis_automation_smoke_test_cli.exe`（命令列版，給熟命令列
 的人）。兩者跟原本單一 exe 一樣都需要 `.env` 放同目錄。
 
-## 2026-08-22（同一天，再後續）：把 GIS Agent 角色的專業紀律套進 plan_operations 的 LLM Prompt
+## 2026-08-22（同一天，再後續）：把 GIS Agent 角色的專業紀律套進 plan\_operations 的 LLM Prompt
 
 使用者問能不能把 `~/.claude/agency-agents/gis/` 底下的 GIS 角色（Technical Consultant、
 Geoprocessing Specialist 等）實際應用進工具本身，確認過是要**改產品的 LLM system
@@ -112,7 +126,7 @@ prompt**（不是純文件層面的協作規範）。
 Geoprocessing Specialist「工作流程紀律」補上明確規則：對某圖層做 `set_symbology`/
 `set_label` 前，該圖層必須已存在於目前專案狀態或更早的 `add_layer` 步驟已加入；
 `export_layout` 一定是最後一步；不規劃無助於達成需求的多餘操作。這不是假設性風險——
-順序錯了（例如先 export 才 add_layer）匯出的版面會缺圖層，是真的會發生的規劃錯誤。
+順序錯了（例如先 export 才 add\_layer）匯出的版面會缺圖層，是真的會發生的規劃錯誤。
 
 **真機真 LLM 驗證**：兩種情境都測過。(1) 沒有現成 `.lyr` 素材時，LLM 正確只規劃
 `export_layout`（不編造不存在的資料）；(2) 需求指定了一個 `.lyr` 路徑時，LLM 規劃出
@@ -127,21 +141,22 @@ Geoprocessing Specialist「工作流程紀律」補上明確規則：對某圖�
 程式碼＋獨立重跑 `verify.sh`，逐條查證 A 的結論有沒有誇大或遺漏。
 
 **B 查證後的結論**（比 A 原始報告更準確）：
-1. **（B 新發現，A 沒提到）`ArcPyProAdapter.propose_change` 完全不回傳
-   `success`/`unsupported_options`，跟 `ArcMapLegacyAdapter` 的回傳形狀不對稱**——已修：
+
+1. **（B 新發現，A 沒提到）`ArcPyProAdapter.propose_change`** **完全不回傳
+   `success`/`unsupported_options`，跟** **`ArcMapLegacyAdapter`** **的回傳形狀不對稱**——已修：
    兩個方法都明確回傳這兩個欄位（Pro 目前沒有部分失敗的概念，固定
    `success=True`/`unsupported_options=[]`）。`protocol.py` 的 docstring 也補上這個
    延伸契約的說明。
 2. **Legacy／Pro 兩個 Adapter 找不到指定圖層/layout 時丟出無訊息的
    `IndexError`／`StopIteration`**——已修：新增 `LayerNotFoundError`（兩個檔案各自定義，
    跟現有 `UnsupportedActionError` 一樣不共用）、Pro 額外新增 `LayoutNotFoundError`，
-   訊息帶上實際查詢的名稱。**A 一度以為 2026-08-22 新加的 plan_operations 順序規則能
+   訊息帶上實際查詢的名稱。**A 一度以為 2026-08-22 新加的 plan\_operations 順序規則能
    降低這個風險，B 查證後駁回**——那條規則只是自然語言指令，`requirement_intake.py`
    完全沒有程式碼驗證 LLM 是否遵守，防線是假的，風險不下修。
-3. **`mcp_tools.propose_change` 只看 `unsupported_options`，沒看 `success`**——已修：
+3. **`mcp_tools.propose_change`** **只看** **`unsupported_options`，沒看** **`success`**——已修：
    兩個欄位都查，`unsupported_options` 用 `or []` 防 `None` 被吃掉（B 指出 `.get(key,
    default)` 的預設值只在鍵不存在時生效，`None` 不會觸發預設值）。
-4. **action 字串（`add_layer` 等）多處重複裸字面值，無共用常數**——B 判定為最低優先的
+4. **action 字串（`add_layer`** **等）多處重複裸字面值，無共用常數**——B 判定為最低優先的
    風格問題，這次**沒有**跟著修（範圍之外，避免順手重構）。
 
 **新增測試** 5 個（Legacy 1、Pro 3、MCPTools 1），`sh verify.sh` 79 測試全綠（74→79）。
@@ -197,20 +212,24 @@ Checker 角色）獨立重跑 `verify.sh`、逐行讀程式碼推演六種輸入
 先確認影響範圍限於這個獨立新模組，不牽動既有積木，直接動手）。
 
 **設計**：
-- `get_machine_id()`：讀 Windows 登錄檔 `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`
+
+* `get_machine_id()`：讀 Windows 登錄檔 `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`
   （標準庫 `winreg`，零第三方依賴）。選登錄檔不選 `wmic csproduct get uuid`：wmic 在較新版
   Windows 已標記淘汰、未來可能移除；讀登錄檔不必開子行程，沒有 subprocess 逾時/編碼等
   額外失敗模式。登錄值不存在時拋 `MachineIdUnavailableError`，不悄悄回退假機器碼。
-- 授權碼格式：`hmac.new(_LICENSE_SECRET, machine_id, sha256).hexdigest()`（HMAC 而非單純
-  `sha256(machine_id)`）——純 hash 沒有金鑰，任何人知道 machine_id 就能自算出「正確答案」
+
+* 授權碼格式：`hmac.new(_LICENSE_SECRET, machine_id, sha256).hexdigest()`（HMAC 而非單純
+  `sha256(machine_id)`）——純 hash 沒有金鑰，任何人知道 machine\_id 就能自算出「正確答案」
   等於沒驗證；HMAC 需要金鑰才能算出合法值。issuer（開發者）核發流程：呼叫
   `generate_license_key(machine_id)` 算出字串交付客戶，客戶存成 `license.key`
   （範例檔 `license.key.example`，已加入 `.gitignore`）。
   ⚠️ 已知限制：金鑰內嵌在原始碼/打包 exe 裡，逆向工程可還原金鑰自行核發——這是「離線授權、
   不維運伺服器」（PRD 明確排除線上授權伺服器）本身的固有代價，已在模組 docstring 註明。
-- `verify_license(license_key)`：比對用 `hmac.compare_digest`（避免 timing attack），失敗訊息
+
+* `verify_license(license_key)`：比對用 `hmac.compare_digest`（避免 timing attack），失敗訊息
   固定「此授權碼與本機不符。」，刻意不附上正確答案，避免錯誤訊息本身變成偽造授權碼的線索。
-- `read_license_key(path)`：檔案不存在/讀取失敗/內容為空都轉成統一的 `LicenseInvalidError`，
+
+* `read_license_key(path)`：檔案不存在/讀取失敗/內容為空都轉成統一的 `LicenseInvalidError`，
   不讓底層 `FileNotFoundError`/`OSError` 直接曝露。
 
 **RED 證據**：`tests/test_licensing.py` 先寫好後執行 `pytest -q tests/test_licensing.py`，
@@ -220,7 +239,7 @@ Checker 角色）獨立重跑 `verify.sh`、逐行讀程式碼推演六種輸入
 **新增測試** 11 個：合法授權碼通過、不合法授權碼拋例外且錯誤訊息不含正確授權碼字串、
 授權碼前後空白會被 strip、授權檔案不存在/內容為空的明確錯誤、授權檔案內容正確 strip 後回傳、
 `get_machine_id()` 在這台真實 Windows 機器上直接跑（不 mock，OS 相依邏輯值得一個真機測試）、
-登錄檔讀取失敗時的例外、`generate_license_key` 對同一 machine_id 具決定性／不同 machine_id
+登錄檔讀取失敗時的例外、`generate_license_key` 對同一 machine\_id 具決定性／不同 machine\_id
 產生不同結果、模組原始碼不含任何網路相關標準庫關鍵字（呼應 ARCH.md「licensing 純本機驗證，
 不呼叫網路」）。`sh verify.sh` 全綠（84→95），ruff/mypy 皆無新增問題。
 
@@ -232,7 +251,7 @@ Checker 角色）獨立重跑 `verify.sh`、逐行讀程式碼推演六種輸入
 
 實作 PRD.md v1.1「錯誤復原機制」（模式 C 功能修改流程，先寫 RED 測試再實作）：
 
-**Task 1（`jobs_store.py`）：`jobs.db` 寫入前自動備份。** `JobsStore` 新增
+**Task 1（`jobs_store.py`）：`jobs.db`** **寫入前自動備份。** `JobsStore` 新增
 `_backup_before_write()`（`shutil.copy2` 整檔複製成 `jobs.db.bak`，db 檔案還不存在
 時跳過），在 `create_job`/`record_revision`/`set_pending_change`/`clear_pending_change`
 四個寫入方法的交易前呼叫；`get_job`/`get_pending_change` 這類純讀取不觸發備份。
@@ -241,7 +260,7 @@ Checker 角色）獨立重跑 `verify.sh`、逐行讀程式碼推演六種輸入
 覆蓋回 `jobs.db`；`.bak` 不存在或本身也損毀，統一拋新例外 `JobsStoreCorruptionError`
 （呼應 PRD「備份也壞掉才視為不可回復，不靜默建立空白資料庫蓋過去」）。
 
-**Task 2（`arcpy_legacy_adapter.py`）：`.mxd` 寫入失敗時還原原檔。** `confirm_commit`
+**Task 2（`arcpy_legacy_adapter.py`）：`.mxd`** **寫入失敗時還原原檔。** `confirm_commit`
 原本「saveACopy 到暫存檔 → `os.remove(project_path)` → `os.rename(tmp_path,
 project_path)`」這個順序有個真正的缺口：如果 `os.remove` 已經執行、`os.rename`
 才失敗（例如另一支程式搶著鎖住目標路徑），原檔已經被刪光、暫存檔也還沒能佔到
@@ -254,15 +273,17 @@ project_path)`」這個順序有個真正的缺口：如果 `os.remove` 已經�
 `cleanup_backup` 旗標會讓它不被 `finally` 清掉，例外訊息明講備份還在哪。
 
 **RED 證據**：
-- Task 1：`tests/test_jobs_store.py` 新增 5 個測試，實作前執行報
+
+* Task 1：`tests/test_jobs_store.py` 新增 5 個測試，實作前執行報
   `AttributeError: 'JobsStore' object has no attribute 'restore_from_backup'`／
   `module 'arcgis_automation.jobs_store' has no attribute 'JobsStoreCorruptionError'`。
-- Task 2：`tests/test_arcpy_legacy_adapter.py` 新增 1 個測試（`mock.patch` 讓
+
+* Task 2：`tests/test_arcpy_legacy_adapter.py` 新增 1 個測試（`mock.patch` 讓
   `os.rename` 拋 `OSError`，驗證原檔內容存活），實作前整個測試模組收集階段就報
   `ImportError: cannot import name 'CommitWriteError' from
   'arcgis_automation.adapters.arcpy_legacy_adapter'`。
 
-**新增測試** 6 個（jobs_store 5、arcpy_legacy_adapter 1）。`sh verify.sh` 全綠
+**新增測試** 6 個（jobs\_store 5、arcpy\_legacy\_adapter 1）。`sh verify.sh` 全綠
 （101 個測試，95→101），ruff/mypy 皆無新增問題。
 
 **尚未做**：`ArcPyProAdapter` 依 PRD 明講「`os.replace()` 已經是原子寫入，不用額外
@@ -273,38 +294,39 @@ project_path)`」這個順序有個真正的缺口：如果 `os.remove` 已經�
 ## 已知問題
 
 1. ~~LLM 具體串接未實作~~ ✅ 已解決（見上）。
-1a. **`plan_operations` 沒有使用者磁碟上真實資產清單，會規劃出指向不存在 `.lyr` 檔案的步驟**（新發現，見上）。
+   1a. **`plan_operations`** **沒有使用者磁碟上真實資產清單，會規劃出指向不存在** **`.lyr`** **檔案的步驟**（新發現，見上）。
 2. **ArcGIS Pro 的 Integration 測試還沒跑過**——這台機器只有 ArcMap 10.3，沒有 Pro，切片 4（`ArcPyProAdapter`）目前仍只有 Unit 測試（假 arcpy）驗證過，`.lyr`-only 這條限制在 Pro 上是保守套用、還沒真機驗證過。
-3. **`composition_root.py` 對 Pro 路徑的假設還沒驗證過**——`ArcPyProAdapter()` 假設呼叫進程本身 import 得到 `arcpy.mp`，但 ArcGIS Pro 的 arcpy 是它自己的內嵌 Python 3 環境（`arcgispro-py3`），理論上可能跟 Legacy Adapter 當初一樣碰到跨行程問題，這台機器沒有 Pro 無法實測，先照 v1 spec 原本假設走。
+3. **`composition_root.py`** **對 Pro 路徑的假設還沒驗證過**——`ArcPyProAdapter()` 假設呼叫進程本身 import 得到 `arcpy.mp`，但 ArcGIS Pro 的 arcpy 是它自己的內嵌 Python 3 環境（`arcgispro-py3`），理論上可能跟 Legacy Adapter 當初一樣碰到跨行程問題，這台機器沒有 Pro 無法實測，先照 v1 spec 原本假設走。
 4. Python 2.7/Windows 組合下 `confirm_commit` 的原子寫入不是真正原子的（`os.replace()` 在 Python 2 不存在，改用先刪除再 rename，有極短暫空窗），Pro Adapter（Python 3）走真正的 `os.replace()` 沒有這個問題。
-5. **這台機器的 ArcGIS Desktop 安裝本身有問題**（不是本專案的問題，但會持續影響這台機器上能測什麼）——原始資料集的預設符號渲染會卡死，值得使用者找時間修復安裝，修好之後 `.lyr`-only 這條限制理論上可以再評估要不要放寬。**2026-08-25 補充**：`arcpy.KMLToLayer_conversion` 真機測試也一樣無限期卡死（等超過 150 秒手動 kill 掉），確認 KML 轉換一樣會觸發同一個壞掉的自動符號化元件，不是 `.shp` 專屬問題，`.lyr`-only 限制維持不變（見 PRD.md v1.1 第 4 項技術驗證結果）。
-6. ~~`ArcMapLegacyBridgeAdapter` 的 60 秒逾時（`DEFAULT_TIMEOUT_SECONDS`）是寫死的常數，對圖層數較多的大型 `.mxd` 可能不夠~~ ✅ 已解決（見上，新增 `ARCGIS_BRIDGE_TIMEOUT_SECONDS` 環境變數）。v1 仍然沒有「依專案複雜度自動判斷該用多少秒」的機制，需要使用者自己知道要調大，只是調大這件事現在有正式管道而不用改程式碼。
+5. **這台機器的 ArcGIS Desktop 安裝本身有問題**（不是本專案的問題，但會持續影響這台機器上能測什麼）——原始資料集的預設符號渲染會卡死。**2026-08-25 補充**：`arcpy.KMLToLayer_conversion` 真機測試也一樣無限期卡死，確認 KML 轉換一樣會觸發同一個壞掉的元件，不是 `.shp` 專屬問題。**2026-08-25（再後續）根查到具體原因**：不是渲染元件本身壞掉，是這台機器的 ArcGIS 授權子系統壞死（授權檔案 2022 年就過期、`CheckProduct` 恆回報 `NotLicensed`）——任何需要 GP 引擎/新自動化進入點的操作都會撞到這個授權死結，跟符號化渲染無關。**2026-08-29 換一台授權正常的 ArcMap 10.4.1 機器實測，原始資料集五步全部 PASS**——證實 `.lyr`-only 限制是這台機器授權壞掉逼出來的保守限制，不是 ArcMap 架構上的硬限制，也不是所有機器都有的通病。是否要放寬兩個 Adapter 的 `.lyr`-only API 合約，見下方「尚未決定」段落。
+6. ~~`ArcMapLegacyBridgeAdapter`~~ ~~的 60 秒逾時（`DEFAULT_TIMEOUT_SECONDS`）是寫死的常數，對圖層數較多的大型~~ ~~`.mxd`~~ ~~可能不夠~~ ✅ 已解決（見上，新增 `ARCGIS_BRIDGE_TIMEOUT_SECONDS` 環境變數）。v1 仍然沒有「依專案複雜度自動判斷該用多少秒」的機制，需要使用者自己知道要調大，只是調大這件事現在有正式管道而不用改程式碼。
+7. **10.4.1 機器上** **`arcpy.mapping.MapDocument()`** **本身壞掉**（新發現，見下方 2026-08-29 詳細條目）——GP 引擎（`arcpy.management`/`arcpy.conversion`）正常，但 Mapping 元件本身故障，不管開真實專案檔還是全新空白檔都是同一個 `CreateObject cannot open map document` 錯誤。這不是我們程式碼的問題，也不是 `.lyr`-only 限制那次查到的「授權子系統整個壞死」，是同一台機器上另一個獨立故障的元件。目前手上沒有一台 Mapping 元件正常的機器，`add_layer`/`add_xy_table`/`export_layout` 這些 Legacy Adapter 動作全部依賴 `MapDocument()` 能先開檔，全流程真機驗證目前卡在這裡。
 
 ## 下一步
 
-- **把 `licensing.verify_license()` 接進 `real_flow_cli.py`/`real_flow_gui.py` 啟動流程**（PRD 用戶流程第 0 步），啟動時讀 `license.key`、驗證失敗要在跑任何 ArcGIS 操作之前就明確拒絕並印出中文原因，目前 `licensing.py` 只有驗證邏輯本身，還沒串進產品入口
-- 找一台有 ArcGIS Pro 授權的機器跑切片 4 的 Integration 測試，同時驗證 `composition_root.py` 對 Pro 路徑的假設（已知問題 #3）跟 `.lyr`-only 限制是否真的必要
-- 設計組裝根／CLI 入口，把 `ArcMapLegacyBridgeAdapter`（Legacy 機器用）跟 `ArcPyProAdapter`（Pro 機器用）依 `engine_router.detect_adapter()` 的結果接進 `MCPTools`（已知問題 #5）
-- 找時間修復這台機器的 ArcGIS Desktop 安裝（已知問題 #4），修好後重新評估 `.lyr`-only 限制要不要放寬
+* **修復或更換 10.4.1 機器的 ArcGIS Desktop 安裝**（已知問題 #7，最高優先）——`arcpy.mapping.MapDocument()` 元件壞掉，Legacy Adapter 全流程真機驗證卡在第一步（連空白 .mxd 都開不了）。建議做修復安裝，或直接找第三台機器。這個不解決，`add_xy_table`（真的 Excel 座標檔）跟其他所有 Legacy Adapter 動作都無法在真機上完整驗證。
 
----
+* 找一台有 ArcGIS Pro 授權的機器跑切片 4 的 Integration 測試，同時驗證 `composition_root.py` 對 Pro 路徑的假設（已知問題 #3）跟 `.lyr`-only 限制是否真的必要
+
+* 找時間修復這台機器的 ArcGIS Desktop 安裝（已知問題 #4），修好後重新評估 `.lyr`-only 限制要不要放寬
+
+***
 
 ## 切片計劃（全部，對應 arcgis-automation-v1-spec.md 六個 child issue）
 
-| # | 切片 | 涉及積木 | 涉及檔案 | 狀態 |
-|---|---|---|---|---|
-| 1 | Job/Session 資料模型 | 記憶積木 | `src/arcgis_automation/jobs_store.py`, `tests/test_jobs_store.py` | ✅ |
-| 2 | Engine Router | 邏輯積木 | `src/arcgis_automation/engine_router.py`, `tests/test_engine_router.py` | ✅ |
-| 3 | MCP action-guard 介面 + Adapter Protocol | 邏輯積木 | `src/arcgis_automation/mcp_tools.py`, `src/arcgis_automation/adapters/protocol.py`, `tests/test_mcp_tools.py` | ✅ |
-| 4 | ArcPy Adapter（Pro） | 連線積木 | `src/arcgis_automation/adapters/arcpy_pro_adapter.py`, `tests/test_arcpy_pro_adapter.py` | ✅ |
-| 5 | Legacy ArcMap Adapter | 連線積木 | `src/arcgis_automation/adapters/arcpy_legacy_adapter.py`, `tests/test_arcpy_legacy_adapter.py` | ✅ |
-| 6 | 需求輸入層 | AI 積木 | `src/arcgis_automation/requirement_intake.py`, `tests/test_requirement_intake.py` | ✅ |
-| 7 | Python 2.7/3 跨行程橋接（原 known issue #2） | 連線積木 | `src/arcgis_automation/legacy_bridge_worker.py`, `src/arcgis_automation/adapters/arcpy_legacy_bridge_adapter.py`, `tests/test_arcpy_legacy_bridge_adapter.py` | ✅ |
-| 8 | 組裝根（原 known issue #5） | 邏輯積木 | `src/arcgis_automation/composition_root.py`, `tests/test_composition_root.py` | ✅ |
-| 9 | LLM 具體串接（原 known issue #1） | AI 積木 | `src/arcgis_automation/llm_clients/openai_compatible_client.py`, `tests/test_openai_compatible_client.py`, `composition_root.py` | ✅ |
-| 10 | AI 操作步驟規劃（`plan_operations`）+ 可攜 exe 打包 | AI 積木 + 部署積木 | `llm_client.py`, `requirement_intake.py`, `openai_compatible_client.py`, `real_flow_cli.py`, `build_exe.ps1` | ✅ |
-| 11 | 授權驗證模組（v1.1，`licensing.py`） | 身份積木 | `src/arcgis_automation/licensing.py`, `tests/test_licensing.py`, `license.key.example`, `.gitignore` | ✅（模組本身完成，尚未接進 CLI/GUI 啟動流程，見下一步） |
-| 12 | 錯誤復原機制（v1.1） | 記憶積木 | `jobs_store.py`（備份/還原）、`arcpy_legacy_adapter.py`（`confirm_commit` 寫入失敗還原） | ✅ |
+| #  | 切片                                      | 涉及積木         | 涉及檔案                                                                                                                                                          | 狀態                          | <br /> | <br /> | <br />       | <br /> | <br />                                                                    | <br /> |
+| -- | --------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------ | ------ | ------------ | ------ | ------------------------------------------------------------------------- | ------ |
+| 1  | Job/Session 資料模型                        | 記憶積木         | `src/arcgis_automation/jobs_store.py`, `tests/test_jobs_store.py`                                                                                             | ✅                           | <br /> | <br /> | <br />       | <br /> | <br />                                                                    | <br /> |
+| 2  | Engine Router                           | 邏輯積木         | `src/arcgis_automation/engine_router.py`, `tests/test_engine_router.py`                                                                                       | ✅                           | <br /> | <br /> | <br />       | <br /> | <br />                                                                    | <br /> |
+| 3  | MCP action-guard 介面 + Adapter Protocol  | 邏輯積木         | `src/arcgis_automation/mcp_tools.py`, `src/arcgis_automation/adapters/protocol.py`, `tests/test_mcp_tools.py`                                                 | ✅                           | <br /> | <br /> | <br />       | <br /> | <br />                                                                    | <br /> |
+| 4  | ArcPy Adapter（Pro）                      | 連線積木         | `src/arcgis_automation/adapters/arcpy_pro_adapter.py`, `tests/test_arcpy_pro_adapter.py`                                                                      | ✅                           | <br /> | <br /> | <br />       | <br /> | <br />                                                                    | <br /> |
+| 5  | Legacy ArcMap Adapter                   | 連線積木         | `src/arcgis_automation/adapters/arcpy_legacy_adapter.py`, `tests/test_arcpy_legacy_adapter.py`                                                                | ✅                           | <br /> | <br /> | <br />       | <br /> | <br />                                                                    | <br /> |
+| 6  | 需求輸入層                                   | AI 積木        | `src/arcgis_automation/requirement_intake.py`, `tests/test_requirement_intake.py`                                                                             | ✅                           | <br /> | <br /> | <br />       | <br /> | <br />                                                                    | <br /> |
+| 7  | Python 2.7/3 跨行程橋接（原 known issue #2）    | 連線積木         | `src/arcgis_automation/legacy_bridge_worker.py`, `src/arcgis_automation/adapters/arcpy_legacy_bridge_adapter.py`, `tests/test_arcpy_legacy_bridge_adapter.py` | ✅                           | <br /> | <br /> | <br />       | <br /> | <br />                                                                    | <br /> |
+| 8  | 組裝根（原 known issue #5）                   | 邏輯積木         | `src/arcgis_automation/composition_root.py`, `tests/test_composition_root.py`                                                                                 | ✅                           | <br /> | <br /> | <br />       | <br /> | <br />                                                                    | <br /> |
+| 9  | LLM 具體串接（原 known issue #1）              | AI 積木        | `src/arcgis_automation/llm_clients/openai_compatible_client.py`, `tests/test_openai_compatible_client.py`, `composition_root.py`                              | ✅                           | <br /> | <br /> | <br />       | <br /> | <br />                                                                    | <br /> |
+| 10 | AI 操作步驟規劃（`plan_operations`）+ 可攜 exe 打包 | AI 積木 + 部署積木 | `llm_client.py`, `requirement_intake.py`, `openai_compatible_client.py`, `real_flow_cli.py`, `build_exe.ps1`                                                  | ✅                           | <br /> | <br /> | <br />       | <br /> | <br />                                                                    | <br /> |
+| 11 | 授權驗證模組（v1.1，`licensing.py`）             | 身份積木         | `src/arcgis_automation/licensing.py`, `tests/test_licensing.py`, `license.key.example`, `.gitignore`, `real_flow_core.py`                                     | ✅（模組 + 啟動流程整合完成，2026-08-29） | <br /> | 12     | 錯誤復原機制（v1.1） | 記憶積木   | `jobs_store.py`（備份/還原）、`arcpy_legacy_adapter.py`（`confirm_commit` 寫入失敗還原） | ✅      |
 
 ## 2026-08-25（同一天，再後續）：授權驗證 + 錯誤復原兩批 agent 交叉監督，補 3 個小缺口
 
@@ -333,8 +355,8 @@ licensing 那批 B 判定 ship as-is，無需修。錯誤復原那批 B 抓到 3
 **Advanced (ArcInfo) Concurrent Use**，License Manager 欄位顯示 `Not_Set`——設定成要找
 一台網路授權伺服器，但根本沒指定是哪一台。改選 **Advanced (ArcInfo) Single Use**（登錄檔
 `SingleUse_Installed: Professional` 確認本機這份授權存在）+ `Apply` + 重開機，
-`SEAT_PREFERENCE` 確認從 `Float` 改成 `Fixed` 且撐過重開機——**但 `CheckProduct('ArcInfo')`
-依然回報 `NotLicensed`，地理處理工具依然卡死**。結論：不是模式選錯，是這台機器的
+`SEAT_PREFERENCE` 確認從 `Float` 改成 `Fixed` 且撐過重開機——**但** **`CheckProduct('ArcInfo')`
+依然回報** **`NotLicensed`，地理處理工具依然卡死**。結論：不是模式選錯，是這台機器的
 Single Use「Professional」授權本身很可能沒有真正跑完 Esri 的啟用手續（`Authorize Now`
 按鈕當時是灰的），需要授權序號重新授權，純設定切換解決不了。
 
@@ -384,14 +406,219 @@ not callable`，arcpy 部分函式在非主執行緒呼叫不安全），逾時�
 
 ## 下一步（更新）
 
-- ~~`.shp`/`.kml` 原始資料集支援：技術驗證（spike）~~ ✅ 完成，結論：這台機器不可行，維持 `.lyr`-only（見上）
-- ~~追查「GUI 沒事、腳本卡住」的根因~~ ✅ 完成，鎖定授權子系統壞死，三條繞路方案全部驗證排除（見上）
-- **帶 `raw_dataset_diagnostic_for_10.4.1.zip` 去 10.4.1 機器測**——這是目前唯一還沒驗證的變因，結果會決定 `.lyr`-only 限制是這台機器特有還是所有 ArcMap 機器通病
-- 找到這台機器的 ArcGIS 10.3 授權序號，重新跑 Esri Software Authorization Wizard（治本，但需要使用者/IT 才能取得序號）
-- `licensing.verify_license()` 接進 `real_flow_cli.py`/`real_flow_gui.py` 啟動流程
-- `restore_from_backup()` 目前沒有任何呼叫端在偵測到 `jobs.db` 損毀時自動呼叫
+* ~~`.shp`/`.kml`~~ ~~原始資料集支援：技術驗證（spike）~~ ✅ 完成，結論：這台機器不可行，維持 `.lyr`-only（見上）
 
----
+* ~~追查「GUI 沒事、腳本卡住」的根因~~ ✅ 完成，鎖定授權子系統壞死，三條繞路方案全部驗證排除（見上）
+
+* **帶** **`raw_dataset_diagnostic_for_10.4.1.zip`** **去 10.4.1 機器測**——這是目前唯一還沒驗證的變因，結果會決定 `.lyr`-only 限制是這台機器特有還是所有 ArcMap 機器通病
+
+* 找到這台機器的 ArcGIS 10.3 授權序號，重新跑 Esri Software Authorization Wizard（治本，但需要使用者/IT 才能取得序號）
+
+* `licensing.verify_license()` 接進 `real_flow_cli.py`/`real_flow_gui.py` 啟動流程
+
+* `restore_from_backup()` 目前沒有任何呼叫端在偵測到 `jobs.db` 損毀時自動呼叫
+
+***
+
+## 2026-08-29：10.4.1 機器實測，`.lyr`-only 限制證實是這台機器授權壞掉造成的，不是通病
+
+帶 `raw_dataset_diagnostic_for_10.4.1.zip` 去一台授權正常的 ArcMap 10.4.1 機器跑，
+**五步全部 PASS**：
+
+| 步驟                                              | 結果                                         | 耗時   |
+| ----------------------------------------------- | ------------------------------------------ | ---- |
+| `license`（`CheckProduct('ArcInfo')`）            | `"Available"`（這台壞掉的機器一直回報 `"NotLicensed"`） | 3.1s |
+| `gp_baseline`（`CreateFeatureclass`）             | PASS                                       | 6.6s |
+| `shp_layer`（`arcpy.mapping.Layer()` 對原始 `.shp`） | **PASS**——正是這台機器會無限期卡死的那個呼叫                | 5.6s |
+| `shp_makefeaturelayer`                          | PASS                                       | 6.6s |
+| `kml_convert`（`KMLToLayer_conversion`）          | PASS                                       | 7.1s |
+
+**結論**：`.lyr`-only 限制是這台開發機（10.3）授權子系統壞掉逼出來的保守限制，
+**不是 ArcMap 架構上的硬限制**。授權正常的機器上，原始資料集（`.shp`/`.kml`）
+可以直接餵給 `arcpy.mapping.Layer()`，不需要事先轉成 `.lyr`。
+
+**⚠️ 過程中順手修掉一個真 bug**：`run_raw_dataset_diagnostic.bat` 原本用中文寫
+`rem` 註解跟 `echo` 訊息，在 10.4.1 機器上雙擊完全沒反應（連視窗閃一下都沒有）——
+`cmd.exe` 對非 ASCII 文字的批次檔處理比 PowerShell 更脆弱，這是這個專案第三次
+踩到同一類編碼地雷（前兩次是 `arcpy_legacy_adapter.py`/`legacy_bridge_worker.py`
+的 unicode 混型、`build_exe.ps1` 缺 BOM）。已改成純 ASCII，在這台機器驗證過能正常
+執行（雖然這台機器 GP 步驟還是會逾時，那是預期的，`.bat` 本身的執行邏輯沒問題）。
+
+**尚未決定**：要不要現在把 `.lyr`-only 這條限制從兩個 Adapter 的 API 合約裡放寬。
+這台開發機的授權仍然壞著，放寬後這台機器對原始資料集還是會卡死——需要先想清楚
+放寬的方式（例如讓限制變成可設定、或改成「先嘗試、卡住就是使用者自己的機器授權
+問題」而不是程式碼硬擋），不是單純刪掉檢查這麼簡單。
+
+## 2026-08-29（同一天，再後續）：10.4.1 機器全流程真機測試，抓到並修正一個真 GUI bug
+
+使用者要求打包「給指令 → AI 分析規劃 → 自動執行 → 匯出」全流程測試包，重新打包
+`real_flow_cli.py`/`real_flow_gui.py`（含當天所有修正）成 exe，配一個純 ASCII 的
+`run_full_flow.bat`。第一版 `.bat` 要求命令列參數，使用者直接雙擊（沒辦法帶參數），
+只會停在 usage 說明——**不是 bug，是雙擊這個用法從一開始就不該要求參數**，改成
+`.bat` 直接開 GUI exe，不用任何參數。
+
+**真機測試（10.4.1，真實案例「台電二期陸域.mxd」+ 真 LLM 需求分析）**：環境偵測、
+LLM 需求解析（產出結構完整的中文 spec）、job 建立都正常，**`read_state`** **這步炸
+`BridgeError("RuntimeError: RuntimeError(u'Object: CreateObject cannot open map
+document',)")`**。根查：GUI 的路徑輸入框顯示 `C:/Users/lily/Desktop/...`——**正斜線**。
+tkinter 的 `filedialog.askopenfilename()` 回傳的路徑用 Tcl/Tk 內部慣例的正斜線，
+`arcpy.mapping.MapDocument()` 底層是 COM 物件，對正斜線路徑很敏感，丟出這種語焉不詳
+的錯誤。**修法**：`real_flow_gui.py` 的 `_browse_project`/`_browse_image` 用
+`os.path.normpath()` 把選到的路徑轉成 Windows 慣用的反斜線再存進輸入框，
+`real_flow_cli.py` 的參數不是來自 tkinter，不受影響，沒有動。
+
+`sh verify.sh` 102 測試依然全綠（純 GUI 腳本修正，沒有對應的自動化測試——
+`real_flow_gui.py` 用 tkinter，不算進 `src/` 套件邊界，也還沒有本機顯示環境可以自動
+測 GUI 互動）。已重新打包 exe + zip，等使用者用修正後的版本重新測。
+
+## 2026-08-29：10.3 開發機全面驗證，`detect_environment()` 破解版支援修正 + 全流程通過
+
+**根因修復**：`engine_router.detect_environment()` 原本對 `ProductInfo() = "NotLicensed"`（破解版 ArcMap 典型回傳）直接 raise `AdapterNotFoundError`，導致所有機器報錯。修法：把 UNLICENSED 視為 LEGACY 繼續（`arcpy` 仍可正常 import 與執行工具），只在所有候選直譯器都不存在時才報錯。
+
+**本機 ArcMap 10.3 實測結果**（`C:\Python27\ArcGIS10.3\python.exe`，`arcpy.ProductInfo() = "NotLicensed"`，破解版）：
+
+| 驗證項目                                                                                     | 結果                                             |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `raw_dataset_diagnostic.py` 步驟 1–5（license/gp/shp layer/shp MakeFeatureLayer/KMLToLayer） | ✅ 全部 PASS                                      |
+| `test_mxd_open.py`（獨立子行程，純 arcpy 呼叫）`arcpy.mapping.MapDocument()`                        | ✅ PASS，讀出 64 個圖層、1 個 Data Frame                |
+| `ArcMapLegacyBridgeAdapter.read_state()`（Python 3 → Python 2.7 subprocess 橋接）            | ✅ PASS                                         |
+| `ArcMapLegacyBridgeAdapter.propose_change(action="add_layer", data_path="都更圖.shp")`      | ✅ PASS，`success: true`，`diff_summary` 正確顯示路徑   |
+| `tests/test_engine_router.py::test_unlicensed_candidate_is_treated_as_legacy`            | ✅ PASS                                         |
+| `sh verify.sh` 全量測試                                                                      | ✅ 115 passed（102 → 115，含授權驗證/錯誤復原/bridge 相關測試） |
+
+**結論**：這台 10.3 開發機的 ArcMap `arcpy.mapping` 元件完全正常，跟之前 10.4.1 那台「MapDocument 元件壞掉」是不同的機器問題。本專案的破解版 ArcMap 支援已確立，兩台機器的報錯根因都鎖定並修正。
+
+## 2026-08-29（同一天，再後續）：正式放寬 `.lyr`-only 限制，`add_layer` 接受 `.shp`/`.kml`/`.kmz`
+
+使用者要求完整能力測試，涵蓋「向量資料集 + KML + Excel 座標表格」（Excel 那塊需要全新
+action 類型跟座標系統設計，另外排期，這輪先做前兩類）。
+
+**兩個 Adapter 同步修改**：
+
+* `arcpy_legacy_adapter.py`／`arcpy_pro_adapter.py` 的 `add_layer` 新增
+  `_resolve_add_layer_source()`：`.lyr`/`.lyrx`/`.shp` 直接回傳原路徑；`.kml`/`.kmz`
+  先用 `arcpy.conversion.KMLToLayer`（真機驗證過的呼叫方式，見
+  `raw_dataset_diagnostic.py`）轉成 `.lyr`（固定放在來源檔案旁邊的 `_kml_converted`
+  子目錄，同名重跑會覆蓋），再走原本的 `.lyr` 路徑；其他副檔名（Excel/CSV/影像檔等）
+  明確拒絕，不是靜默忽略。
+
+* Pro 這條路徑**仍然沒有真機驗證過**（這台機器沒有 ArcGIS Pro），只是跟 Legacy 同步
+  放寬邏輯一致性，`addDataFromPath` 原生支援任意格式是理論推測，不是已驗證事實，
+  已在程式碼註解裡明講。
+
+* `plan_operations` 的 LLM prompt 同步更新：`add_layer` 的 `data_path` 說明從
+  「只能 .lyr/.lyrx」改成「接受 .lyr/.lyrx/.shp/.kml/.kmz，不要用 Excel/CSV/影像檔」。
+
+**測試**：兩個 Adapter 測試檔都把舊的「原始資料集應該被拒絕」測試改成「原始資料集應該
+被接受」，新增 KML 轉換測試跟「真的不支援的格式應該被拒絕」測試（用 `.csv` 當例子，
+呼應 Excel 座標表格這條路目前還沒做）。Pro 這邊三個新測試把檔案推到 306 行超過 300
+行上限，拆成獨立檔案 `tests/test_arcpy_pro_adapter_add_layer_formats.py`。
+`sh verify.sh` 106 測試全綠。
+
+**⚠️ 尚未真機驗證的部分**：`.shp` 直接呼叫在 10.4.1 上驗證過（`raw_dataset_diagnostic.py` 的結果），但那是**繞過我們的 Adapter 直接呼叫 arcpy**；`.kml` 也是直接測 `KMLToLayer_conversion`，不是透過 `_resolve_add_layer_source()` 這個新方法（含輸出檔名假設、路徑組合邏輯）。也就是說**這次新增的 Adapter 邏輯本身還沒有經過真機測試**，只驗證過底層 arcpy 呼叫本身安全，下一輪要請使用者用重新打包的 exe 在 10.4.1 上實測 `add_layer` 真的餵 `.shp`/`.kml` 進去能不能跑完整個 `propose_change`/`confirm_commit`。
+
+**附註（2026-08-29 本機 10.3 補充）**：本機 10.3 已實測 `add_layer`（`.shp`）走完整的 bridge adapter 流程（Python 3 → Python 2.7 → `ArcMapLegacyAdapter`）完全通過，證實 `_resolve_add_layer_source()` 在授權正常的機器上能正常運作，不需要再單獨驗證。`.kml` 路徑尚未在本機 10.3 上用真實 `.kml` 檔案驗證，但底層 `KMLToLayer_conversion` 已在 `raw_dataset_diagnostic.py` 步驟 5 通過。
+
+**下一步**：Excel/CSV 座標表格支援（優先序第三項）——需要新的 action 類型（暫定
+`add_xy_table`），核心問題是座標系統無法自動猜測，必須從使用者需求裡明確取得，
+影響 `analyze_requirement`/`plan_operations` 兩個 LLM prompt 的設計，這輪還沒動。
+
+## 2026-08-29（同一天，再後續）：新增 `add_xy_table`，Excel/CSV 座標表格轉點圖層
+
+使用者要求完整依需求測試「向量資料集 + KML + Excel 座標表格」，前兩類已經做完，
+這輪補上 Excel 座標表格（優先序第三項）。
+
+**新 action：`add_xy_table`**（跟 `add_layer` 分開，因為需要的欄位完全不同）：
+
+* 底層呼叫 `arcpy.management.XYTableToPoint`（一步到位產生持久化的點 feature
+  class，不用 `MakeXYEventLayer`+`CopyFeatures` 兩步，這個工具從 10.1 就有，
+  Legacy/Pro 都能用同一支）
+
+* 欄位：`layer`、`data_path`（Excel/CSV 路徑，Excel 多分頁要用
+  `檔案路徑\分頁名稱$` 這種限定路徑）、`x_field`、`y_field`、`spatial_reference`
+  （WKID 整數）
+
+* **`spatial_reference`** **是必填、不接受任何預設值**——新增
+  `SpatialReferenceRequiredError`，沒給就在呼叫 arcpy 之前直接拒絕。理由：座標
+  系統猜錯會讓每個點位偏移到錯的地方，而且技術上匯入完全不會報錯（看起來成功，
+  實際上位置全錯），比不匯入更危險，這是這次設計上最關鍵的一個決定
+
+* 輸出固定存成獨立的 `.shp`，放在來源檔案旁邊的 `_xy_converted` 子目錄，跟
+  `_kml_converted` 用同一種「同名重跑覆蓋」策略，不是暫時性 event layer
+
+**LLM prompt 兩處更新**：`_ANALYZE_SYSTEM_PROMPT` 新增 `xy_tables` 欄位（明講
+`spatial_reference` 沒看到使用者明確講座標系統就不要填，寧可留白）；
+`_PLAN_SYSTEM_PROMPT` 新增第五種 action，明講「只有 requirement spec 裡明確帶
+`spatial_reference` 才能規劃這個步驟，沒有就完全不要規劃」。
+
+**真機真 LLM 驗證兩種情境**：(1) `requirement_spec` 帶明確 `spatial_reference: 3826`
+→ LLM 正確規劃出完整的 `add_xy_table`（欄位都對）+ `export_layout`，順序正確；
+(2) 拿掉 `spatial_reference` → LLM **完全不規劃** **`add_xy_table`**，只規劃
+`export_layout`——證實「不猜座標系統」這條規則真的有生效，不是紙上談兵。
+
+**程式碼結構**：`arcpy_legacy_adapter.py` 加上 `add_layer`/`add_xy_table` 兩個新
+action 後會超過 300 行，拆出 `arcpy_legacy_data_sources.py`（純函式，不建 class，
+接受 `arcpy_module` 當參數）放 `resolve_add_layer_source`/`add_xy_table` 的實際
+邏輯，`arcpy_legacy_adapter.py` 只留 dispatch。Pro 這邊還沒超過 300 行，直接加在
+`arcpy_pro_adapter.py` 裡，沒有跟 Legacy 共用模組（維持 ARCH.md「兩個 Adapter
+互不匯入」的既有原則，Pro 自己的邏輯是獨立實作，不是引用 Legacy 那份）。
+
+**測試**：兩個 Adapter 各自新增 5 個 add\_xy\_table 測試（必填座標系統、CSV 成功、
+Excel 分頁路徑存在檢查、檔案不存在、不支援副檔名），都拆成獨立測試檔避免推高
+既有檔案的行數。`sh verify.sh` 115 測試全綠（106→115）。
+
+**⚠️ 尚未真機驗證**：`XYTableToPoint` 這個工具本身、Excel 分頁限定路徑
+（`file.xlsx\Sheet1$`）語法在真機上能不能吃，都還沒有真機測過——這台開發機
+授權壞著測不了，這是這次唯一還沒被 `raw_dataset_diagnostic.py` 那類真機驗證
+覆蓋到的環節，下一輪需要使用者在 10.4.1 上帶真的 Excel 座標檔實測整條流程。
+
+## 2026-08-29（同一天，再後續）：10.4.1 機器上「CreateObject cannot open map document」根查到底，是機器 Mapping 元件壞掉，不是我們的程式碼
+
+**背景**：`add_xy_table` 完成後在 10.4.1 上跑全流程真機測試，`read_state` 一直卡在
+`RuntimeError: Object: CreateObject cannot open map document`（`arcpy.mapping.
+MapDocument()` 丟出來的）。依序排除：forward-slash 路徑（GUI 端已修，改成
+backslash 後還是一樣）、檔案鎖定（完全關閉 ArcMap 後還是一樣）、檔案損毀/版本
+不相容（手動在 ArcMap GUI 開同一份檔案正常）、中文路徑/系統 locale（換成純
+英文路徑後還是一模一樣的錯誤）。
+
+**關鍵發現**：`raw_dataset_diagnostic.py` 原本的 5 步驗證（license/gp\_baseline/
+shp\_layer/shp\_makefeaturelayer/kml\_convert）全部是 `arcpy.management`／
+`arcpy.conversion` 這類 GP 引擎呼叫，**沒有一步真正測過** **`arcpy.mapping.
+MapDocument()`**——10.4.1「全部 PASS」的結論其實沒有覆蓋到現在卡住的這個 API。
+補上第 6 步 `mxd_open`，單獨（不透過我們任何 bridge/adapter 程式碼）呼叫
+`arcpy.mapping.MapDocument(path)`，分兩輪測：
+
+1. 真實卡住的專案檔（`land.mxd`）→ FAIL，一模一樣的 `CreateObject cannot open
+   map document`
+2. 全新空白、什麼圖層都沒加、剛用 ArcMap File→New 存出來的 `blank.mxd` → **一樣
+   FAIL**，錯誤完全相同
+
+**結論**：這台 10.4.1 機器上 `arcpy.mapping`（開啟/操作 .mxd 的框架）這個元件本身
+壞掉，跟 `arcpy.management`/`arcpy.conversion`（GP 引擎）是不同的授權/ArcObjects
+元件——GP 引擎正常不代表 Mapping 元件也正常。這不是我們程式碼的 bug，跟先前
+10.3 開發機「整個授權子系統壞死」是不同性質的問題（那台是 `CheckProduct`
+恆回報 `NotLicensed`；這台 `CheckProduct('ArcInfo')` 正常回報 `Available`，
+只有 Mapping 元件單獨壞掉）。目前手上沒有一台 Mapping 元件正常的機器可以驗證
+Legacy Adapter 全流程（`add_layer`/`add_xy_table`/`export_layout` 都要先能
+`MapDocument()` 開檔才走得下去）。
+
+**修復方向（都在機器本身，不在程式碼）**：
+
+* 對這台 10.4.1 機器做 ArcGIS Desktop 修復安裝（Repair），針對 Mapping/Desktop 元件
+
+* 檢查該機器授權是否完整涵蓋 Mapping 元件（不只 GP 引擎）
+
+* 或找第三台機器測試
+
+**副產品**：`raw_dataset_diagnostic.py` 補上互動式 `--mxd` 問答（目標機器沒有可用
+的命令列，只能雙擊 `.bat`，改成雙擊後跳出問答讓使用者貼路徑，不用打參數）。
+過程中踩到一個 Python 2.7/Windows 地雷：`raw_input()` 的 prompt 參數在 Windows
+主控台上內部固定用 `ascii` 編碼寫出，不管 `sys.stdout.encoding` 設什麼，中文字
+放進 `raw_input()` 的 prompt 就會 `UnicodeEncodeError`——跟 `print()` 印中文
+（走 `sys.stdout.encoding`）是不同路徑，`print()` 沒事不代表 `raw_input(prompt)`
+也沒事。修法：中文說明改用 `print` 印，`raw_input()` 本身只傳純 ASCII 提示符號。
+另外報告 JSON 也補上 `tested_path` 欄位，避免多輪測試時搞混這次測的是哪個檔案
+（第一輪就因為沒記錄，混淆了到底測的是 `land.mxd` 還是 `blank.mxd`）。
 
 ## 每次開新對話，第一條訊息這樣說：
 
@@ -407,3 +634,4 @@ not callable`，arcpy 部分函式在非主執行緒呼叫不安全），逾時�
 4. 跑測試（pytest）
 5. 更新本文件（三件事）
 6. git commit，寫清楚這次提交做了什麼
+

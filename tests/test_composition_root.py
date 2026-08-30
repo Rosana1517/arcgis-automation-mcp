@@ -157,6 +157,7 @@ def test_build_requirement_intake_wires_openai_compatible_client(tmp_path, monke
     monkeypatch.setenv("LLM_BASE_URL", "https://apihub.agnes-ai.com/v1")
     monkeypatch.setenv("LLM_API_KEY", "sk-test")
     monkeypatch.setenv("LLM_MODEL", "agnes-2.0-flash")
+    monkeypatch.delenv("GIS_ANALYST_MODE", raising=False)
     fake_env = DetectedEnvironment(adapter_used=ADAPTER_ARCPY_PRO, python_exe="C:\\fake\\pro.exe")
 
     with mock.patch("arcgis_automation.composition_root.ArcPyProAdapter", return_value=mock.Mock()):
@@ -168,3 +169,56 @@ def test_build_requirement_intake_wires_openai_compatible_client(tmp_path, monke
 
     assert isinstance(intake, RequirementIntake)
     assert intake._detect_adapter() == ADAPTER_ARCPY_PRO
+
+
+def test_build_requirement_intake_wires_gis_analyst_client_when_agent_set(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://apihub.agnes-ai.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    monkeypatch.setenv("LLM_MODEL", "agnes-2.0-flash")
+    monkeypatch.setenv("LLM_AGENT", "gis_analyst")
+    fake_env = DetectedEnvironment(adapter_used=ADAPTER_ARCPY_PRO, python_exe="C:\\fake\\pro.exe")
+
+    with mock.patch("arcgis_automation.composition_root.ArcPyProAdapter", return_value=mock.Mock()):
+        intake = composition_root.build_requirement_intake(
+            store=JobsStore(tmp_path / "jobs.db"),
+            preview_dir=tmp_path / "previews",
+            detect_environment=lambda: fake_env,
+        )
+
+    assert isinstance(intake, RequirementIntake)
+    from arcgis_automation.llm_clients.gis_analyst_client import GISAnalystClient
+    assert isinstance(intake._llm, GISAnalystClient)
+
+
+def test_build_requirement_intake_uses_openai_compatible_when_agent_explicitly_set(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://apihub.agnes-ai.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    monkeypatch.setenv("LLM_MODEL", "agnes-2.0-flash")
+    monkeypatch.setenv("LLM_AGENT", "openai_compatible")
+    fake_env = DetectedEnvironment(adapter_used=ADAPTER_ARCPY_PRO, python_exe="C:\\fake\\pro.exe")
+
+    with mock.patch("arcgis_automation.composition_root.ArcPyProAdapter", return_value=mock.Mock()):
+        intake = composition_root.build_requirement_intake(
+            store=JobsStore(tmp_path / "jobs.db"),
+            preview_dir=tmp_path / "previews",
+            detect_environment=lambda: fake_env,
+        )
+
+    from arcgis_automation.llm_clients.openai_compatible_client import OpenAICompatibleClient
+    assert isinstance(intake._llm, OpenAICompatibleClient)
+
+
+def test_build_requirement_intake_raises_on_invalid_llm_agent(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://apihub.agnes-ai.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    monkeypatch.setenv("LLM_MODEL", "agnes-2.0-flash")
+    monkeypatch.setenv("LLM_AGENT", "unknown_persona")
+    fake_env = DetectedEnvironment(adapter_used=ADAPTER_ARCPY_PRO, python_exe="C:\\fake\\pro.exe")
+
+    with mock.patch("arcgis_automation.composition_root.ArcPyProAdapter", return_value=mock.Mock()):
+        with pytest.raises(ValueError):
+            composition_root.build_requirement_intake(
+                store=JobsStore(tmp_path / "jobs.db"),
+                preview_dir=tmp_path / "previews",
+                detect_environment=lambda: fake_env,
+            )

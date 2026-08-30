@@ -21,11 +21,22 @@ python -m pip install --quiet pyinstaller
 # import 的 arcpy_legacy_adapter.py（含各自的 __init__.py）必須用 --add-data
 # 明確指定成資料檔，PyInstaller 才會在 exe 執行時把它們解壓到 _MEIPASS 暫存目錄，
 # 讓 Python 2.7 行程真的讀得到。
+#
+# ⚠️ 2026-08-29 真機（10.4.1）測試抓到：這份清單是寫死列出檔案，
+# arcpy_legacy_adapter.py 拆出 arcpy_legacy_data_sources.py（add_layer/add_xy_table
+# 的資料來源解析邏輯）之後忘了把新檔案加進來，worker 端 ImportError 秒殺——
+# 這份清單必須跟 arcpy_legacy_adapter.py 實際 import 的同目錄檔案同步維護，
+# 新增一個被它 import 的檔案，這裡就要跟著加一行，不會自動偵測。
+# 2026-08-31 又補充：arcpy_adapter_utils.py 與 arcpy_legacy_geoprocessing.py
+# 同理由 adapter 的 import 清單帶入，一并加入 --add-data。
 $legacyBridgeData = @(
   "--add-data", "src/arcgis_automation/__init__.py;arcgis_automation",
   "--add-data", "src/arcgis_automation/legacy_bridge_worker.py;arcgis_automation",
   "--add-data", "src/arcgis_automation/adapters/__init__.py;arcgis_automation/adapters",
-  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_adapter.py;arcgis_automation/adapters"
+  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_adapter.py;arcgis_automation/adapters",
+  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_data_sources.py;arcgis_automation/adapters",
+  "--add-data", "src/arcgis_automation/adapters/arcpy_adapter_utils.py;arcgis_automation/adapters",
+  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_geoprocessing.py;arcgis_automation/adapters"
 )
 
 python -m PyInstaller --onefile --windowed --name arcgis_automation_smoke_test_gui --paths src `

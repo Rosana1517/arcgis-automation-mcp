@@ -12,6 +12,12 @@ LLM_API_KEY / LLM_MODEL），不用另外設系統環境變數。
 from __future__ import annotations
 
 import argparse
+import sys
+from pathlib import Path
+
+# 讓直接執行時也能找到 src/arcgis_automation 子套件；pytest 靠 pyproject.toml
+# 的 pythonpath 設定自動處理，這裡補上根目錄的入口就夠了。
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from real_flow_core import run_flow
 

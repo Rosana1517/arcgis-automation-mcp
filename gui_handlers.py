@@ -1,0 +1,127 @@
+# -*- coding: utf-8 -*-
+"""GUI 主流程控制器：輸入驗證、背景執行、結果處理。被 real_flow_gui_main.py 導入。"""
+from __future__ import annotations
+
+import os
+import queue
+
+from src.arcgis_automation.gui_presets import RESULT_MESSAGES, STEP_LABELS, TASKS
+from real_flow_core import run_flow
+
+_LOG_TAGS = {"success": "#68d391", "error": "#fc8181", "step": "#90cdf4"}
+# 标记队列中尚未收到 run_flow 返回值的状态，用于区分"还没跑完"和"跑完了但结果是 True/False"
+_RESULT_UNSET = object()
+
+
+class _LogHandler:
+    """包裝 _StructuredLog，轉發到 queue。"""
+
+    def __init__(self, log_queue) -> None:
+        from gui_widgets import _StructuredLog
+
+        self._inner = _StructuredLog(lambda et, v: log_queue.put((et, v)))
+
+    def __call__(self, message: str) -> None:
+        self._inner(message)
+
+
+def validate_inputs(root_gui) -> str | None:
+    project_path = root_gui._project_path_var.get().strip()
+    image = root_gui._image_var.get().strip() or None
+    data_sources = root_gui._data_sources
+    text = root_gui._desc_box.get("1.0", "end").strip() or None
+    if not root_gui._selected_task_id:
+        return "請先在上方選擇一個任務。"
+    task = next(t for t in TASKS if t["id"] == root_gui._selected_task_id)
+    if task["needs_project"] and not project_path:
+        return "請填寫「專案地圖檔案」路徑。"
+    if task["needs_project"] and project_path and not project_path.lower().endswith((".mxd", ".aprx")):
+        return f"專案路徑必須是 .mxd 或 .aprx 檔案：{project_path}"
+    if task["needs_image"] and not image:
+        return "此任務需要「範例圖面影像」，請填寫或上傳一張圖片。"
+    if image and not os.path.isfile(image):
+        return f"找不到範例圖面檔案：{image}"
+    if task["needs_sources"] and not data_sources:
+        return "此任務需要至少一個「資料來源檔案」。"
+    for src in data_sources:
+        if not os.path.exists(src):
+            return f"找不到資料來源：{src}"
+    if not text and not data_sources:
+        return "請填寫需求描述，或加入資料來源檔案（至少給一個）。"
+    return None
+
+
+def build_pre_run_text(root_gui) -> tuple[str, str | None, str | None]:
+    project_path = root_gui._project_path_var.get().strip()
+    text = root_gui._desc_box.get("1.0", "end").strip() or None
+    image = root_gui._image_var.get().strip() or None
+    data_sources = root_gui._data_sources
+    if data_sources and text:
+        text = text + "\n\n【資料來源檔案】已選好的匯入資料：\n" + "\n".join(f"  • {s}" for s in data_sources)
+    elif data_sources:
+        text = "請把以下資料來源匯入圖面：\n" + "\n".join(f"  • {s}" for s in data_sources)
+    return project_path, text, image
+
+
+def run_background(project_path: str, text: str | None, image: str | None, log_handler, log_queue) -> None:
+    success: bool = False
+    try:
+        success = run_flow(project_path, text, image, log=log_handler, skip_license_check=False)
+    except Exception as exc:  # noqa: BLE001
+        log_queue.put(("error_line", f"[未預期的錯誤] {exc!r}"))
+    finally:
+        log_queue.put(("line", ""))
+        log_queue.put(("done", success))
+
+
+def poll_log_queue(root_gui) -> None:
+    q = root_gui._log_queue
+    total = root_gui._total_steps
+    try:
+        while True:
+            event_type, value = q.get_nowait()
+            if event_type == "step_change":
+                _set_step(root_gui, value, STEP_LABELS[value])
+            elif event_type == "error_line":
+                _append_log(root_gui, value, "error")
+            elif event_type == "line" and value:
+                _append_log(root_gui, value)
+            elif event_type == "done":
+                _set_running(root_gui, False)
+                _set_step(root_gui, total, "完成 ✓")
+                _show_result(root_gui, value)
+    except queue.Empty:
+        pass
+    root_gui._root.after(100, lambda: poll_log_queue(root_gui))
+
+
+def _set_step(root_gui, index: int, label: str) -> None:
+    root_gui._step_label.configure(text=label)
+    ratio = max(0, min(1, index / root_gui._total_steps))
+    root_gui._progress_bar.coords(root_gui._progress_fill, 2, 2, 2 + (420 - 4) * ratio, 12)
+    root_gui._step_counter.configure(text=f"步驟 {index} / {root_gui._total_steps}")
+
+
+def _append_log(root_gui, line: str, tag: str = "normal") -> None:
+    root_gui._log_box.configure(state="normal")
+    root_gui._log_box.insert("end", line + "\n", tag)
+    root_gui._log_box.see("end")
+    root_gui._log_box.configure(state="disabled")
+
+
+def _set_running(root_gui, running: bool) -> None:
+    root_gui._running = running
+    if root_gui._btn_run:
+        state = "disabled" if running else "normal"
+        root_gui._btn_run.configure(state=state, text="執行中…請稍候" if running else "▶ 開始執行")
+        root_gui._btn_demo.configure(state=state)
+        root_gui._btn_clear.configure(state=state)
+    root_gui._status_var.set("執行中…請不要關閉視窗" if running else "就緒 — 可以執行下一個任務")
+
+
+def _show_result(root_gui, success: bool) -> None:
+    if not root_gui._running:
+        key = "success" if success else "failed"
+        msg = RESULT_MESSAGES[key]
+        from tkinter import messagebox
+        messagebox.showinfo(msg["title"], msg["body"])

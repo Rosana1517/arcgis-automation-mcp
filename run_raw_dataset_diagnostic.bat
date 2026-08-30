@@ -1,7 +1,10 @@
 @echo off
 setlocal enabledelayedexpansion
-rem 自動找這台機器上 ArcMap 內建的 python.exe（跟 engine_router.py 用的萬用字元
-rem 樣式一致：C:\Python27\ArcGIS*\python.exe），不用使用者自己去找路徑。
+rem Auto-detect this machine's ArcMap python.exe (same wildcard pattern as
+rem engine_router.py: C:\Python27\ArcGIS*\python.exe), so the user does not
+rem have to find the path themselves.
+rem Kept pure ASCII on purpose: cmd.exe + non-ASCII text in a .bat file is a
+rem known landmine (silent failure, window closes with no visible error).
 
 set FOUND=
 for /d %%D in (C:\Python27\ArcGIS*) do (
@@ -9,13 +12,14 @@ for /d %%D in (C:\Python27\ArcGIS*) do (
 )
 
 if "%FOUND%"=="" (
-    echo 找不到 C:\Python27\ArcGIS*\python.exe，這台機器可能沒裝 ArcMap，或裝在別的路徑。
-    echo 請手動執行：^<你的 python.exe 路徑^> raw_dataset_diagnostic.py
+    echo Could not find C:\Python27\ArcGIS*\python.exe
+    echo This machine may not have ArcMap, or it is installed elsewhere.
+    echo Run manually instead: ^<your python.exe path^> raw_dataset_diagnostic.py
     pause
     exit /b 1
 )
 
-echo 使用直譯器：%FOUND%
+echo Using interpreter: %FOUND%
 echo.
 "%FOUND%" -u "%~dp0raw_dataset_diagnostic.py" %*
 echo.

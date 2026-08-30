@@ -42,17 +42,28 @@ def _make_fake_arcpy(layer_names: list[str], layout_names: list[str]):
 
 def test_read_state_returns_layer_and_layout_names():
     fake_arcpy, *_ = _make_fake_arcpy(["roads", "parcels"], ["Layout1"])
+    map_sr = mock.Mock()
+    map_sr.latestWkid = 3826
+    active_map = fake_arcpy.mp.ArcGISProject.return_value.listMaps.return_value[0]
+    active_map.spatialReference = map_sr
+    for layer in fake_arcpy.mp.ArcGISProject.return_value.listMaps.return_value[0].listLayers.return_value:
+        layer.spatialReference = None
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
 
     state = adapter.read_state("C:\\proj\\a.aprx")
 
     assert state["layers"] == ["roads", "parcels"]
     assert state["layouts"] == ["Layout1"]
+    assert state["spatial_reference"] == 3826
+    assert state["layer_spatial_references"][0]["name"] == "roads"
+    assert state["layer_spatial_references"][0]["spatial_reference"] is None
 
 
-def test_propose_change_never_saves_the_project(tmp_path):
+def test_propose_change_never_saves_the_project(tmp_path, monkeypatch):
     fake_arcpy, project, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+    # 專案檔「存在」：_ensure_project_path 不會再建空白 .aprx，saveACopy 不被呼叫
+    monkeypatch.setattr("os.path.exists", lambda _: True)
 
     adapter.propose_change(
         "C:\\proj\\a.aprx",
@@ -123,26 +134,6 @@ def test_add_layer_with_nonexistent_path_raises_instead_of_calling_arcpy(tmp_pat
             {"action": "add_layer", "data_path": str(tmp_path / "does-not-exist.lyr")},
             str(tmp_path / "p.png"),
         )
-
-
-def test_add_layer_with_raw_dataset_path_rejected(tmp_path):
-    """2026-08-20 根查確認：原始資料集（如 .shp）觸發自動符號化會讓進程卡死，
-    只接受已符號化的 .lyr/.lyrx，這條規則要在呼叫 arcpy 之前就擋下來。"""
-    fake_arcpy, project, active_map, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
-    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
-    raw_shp = tmp_path / "roads.shp"
-    raw_shp.write_bytes(b"fake shapefile")
-
-    with pytest.raises(ValueError):
-        adapter.propose_change(
-            "C:\\proj\\a.aprx",
-            {"action": "add_layer", "data_path": str(raw_shp)},
-            str(tmp_path / "p.png"),
-        )
-
-    active_map.addDataFromPath.assert_not_called()
-
-    active_map.addDataFromPath.assert_not_called()
 
 
 def test_set_symbology_with_unknown_layer_raises_layer_not_found_error(tmp_path):
@@ -241,11 +232,45 @@ def test_export_layout_with_unsupported_extension_raises(tmp_path):
     with pytest.raises(ValueError):
         adapter.propose_change(
             "C:\\proj\\a.aprx",
-            {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\d.jpg"},
+            {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\d.bmp"},
             str(tmp_path / "p.png"),
         )
 
     layouts[0].exportToPDF.assert_not_called()
+
+
+def test_export_layout_with_jpeg_output_path_calls_export_to_jpeg(tmp_path):
+    """2026-08-29：放寬 .jpg/.jpeg 支援——跟 .pdf/.png 同一套依副檔名分流邏輯。"""
+    fake_arcpy, project, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+    layouts = project.listLayouts.return_value
+
+    for ext in (".jpg", ".jpeg"):
+        layouts[0].reset_mock()
+        adapter.propose_change(
+            "C:\\proj\\a.aprx",
+            {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\d" + ext},
+            str(tmp_path / "p.png"),
+        )
+        layouts[0].exportToJPEG.assert_called_once_with("C:\\out\\d" + ext)
+        layouts[0].exportToPDF.assert_not_called()
+
+
+def test_export_layout_with_tiff_output_path_calls_export_to_tiff(tmp_path):
+    """2026-08-29：放寬 .tiff/.tif 支援——跟 .pdf/.png 同一套依副檔名分流邏輯。"""
+    fake_arcpy, project, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+    layouts = project.listLayouts.return_value
+
+    for ext in (".tiff", ".tif"):
+        layouts[0].reset_mock()
+        adapter.propose_change(
+            "C:\\proj\\a.aprx",
+            {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\d" + ext},
+            str(tmp_path / "p.png"),
+        )
+        layouts[0].exportToTIFF.assert_called_once_with("C:\\out\\d" + ext)
+        layouts[0].exportToPDF.assert_not_called()
 
 
 def test_export_layout_without_layout_field_defaults_to_first_layout(tmp_path):

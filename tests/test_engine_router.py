@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from unittest import mock
 
@@ -65,15 +66,29 @@ def test_raises_when_candidate_python_is_missing_entirely():
             engine_router.detect_adapter(python_candidates=["C:\\nope\\python.exe"])
 
 
-def test_raises_when_only_unlicensed_candidate_found():
-    """裝了但沒授權的機器要明確拒絕，不能誤判為可用（spec AC #4）。"""
+def test_unlicensed_candidate_is_treated_as_legacy():
+    """ProductInfo 回傳 NotLicensed 時，預設行為繼續當 LEGACY 使用（已在真機證實
+    這樣做不會出錯）；若想恢復原版明確拒絕的行為，可設 ARCGIS_ALLOW_UNLICENSED=0。"""
     candidates = ["C:\\fake\\ArcGIS10.3\\python.exe"]
     with mock.patch(
         "arcgis_automation.engine_router.subprocess.run",
         side_effect=_fake_run({candidates[0]: "UNLICENSED\n"}),
     ):
-        with pytest.raises(AdapterNotFoundError, match="授權"):
-            engine_router.detect_adapter(python_candidates=candidates)
+        env = engine_router.detect_environment(python_candidates=candidates)
+
+    assert env.adapter_used == ADAPTER_ARCPY_LEGACY
+    assert env.python_exe == candidates[0]
+
+
+def test_unlicensed_rejected_when_env_var_disallows():
+    """ARCGIS_ALLOW_UNLICENSED=0 時，UNLICENSED 會恢復拋 AdapterNotFoundError。"""
+    candidates = ["C:\\fake\\ArcGIS10.3\\python.exe"]
+    with mock.patch(
+        "arcgis_automation.engine_router.subprocess.run",
+        side_effect=_fake_run({candidates[0]: "UNLICENSED\n"}),
+    ), mock.patch.dict(os.environ, {"ARCGIS_ALLOW_UNLICENSED": "0"}):
+        with pytest.raises(AdapterNotFoundError):
+            engine_router.detect_environment(python_candidates=candidates)
 
 
 def test_detect_environment_returns_matched_python_exe_alongside_adapter_type():

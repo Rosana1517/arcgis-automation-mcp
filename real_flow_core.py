@@ -14,8 +14,13 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from arcgis_automation import composition_root
+from arcgis_automation import composition_root, licensing
 from arcgis_automation.jobs_store import JobsStore
+from arcgis_automation.licensing import (
+    MachineIdUnavailableError,
+    read_license_key,
+    verify_license,
+)
 
 LogFn = Callable[[str], None]
 
@@ -45,9 +50,32 @@ def run_flow(
     text: str | None,
     image: str | None,
     log: LogFn = print,
+    *,
+    skip_license_check: bool = False,
 ) -> bool:
     """跑一次完整流程，回傳整體是否成功（單一步驟失敗不算整體失敗，見下方註解）。"""
     load_dotenv(executable_dir() / ".env")
+
+    # ── 步驟 0：授權驗證（PRD 用戶流程第 0 步）──
+    # 不靠環境變數，直接看同目錄下有沒有 license.key——有就驗證，沒有就直接失敗，
+    # 讓客戶明確知道要去找開發者申請，而不是等到後面才莫名其妙卡住。
+    # skip_license_check 參數只供測試用，正式入口不傳這參數。
+    if not skip_license_check:
+        license_path = executable_dir() / licensing.DEFAULT_LICENSE_FILE_NAME
+        try:
+            key = read_license_key(license_path)
+        except licensing.LicenseInvalidError as exc:
+            log(f"[失敗] {exc}")
+            return False
+        try:
+            verify_license(key)
+        except MachineIdUnavailableError as exc:
+            log(f"[失敗] {exc}（請向開發者回報此機器的機器碼）")
+            return False
+        except licensing.LicenseInvalidError as exc:
+            log(f"[失敗] {exc}（請向開發者重新申請授權碼）")
+            return False
+        log(f"授權驗證通過：{license_path}")
 
     log("=== 0. 環境偵測 ===")
     try:
@@ -84,6 +112,7 @@ def run_flow(
     # ⚠️ 已知限制：plan_operations 不知道使用者磁碟上實際有哪些 .lyr/.lyrx 檔案，
     # 可能規劃出指向不存在檔案的 add_layer 步驟（LLM 幻覺）。單一步驟失敗不該讓
     # 整條冒煙測試中止看不到後面步驟的結果，這裡印出錯誤、跳過該步驟、繼續跑下一步。
+    any_step_failed = False
     for i, change_spec in enumerate(operations, start=1):
         log(f"-- 步驟 {i}/{len(operations)}：{change_spec} --")
         output_path = change_spec.get("output_path")
@@ -98,6 +127,11 @@ def run_flow(
             log(f"confirm：{result}")
         except Exception as exc:  # noqa: BLE001 — 冒煙測試要看到每一步結果，不能整支中斷
             log(f"[步驟 {i} 失敗，跳過]：{exc}")
+            any_step_failed = True
+
+    if any_step_failed:
+        log("\n⚠️ 部分步驟失敗，請檢視上方錯誤訊息")
+        return False
 
     log("\n=== ALL GREEN：最後一步的預覽 PNG 見上方 propose 結果的 preview_path ===")
     return True
