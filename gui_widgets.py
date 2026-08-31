@@ -46,18 +46,19 @@ class _TaskCard(tk.Frame):
     """單一任務卡片，以復古地圖卡片風格呈現；被選中時以深綠色勾勒。"""
 
     def __init__(self, parent, task: dict, on_select) -> None:
-        super().__init__(parent, bg=_SURFACE, highlightthickness=0, cursor="hand2",
-                         height=104)
+        super().__init__(parent, bg=_SURFACE, highlightthickness=0, cursor="hand2")
+        # 固定卡片高度，確保標題、描述、按鈕都能在一頁內顯示不跳行
+        self.configure(height=98)
         self.pack_propagate(False)
         self._task = task
         self._on_select = on_select
         self._selected = False
 
-        # 外框：雙線效果（用 2px 邊框 + 內側淺色模擬）
+        # 外框：雙線效果
         self.configure(highlightthickness=2, highlightbackground=_BDR)
 
         # 頂部裝飾線
-        self._top_bar = tk.Canvas(self, width=200, height=3, bg=_ACCENT,
+        self._top_bar = tk.Canvas(self, height=3, bg=_ACCENT,
                                    highlightthickness=0, bd=0)
         self._top_bar.pack(fill="x")
 
@@ -70,15 +71,16 @@ class _TaskCard(tk.Frame):
                 font=("Georgia", 9, "bold"), fg=_FG, bg=_SURFACE, anchor="w")
         self._title.pack(fill="x")
 
+        # wraplength 設為卡片可用寬度，確保描述文字盡量一行顯示
         self._description = tk.Label(content, text=task["desc"],
                 font=("Microsoft JhengHei", 8), fg=_MUT, bg=_SURFACE,
-                anchor="w", wraplength=180)
+                anchor="w", wraplength=260)
         self._description.pack(fill="x", pady=(1, 0))
 
         # 分隔虛線
-        sep = tk.Canvas(content, width=180, height=1, bg=_RULE,
+        sep = tk.Canvas(content, height=1, bg=_RULE,
                          highlightthickness=0, bd=0)
-        sep.pack(fill="x", pady=(2, 0))
+        sep.pack(fill="x", pady=(3, 0))
 
         self._button = tk.Button(content, text="選擇 →",
                 command=lambda: on_select(task["id"]),
@@ -86,7 +88,7 @@ class _TaskCard(tk.Frame):
                 bg=_LIGHT, activebackground=_ACCENT, activeforeground="#ffffff",
                 relief="flat", cursor="hand2", bd=1, highlightthickness=1,
                 highlightbackground=_BDR)
-        self._button.pack(anchor="w", pady=(2, 1))
+        self._button.pack(anchor="w", pady=(3, 4))
 
         self.bind("<Button-1>", lambda _event: on_select(task["id"]))
 
@@ -201,6 +203,12 @@ def browse_data_source(data_sources: list) -> None:
             normed = os.path.normpath(p)
             if normed not in data_sources:
                 data_sources.append(normed)
+
+
+def browse_output_dir(output_var: tk.StringVar) -> None:
+    path = filedialog.askdirectory(title="選擇輸出資料夾")
+    if path:
+        output_var.set(os.path.normpath(path))
 
 
 def refresh_sources_display(sources_var, data_sources: list) -> None:

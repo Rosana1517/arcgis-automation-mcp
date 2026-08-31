@@ -146,19 +146,79 @@ TASKS = [
         "example_text": "請建立一張空白地圖，並載入一個樣本資料來源（可留空），最後匯出到 C:\\temp\\demo_output.pdf。僅用於示範流程是否能正常執行。",
         "example_sources": [],
     },
+    {
+        "id": "image_overlay",
+        "label": "圖片套疊",
+        "icon": "◫",
+        "desc": "將多張影像或圖面圖層套疊在一起，調整透明度與對齊方式",
+        "placeholder": "例如：把航拍圖套疊在地圖上，調整透明度…",
+        "needs_project": True,
+        "needs_image": True,
+        "needs_sources": False,
+        "example_project": "",
+        "example_image": "",
+        "example_text": "請把參考圖面影像套疊到地圖上，設定透明度 70%，並對齊到底圖的左上角座標。",
+        "example_sources": [],
+    },
+    {
+        "id": "overlap_analysis",
+        "label": "重疊面積分析",
+        "icon": "⊡",
+        "desc": "分析兩個圖層的重疊區域，計算面積並繪製重疊範圍",
+        "placeholder": "例如：找出兩塊用地的共同區域…",
+        "needs_project": True,
+        "needs_image": False,
+        "needs_sources": False,
+        "example_project": "",
+        "example_image": "",
+        "example_text": "請計算 flood_zone 與 residential 兩個圖層的重疊區域，統計各重疊區塊的面積（平方公尺），並將重疊範圍以紅色填充繪製到新圖層。",
+        "example_sources": [],
+    },
+    {
+        "id": "polygon_to_point",
+        "label": "圖層轉換（面→點）",
+        "icon": "⬡",
+        "desc": "將面圖層的每個要素轉換為代表其位置的點位圖層",
+        "placeholder": "例如：把行政區邊界轉成區中心點…",
+        "needs_project": True,
+        "needs_image": False,
+        "needs_sources": False,
+        "example_project": "",
+        "example_image": "",
+        "example_text": "請將 districts 圖層的面要素轉換為點位圖層，取每個面的質心作為點的座標，輸出到 C:\\temp\\districts_points.shp。",
+        "example_sources": [],
+    },
+    {
+        "id": "kml_export",
+        "label": "座標轉換與 KML 匯出",
+        "icon": "⊕",
+        "desc": "將點圖層的座標格式轉換並匯出為 KML 檔，供 Google Earth 使用",
+        "placeholder": "例如：把 Excel 座標表轉成 KML…",
+        "needs_project": True,
+        "needs_image": False,
+        "needs_sources": True,
+        "example_project": "",
+        "example_image": "",
+        "example_text": "請把 sites.shp 中的點位圖層座標系統轉為 WGS84（WKID 4326），並匯出為 KML 檔儲存至 C:\\temp\\sites_export.kml。",
+        "example_sources": [],
+    },
 ]
 
 TASK_FIELDS = {
-    "import_data":            ["project", "sources", "description"],
-    "calibrate_raster":       ["project", "image", "description"],
-    "modify_map":             ["project", "description"],
-    "xy_to_points":           ["project", "sources", "description"],
-    "filter_layer":           ["project", "description"],
-    "geoprocessing_buffer":   ["project", "description"],
-    "geoprocessing_clip":     ["project", "description"],
-    "geoprocessing_intersection": ["project", "description"],
-    "layout_elements":        ["project", "description"],
-    "demo":                   ["description"],
+    "import_data":                     ["project", "image", "sources", "output", "description"],
+    "calibrate_raster":                ["project", "image", "output", "description"],
+    "modify_map":                      ["project", "image", "output", "description"],
+    "xy_to_points":                    ["project", "image", "sources", "output", "description"],
+    "filter_layer":                    ["project", "image", "output", "description"],
+    "geoprocessing_buffer":            ["project", "image", "output", "description"],
+    "geoprocessing_clip":              ["project", "image", "output", "description"],
+    "geoprocessing_intersection":      ["project", "image", "output", "description"],
+    "layout_elements":                 ["project", "image", "output", "description"],
+    "image_overlay":                   ["project", "image", "output", "description"],
+    "overlap_analysis":                ["project", "image", "output", "description"],
+    "polygon_to_point":                ["project", "image", "output", "description"],
+    "kml_export":                      ["project", "image", "sources", "output", "description"],
+    "demo":                            ["project", "image", "output", "description"],
 }
 
 HELP_TEXTS = {
@@ -169,12 +229,15 @@ HELP_TEXTS = {
         "\n\n如果路徑不存在或父目錄不存在，系統會自動建立空白地圖。"
     ),
     "image": (
-        "範例圖面或影像參考圖。可選填。\n"
+        "參考圖面或影像參考圖。可選填。\n"
         "上傳一張你已經做好的地圖截圖，AI 會根據它來規劃後續步驟。"
     ),
     "sources": (
         "要匯入的資料來源檔案路徑（可選多個）。\n"
         "支援格式：.shp、.gdb、.mdb、.accdb、.kml、.kmz、.xlsx、.xls、.csv"
+    ),
+    "output": (
+        "輸出結果的儲存資料夾。可選填；若不填，系統會將結果存到預設位置。"
     ),
     "description": (
         "用白話文描述你想做的事即可。不需要地理資訊專業術語。\n"

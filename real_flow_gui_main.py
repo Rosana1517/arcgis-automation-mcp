@@ -31,14 +31,16 @@ class SmokeTestGUI:
         self._running = False
 
         root.title("ArcGIS 自動化助手")
-        root.geometry("980x820")
-        root.minsize(820, 680)
+        root.geometry("1020x860")
+        root.minsize(900, 720)
         root.configure(bg="#f5efe6")
 
         self._btn_run = self._btn_demo = self._btn_clear = None
         self._agent_var = tk.StringVar(value=LLMAgent.OPENAI_COMPATIBLE.value)
+        self._output_var = tk.StringVar()
 
         attach_layout_methods(SmokeTestGUI)
+        self._init_container()
         self._build_header()
         self._build_task_selector()
         self._build_agent_selector()
@@ -59,9 +61,6 @@ class SmokeTestGUI:
         for card in self._cards:
             card.set_selected(card._task["id"] == task_id)
         task = next(t for t in TASKS if t["id"] == task_id)
-        self._desc_var.set(task["example_text"])
-        self._project_var.set(task.get("example_project", ""))
-        self._image_var.set(task.get("example_image", ""))
         self._desc_box.delete("1.0", "end")
         self._desc_box.insert("1.0", task["example_text"])
         self._desc_box.focus_set()
@@ -70,13 +69,6 @@ class SmokeTestGUI:
         if task.get("example_sources"):
             self._data_sources[:] = task["example_sources"]
             refresh_sources_display(self._sources_var, self._data_sources)
-        for frm in (self._project_frame, self._image_frame, self._sources_frame):
-            frm.pack_forget()
-        for fid in TASK_FIELDS.get(task_id, []):
-            frame = getattr(self, f"_{fid}_frame", None)
-            if frame is not None:
-                # 沿用 _build_input_area 中設定的 fill="y" + expand=True
-                frame.pack(fill="both", expand=True, side="left")
         fields = TASK_FIELDS.get(task_id, [])
         hints = [HELP_TEXTS.get(f, "") for f in fields]
         self._help_var.set("\n\n" + "\n".join(hints) if hints else "")
@@ -115,13 +107,12 @@ class SmokeTestGUI:
     def _clear_all(self) -> None:
         self._project_path_var.set("")
         self._image_var.set("")
+        self._output_var.set("")
         self._data_sources.clear()
         self._desc_box.delete("1.0", "end")
         self._selected_task_id = None
         for card in self._cards:
             card.set_selected(False)
-        for frm in (self._project_frame, self._image_frame, self._sources_frame):
-            frm.pack_forget()
         self._help_var.set("")
         self._agent_var.set(LLMAgent.OPENAI_COMPATIBLE.value)
         self._status_var.set("已清除 — 請重新選擇任務")

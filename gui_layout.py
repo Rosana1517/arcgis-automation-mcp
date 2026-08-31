@@ -8,6 +8,7 @@ from tkinter import scrolledtext
 from gui_widgets import (
     _TaskCard,
     browse_image,
+    browse_output_dir,
     browse_project,
     build_field_row,
     build_sources_area,
@@ -44,6 +45,15 @@ def attach_layout_methods(cls) -> None:
     cls._build_buttons        = _build_buttons
     cls._build_log_area       = _build_log_area
     cls._build_status_bar     = _build_status_bar
+    cls._init_container       = _init_container
+
+
+# ── Main container ───────────────────────────────────────────────────────────
+# 把所有內容包在單一 container frame 裡，避免多層 pack 的空間計算失準問題。
+
+def _init_container(self) -> None:  # noqa: D401
+    self._container = tk.Frame(self._root, bg=_BG)
+    self._container.pack(fill="both", expand=True, padx=0, pady=0)
 
 
 # ── Header ────────────────────────────────────────────────────────────────────
@@ -70,7 +80,7 @@ def _build_header(self) -> None:  # noqa: D401
 # ── Agent selector ───────────────────────────────────────────────────────────
 
 def _build_agent_selector(self) -> None:  # noqa: D401
-    f = tk.Frame(self._root, bg=_BG)
+    f = tk.Frame(self._container, bg=_BG)
     f.pack(fill="x", padx=16, pady=(10, 4))
 
     tk.Label(f, text="01b  選擇 AI 人格",
@@ -101,7 +111,7 @@ def _build_agent_selector(self) -> None:  # noqa: D401
 # ── Task selector ────────────────────────────────────────────────────────────
 
 def _build_task_selector(self) -> None:  # noqa: D401
-    f = tk.Frame(self._root, bg=_BG)
+    f = tk.Frame(self._container, bg=_BG)
     f.pack(fill="x", padx=16, pady=(12, 4))
     tk.Label(f, text="01  選擇工作模式",
              font=("Georgia", 10, "bold"), fg=_ACC, bg=_BG, anchor="w").pack(
@@ -114,7 +124,7 @@ def _build_task_selector(self) -> None:  # noqa: D401
     cards.pack(fill="x", pady=8)
     self._cards: list[_TaskCard] = []
     for i, task in enumerate(TASKS):
-        if i % 3 == 0:
+        if i % 4 == 0:
             row_f = tk.Frame(cards, bg=_BG)
             row_f.pack(fill="x")
         card = _TaskCard(row_f, task, self._select_task)
@@ -123,58 +133,46 @@ def _build_task_selector(self) -> None:  # noqa: D401
 
 
 # ── Input area ───────────────────────────────────────────────────────────────
-# 修復重點：
-#   1. outer 使用 fill="x" + expand=True，確保輸入區取得垂直空間
-#   2. 所有內部元件都明確設定 fill="x" 且不使用固定高度（除了 ScrolledText）
-#   3. padx=16 讓整體左側有足夠邊距，不會貼邊
+# 全新設計：所有欄位一律顯示，不再用隱藏/切換方式。
+# 由上而下：專案檔案 → 參考影像 → 資料來源 → 輸出資料夾 → 需求描述
+# 這樣的順序符合使用者的操作直覺：先選地圖、再看參考圖、再匯入資料、再指定輸出、最後描述。
 
 def _build_input_area(self) -> None:  # noqa: D401
-    # outer 負責取得剩餘垂直空間，padx 讓左右都有留白
-    outer = tk.Frame(self._root, bg=_BG)
+    outer = tk.Frame(self._container, bg=_BG)
     outer.pack(fill="both", expand=True, padx=16, pady=(6, 0))
 
-    # 三個可切換的輸入區塊（初始隱藏）
-    # 關鍵：每塊都用 fill="y" + expand=True，讓它們自動填滿 outer 高度
-    self._project_frame = tk.Frame(outer, bg=_BG)
-    self._image_frame   = tk.Frame(outer, bg=_BG)
-    self._sources_frame = tk.Frame(outer, bg=_BG)
-    for frm in (self._project_frame, self._image_frame, self._sources_frame):
-        frm.pack(fill="y", expand=True, side="left")
-        frm.pack_forget()   # 選好任務後再 show，此時 expand 已設定
-
-    self._project_var     = tk.StringVar()
-    self._image_var       = tk.StringVar()
-    self._desc_var        = tk.StringVar(
-        value="\u2014 先選一個任務，這裡會自動填入範例 \u2014")
-    self._help_var        = tk.StringVar()
+    # ── 專案地圖檔案 ──
     self._project_path_var = tk.StringVar()
     self._project_hint_var = tk.StringVar(value="")
     self._project_path_var.trace_add("write",
         lambda *_: on_project_path_changed(self._project_path_var,
                                            self._project_hint_var))
-
-    # 專案路徑欄位（寬度隨 outer 擴展）
-    build_field_row(self._project_frame, "專案地圖檔案",
+    build_field_row(outer, "專案地圖檔案",
                     self._project_path_var, browse_project,
                     self._project_hint_var)
 
-    # 範例影像欄位
-    build_field_row(self._image_frame, "範例圖面影像（可選）",
+    # ── 參考圖面影像（可選） ──
+    self._image_var = tk.StringVar()
+    build_field_row(outer, "參考圖面影像（可選）",
                     self._image_var, browse_image, None)
 
-    # 資料來源區塊
+    # ── 資料來源（可選多個） ──
     def _src_refresh() -> None:
         refresh_sources_display(self._sources_var, self._data_sources)
-
-    self._sources_var = build_sources_area(self._sources_frame,
+    self._sources_var = build_sources_area(outer,
                                            self._data_sources, _src_refresh)
+
+    # ── 輸出資料夾 ──
+    self._output_var = tk.StringVar()
+    build_field_row(outer, "輸出資料夾（可選）",
+                    self._output_var, browse_output_dir, None)
 
     # 分隔線
     tk.Canvas(outer, height=1, bg=_BDR,
               highlightthickness=0, bd=0).pack(
         fill="x", pady=(10, 6))
 
-    # 「02 告訴 AI」標題與說明
+    # ── 需求描述標題 ──
     tk.Label(outer, text="02  告訴 AI 你想完成什麼",
              font=("Georgia", 10, "bold"), fg=_ACC, bg=_BG,
              anchor="w").pack(fill="x", pady=(0, 2))
@@ -182,14 +180,17 @@ def _build_input_area(self) -> None:  # noqa: D401
              font=("Microsoft JhengHei", 9), fg=_MUT, bg=_BG,
              anchor="w").pack(fill="x", pady=(0, 5))
 
-    # 需求描述文字框（固定 6 行，可捲動）
+    # ── 需求描述文字框 ──
+    self._desc_var = tk.StringVar(
+        value="\u2014 先選一個任務，這裡會自動填入範例 \u2014")
     self._desc_box = scrolledtext.ScrolledText(
-        outer, height=6, font=("Microsoft JhengHei", 10), wrap="word",
+        outer, height=8, font=("Microsoft JhengHei", 10), wrap="word",
         bg=_SURFACE, fg=_FG, relief="solid", bd=1,
         highlightthickness=0, highlightbackground=_BDR, padx=8, pady=7)
     self._desc_box.pack(fill="x", pady=(0, 4))
 
-    # 輔助說明（可換行）
+    # ── 輔助說明 ──
+    self._help_var = tk.StringVar()
     tk.Label(outer, textvariable=self._help_var,
              font=("Microsoft JhengHei", 8), fg=_MUT, bg=_BG,
              anchor="w", wraplength=940).pack(fill="x", pady=(0, 8))
@@ -198,7 +199,7 @@ def _build_input_area(self) -> None:  # noqa: D401
 # ── Progress ─────────────────────────────────────────────────────────────────
 
 def _build_progress(self) -> None:  # noqa: D401
-    pf = tk.Frame(self._root, bg=_BG)
+    pf = tk.Frame(self._container, bg=_BG)
     pf.pack(fill="x", padx=16, pady=(8, 0))
     self._step_label = tk.Label(pf, text="\u8acb\u5148\u9078\u64c7\u4efb\u52d9",
                                 font=("Microsoft JhengHei", 10), fg=_MUT,
@@ -220,7 +221,7 @@ def _build_progress(self) -> None:  # noqa: D401
 # ── Buttons ──────────────────────────────────────────────────────────────────
 
 def _build_buttons(self) -> None:  # noqa: D401
-    bf = tk.Frame(self._root, bg=_BG)
+    bf = tk.Frame(self._container, bg=_BG)
     bf.pack(fill="x", padx=16, pady=(10, 0))
 
     self._btn_run = tk.Button(bf, text="\u25b8  \u958b\u59cb\u57f7\u884c",
@@ -255,22 +256,27 @@ def _build_buttons(self) -> None:  # noqa: D401
 # 修復重點：expand=False，讓它只佔固定高度，不把空間全部吃掉
 
 def _build_log_area(self) -> None:  # noqa: D401
-    tk.Label(self._root, text="03  \u57f7\u884c\u72c0\u614b",
+    tf = tk.Frame(self._container, bg=_BG)
+    tf.pack(fill="both", expand=True, padx=16, pady=(8, 0))
+
+    tk.Label(tf, text="03  執行狀態",
              font=("Georgia", 10, "bold"), fg=_ACC, bg=_BG,
-             anchor="w").pack(fill="x", padx=16, pady=(10, 2))
+             anchor="w").pack(fill="x")
+    tk.Label(tf, text="這裡會顯示每一步執行的進度和結果訊息。",
+             font=("Microsoft JhengHei", 9), fg=_MUT, bg=_BG,
+             anchor="w").pack(fill="x", pady=(2, 4))
 
     self._log_box = scrolledtext.ScrolledText(
-        self._root, state="disabled", wrap="word",
-        font=("Courier New", 9), bg=_LOG_BG, fg=_LOG_FG,
+        tf, height=10, font=("Consolas", 9), wrap="word",
+        state="disabled", bg="#1e1e1e", fg="#d4d4d4",
         relief="solid", bd=1, highlightthickness=0,
-        highlightbackground=_BDR, padx=8, pady=6)
-    # expand=False：不與輸入區競爭空間，用固定高度
-    self._log_box.pack(fill="x", padx=16, pady=(0, 6), expand=False)
+        insertbackground="#d4d4d4")
+    self._log_box.pack(fill="both", expand=True)
 
     for tag, color in {
-        "success":  _TAG_OK,
-        "error":    _TAG_ERR,
-        "step":     _TAG_STP,
+        "success":  "#4ec9b0",
+        "error":    "#f14c4c",
+        "step":     "#569cd6",
     }.items():
         self._log_box.tag_configure(tag, foreground=color)
 

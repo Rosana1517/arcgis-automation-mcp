@@ -28,6 +28,7 @@ class _LogHandler:
 def validate_inputs(root_gui) -> str | None:
     project_path = root_gui._project_path_var.get().strip()
     image = root_gui._image_var.get().strip() or None
+    output_dir = root_gui._output_var.get().strip() or None
     data_sources = root_gui._data_sources
     text = root_gui._desc_box.get("1.0", "end").strip() or None
     if not root_gui._selected_task_id:
@@ -38,7 +39,7 @@ def validate_inputs(root_gui) -> str | None:
     if task["needs_project"] and project_path and not project_path.lower().endswith((".mxd", ".aprx")):
         return f"專案路徑必須是 .mxd 或 .aprx 檔案：{project_path}"
     if task["needs_image"] and not image:
-        return "此任務需要「範例圖面影像」，請填寫或上傳一張圖片。"
+        return "此任務需要「參考圖面影像」，請填寫或上傳一張圖片。"
     if image and not os.path.isfile(image):
         return f"找不到範例圖面檔案：{image}"
     if task["needs_sources"] and not data_sources:
@@ -46,6 +47,8 @@ def validate_inputs(root_gui) -> str | None:
     for src in data_sources:
         if not os.path.exists(src):
             return f"找不到資料來源：{src}"
+    if output_dir and not os.path.isdir(output_dir):
+        return f"找不到輸出資料夾：{output_dir}"
     if not text and not data_sources:
         return "請填寫需求描述，或加入資料來源檔案（至少給一個）。"
     return None
@@ -56,10 +59,21 @@ def build_pre_run_text(root_gui) -> tuple[str, str | None, str | None]:
     text = root_gui._desc_box.get("1.0", "end").strip() or None
     image = root_gui._image_var.get().strip() or None
     data_sources = root_gui._data_sources
+    output_dir = root_gui._output_var.get().strip() or None
+    parts = []
     if data_sources and text:
-        text = text + "\n\n【資料來源檔案】已選好的匯入資料：\n" + "\n".join(f"  • {s}" for s in data_sources)
+        parts.append(text)
+        parts.append(f"\n\n【資料來源檔案】已選好的匯入資料：\n" + "\n".join(f"  • {s}" for s in data_sources))
     elif data_sources:
-        text = "請把以下資料來源匯入圖面：\n" + "\n".join(f"  • {s}" for s in data_sources)
+        parts.append("請把以下資料來源匯入圖面：\n" + "\n".join(f"  • {s}" for s in data_sources))
+    elif text:
+        parts.append(text)
+    text = "\n".join(parts) or None
+    if output_dir:
+        if text:
+            text = text + f"\n\n【輸出資料夾】{output_dir}"
+        else:
+            text = f"請將輸出結果儲存至資料夾：{output_dir}"
     return project_path, text, image
 
 
