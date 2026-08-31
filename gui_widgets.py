@@ -47,9 +47,7 @@ class _TaskCard(tk.Frame):
 
     def __init__(self, parent, task: dict, on_select) -> None:
         super().__init__(parent, bg=_SURFACE, highlightthickness=0, cursor="hand2")
-        # 固定卡片高度，確保標題、描述、按鈕都能在一頁內顯示不跳行
-        self.configure(height=100)
-        self.pack_propagate(False)
+        # 移除固定高度與 pack_propagate，讓卡片隨內容自動伸展
         self._task = task
         self._on_select = on_select
         self._selected = False
