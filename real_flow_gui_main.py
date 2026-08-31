@@ -42,9 +42,9 @@ class SmokeTestGUI:
         self._build_header()
         self._build_task_selector()
         self._build_agent_selector()
+        self._build_buttons()
         self._build_input_area()
         self._build_progress()
-        self._build_buttons()
         self._build_log_area()
         self._build_status_bar()
 
@@ -64,6 +64,9 @@ class SmokeTestGUI:
         self._image_var.set(task.get("example_image", ""))
         self._desc_box.delete("1.0", "end")
         self._desc_box.insert("1.0", task["example_text"])
+        self._desc_box.focus_set()
+        if hasattr(self, "_status_var"):
+            self._status_var.set(f"已選擇：{task['label']} — 可在下方修改需求後執行")
         if task.get("example_sources"):
             self._data_sources[:] = task["example_sources"]
             refresh_sources_display(self._sources_var, self._data_sources)
@@ -72,7 +75,8 @@ class SmokeTestGUI:
         for fid in TASK_FIELDS.get(task_id, []):
             frame = getattr(self, f"_{fid}_frame", None)
             if frame is not None:
-                frame.pack(fill="x", padx=16, pady=2)
+                # 沿用 _build_input_area 中設定的 fill="y" + expand=True
+                frame.pack(fill="both", expand=True, side="left")
         fields = TASK_FIELDS.get(task_id, [])
         hints = [HELP_TEXTS.get(f, "") for f in fields]
         self._help_var.set("\n\n" + "\n".join(hints) if hints else "")

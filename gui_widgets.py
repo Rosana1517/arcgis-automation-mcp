@@ -47,7 +47,7 @@ class _TaskCard(tk.Frame):
 
     def __init__(self, parent, task: dict, on_select) -> None:
         super().__init__(parent, bg=_SURFACE, highlightthickness=0, cursor="hand2",
-                         height=126)
+                         height=104)
         self.pack_propagate(False)
         self._task = task
         self._on_select = on_select
@@ -63,22 +63,22 @@ class _TaskCard(tk.Frame):
 
         # 內容區
         content = tk.Frame(self, bg=_SURFACE)
-        content.pack(fill="both", expand=True, padx=10, pady=6)
+        content.pack(fill="both", expand=True, padx=8, pady=4)
 
         self._title = tk.Label(content,
                 text=f"  {task['icon']}  {task['label']}",
-                font=("Georgia", 10, "bold"), fg=_FG, bg=_SURFACE, anchor="w")
+                font=("Georgia", 9, "bold"), fg=_FG, bg=_SURFACE, anchor="w")
         self._title.pack(fill="x")
 
         self._description = tk.Label(content, text=task["desc"],
                 font=("Microsoft JhengHei", 8), fg=_MUT, bg=_SURFACE,
                 anchor="w", wraplength=180)
-        self._description.pack(fill="x", pady=(2, 0))
+        self._description.pack(fill="x", pady=(1, 0))
 
         # 分隔虛線
         sep = tk.Canvas(content, width=180, height=1, bg=_RULE,
                          highlightthickness=0, bd=0)
-        sep.pack(fill="x", pady=(4, 0))
+        sep.pack(fill="x", pady=(2, 0))
 
         self._button = tk.Button(content, text="選擇 →",
                 command=lambda: on_select(task["id"]),
@@ -86,7 +86,7 @@ class _TaskCard(tk.Frame):
                 bg=_LIGHT, activebackground=_ACCENT, activeforeground="#ffffff",
                 relief="flat", cursor="hand2", bd=1, highlightthickness=1,
                 highlightbackground=_BDR)
-        self._button.pack(anchor="w", pady=(4, 2))
+        self._button.pack(anchor="w", pady=(2, 1))
 
         self.bind("<Button-1>", lambda _event: on_select(task["id"]))
 
