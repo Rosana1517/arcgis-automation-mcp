@@ -44,9 +44,9 @@ class SmokeTestGUI:
         self._build_header()
         self._build_task_selector()
         self._build_agent_selector()
-        self._build_buttons()
         self._build_input_area()
         self._build_progress()
+        self._build_buttons()
         self._build_log_area()
         self._build_status_bar()
 
