@@ -63,7 +63,7 @@ def build_pre_run_text(root_gui) -> tuple[str, str | None, str | None]:
     parts = []
     if data_sources and text:
         parts.append(text)
-        parts.append(f"\n\n【資料來源檔案】已選好的匯入資料：\n" + "\n".join(f"  • {s}" for s in data_sources))
+        parts.append("\n\n【資料來源檔案】已選好的匯入資料：\n" + "\n".join(f"  • {s}" for s in data_sources))
     elif data_sources:
         parts.append("請把以下資料來源匯入圖面：\n" + "\n".join(f"  • {s}" for s in data_sources))
     elif text:

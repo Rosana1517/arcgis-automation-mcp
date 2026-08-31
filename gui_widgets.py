@@ -71,13 +71,13 @@ class _TaskCard(tk.Frame):
                 text=f"  {task['icon']}  {task['label']}",
                 font=("Georgia", 9, "bold"), fg=_FG, bg=_SURFACE,
                 anchor="w", justify="left")
-        self._title.pack(fill="x", align="w")
+        self._title.pack(fill="x", anchor="w")
 
         self._description = tk.Label(content, text=task["desc"],
                 font=("Microsoft JhengHei", 8), fg=_MUT, bg=_SURFACE,
                 anchor="w", justify="left",
                 wraplength=self._CARD_WRAPLENGTH)
-        self._description.pack(fill="x", pady=(1, 0), align="w")
+        self._description.pack(fill="x", pady=(1, 0), anchor="w")
 
         # 分隔虛線
         sep = tk.Canvas(content, height=1, bg=_RULE,
@@ -92,7 +92,7 @@ class _TaskCard(tk.Frame):
                 relief="flat", cursor="hand2", bd=1,
                 highlightthickness=1,
                 highlightbackground=_BDR)
-        self._button.pack(anchor="w", pady=(3, 4), align="w")
+        self._button.pack(anchor="w", pady=(3, 4))
 
         self.bind("<Button-1>", lambda _event: on_select(task["id"]))
 

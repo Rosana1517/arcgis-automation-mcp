@@ -90,27 +90,29 @@ def _build_agent_selector(self) -> None:  # noqa: D401
 
 def _build_task_selector(self) -> None:  # noqa: D401
     f = tk.Frame(self._container, bg=_BG)
-    f.pack(fill="x", padx=16, pady=(12, 4))
+    f.pack(fill="both", expand=True, padx=16, pady=(12, 4))
     tk.Label(f, text="01  選擇工作模式",
              font=("Georgia", 10, "bold"), fg=_ACC, bg=_BG, anchor="w").pack(anchor="w")
     tk.Label(f, text="從最接近的任務開始，之後仍可在需求描述中補充細節。",
              font=("Microsoft JhengHei", 9), fg=_MUT, bg=_BG, anchor="w").pack(
         anchor="w", pady=(2, 0))
 
-    inner = tk.Frame(f, bg=_BG)
-    inner.pack(fill="both", expand=True, pady=8)
-
-    canvas = tk.Canvas(inner, bg=_BG, highlightthickness=0)
-    vsb = tk.Scrollbar(inner, orient="vertical", command=canvas.yview)
+    canvas = tk.Canvas(f, bg=_BG, highlightthickness=0, height=440)
+    vsb = tk.Scrollbar(f, orient="vertical", command=canvas.yview)
     scroll_frame = tk.Frame(canvas, bg=_BG)
 
-    scroll_frame.bind("<Configure>",
-                      lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-    canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
+    def _on_canvas_configure(event):
+        canvas.configure(scrollregion=canvas.bbox("all"))
+        if hasattr(_on_canvas_configure, "_item_id"):
+            canvas.itemconfigure(_on_canvas_configure._item_id, width=event.width)
+
+    _on_canvas_configure._item_id = canvas.create_window(
+        (0, 0), window=scroll_frame, anchor="nw")
+    canvas.bind("<Configure>", _on_canvas_configure)
     canvas.configure(yscrollcommand=vsb.set)
 
     vsb.pack(side="right", fill="y")
-    canvas.pack(side="left", fill="both", expand=True)
+    canvas.pack(side="left", fill="both", expand=True, pady=8)
 
     def _on_mousewheel(event):
         canvas.yview_scroll(int(-event.delta / 120), "units")

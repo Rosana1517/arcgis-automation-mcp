@@ -55,6 +55,8 @@ class SmokeTestGUI:
         # 首次開啟就顯示完整輸入表單，使用者不必先猜要點哪裡才能開始。
         self._select_task(TASKS[0]["id"])
         poll_log_queue(self)
+        # 強制觸發 geometry 重算，確保 Canvas 內的卡片獲得正確寬度
+        self._root.geometry(f"{self._root.winfo_width()}x{self._root.winfo_height()}")
 
     def _select_task(self, task_id: str) -> None:
         self._selected_task_id = task_id
