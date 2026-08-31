@@ -27,13 +27,9 @@ _MUT = "#7a6652"
 _BDR = "#b8a08a"
 _DARK = "#4a3520"
 _RUST = "#8b3a3a"
-_TAG_OK = "#5a7247"
-_TAG_ERR = "#8b3a3a"
-_TAG_STP = "#4a7c6f"
 
 
 def attach_layout_methods(cls) -> None:
-    """把版面建構方法掛到 SmokeTestGUI 上（避免把整個類別搬過去）。"""
     cls._build_header         = _build_header
     cls._build_agent_selector = _build_agent_selector
     cls._build_task_selector  = _build_task_selector
@@ -101,7 +97,6 @@ def _build_task_selector(self) -> None:  # noqa: D401
              font=("Microsoft JhengHei", 9), fg=_MUT, bg=_BG, anchor="w").pack(
         anchor="w", pady=(2, 0))
 
-    # 可捲動面板：用 Frame 當容器包在 Canvas 內，卡片直接 pack 進 Frame
     inner = tk.Frame(f, bg=_BG)
     inner.pack(fill="both", expand=True, pady=8)
 
@@ -109,10 +104,8 @@ def _build_task_selector(self) -> None:  # noqa: D401
     vsb = tk.Scrollbar(inner, orient="vertical", command=canvas.yview)
     scroll_frame = tk.Frame(canvas, bg=_BG)
 
-    scroll_frame.bind(
-        "<Configure>",
-        lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
-    )
+    scroll_frame.bind("<Configure>",
+                      lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
     canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
     canvas.configure(yscrollcommand=vsb.set)
 
@@ -121,10 +114,9 @@ def _build_task_selector(self) -> None:  # noqa: D401
 
     def _on_mousewheel(event):
         canvas.yview_scroll(int(-event.delta / 120), "units")
-
     canvas.bind_all("<MouseWheel>", _on_mousewheel)
 
-    self._cards: list[_TaskCard] = []
+    self._cards = []  # type: ignore[misc]
     row_f = None
     for i, task in enumerate(TASKS):
         if i % 4 == 0:
@@ -136,8 +128,9 @@ def _build_task_selector(self) -> None:  # noqa: D401
 
 
 def _build_input_area(self) -> None:  # noqa: D401
+    # 改為固定高度的可捲動表單，確保所有欄位 + 按鈕都能看見
     outer = tk.Frame(self._container, bg=_BG)
-    outer.pack(fill="both", expand=True, padx=16, pady=(6, 0))
+    outer.pack(fill="x", padx=16, pady=(6, 0))
 
     self._project_path_var = tk.StringVar()
     self._project_hint_var = tk.StringVar(value="")
@@ -145,12 +138,14 @@ def _build_input_area(self) -> None:  # noqa: D401
         lambda *_: on_project_path_changed(self._project_path_var,
                                            self._project_hint_var))
     build_field_row(outer, "專案地圖檔案",
-                    self._project_path_var, browse_project,
+                    self._project_path_var,
+                    lambda pw: browse_project(self._project_path_var, pw),
                     self._project_hint_var)
 
     self._image_var = tk.StringVar()
     build_field_row(outer, "參考圖面影像（可選）",
-                    self._image_var, browse_image, None)
+                    self._image_var,
+                    lambda pw: browse_image(self._image_var, pw), None)
 
     def _src_refresh() -> None:
         refresh_sources_display(self._sources_var, self._data_sources)
@@ -159,7 +154,8 @@ def _build_input_area(self) -> None:  # noqa: D401
 
     self._output_var = tk.StringVar()
     build_field_row(outer, "輸出資料夾（可選）",
-                    self._output_var, browse_output_dir, None)
+                    self._output_var,
+                    lambda pw: browse_output_dir(self._output_var, pw), None)
 
     tk.Canvas(outer, height=1, bg=_BDR,
               highlightthickness=0, bd=0).pack(fill="x", pady=(10, 6))
@@ -247,9 +243,9 @@ def _build_log_area(self) -> None:  # noqa: D401
         insertbackground="#d4d4d4")
     self._log_box.pack(fill="both", expand=True)
     for tag, color in {
-        "success":  "#4ec9b0",
-        "error":    "#f14c4c",
-        "step":     "#569cd6",
+        "success": "#4ec9b0",
+        "error": "#f14c4c",
+        "step": "#569cd6",
     }.items():
         self._log_box.tag_configure(tag, foreground=color)
 
