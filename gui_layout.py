@@ -121,12 +121,13 @@ def _build_task_selector(self) -> None:  # noqa: D401
         anchor="w", pady=(2, 0))
 
     # 改用可捲動面板，避免卡片高度過大時被裁切
+    cards_frame = tk.Frame(f, bg=_BG)
+    cards_frame.pack(fill="both", expand=True, pady=8)
     c = tk.Canvas(cards_frame, bg=_BG, highlightthickness=0)
     c.pack(fill="both", expand=True)
     tk.Scrollbar(cards_frame, orient="vertical", command=c.yview).pack(side="right", fill="y")
     c.bind("<Configure>", lambda e: c.configure(scrollregion=c.bbox("all")))
     c.bind_all("<MouseWheel>", lambda e: c.yview_scroll(int(-e.delta / 120), "units"))
-
     self._cards: list[_TaskCard] = []
     for i, task in enumerate(TASKS):
         if i % 4 == 0:
