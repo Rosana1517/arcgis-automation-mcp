@@ -48,7 +48,7 @@ class _TaskCard(tk.Frame):
     def __init__(self, parent, task: dict, on_select) -> None:
         super().__init__(parent, bg=_SURFACE, highlightthickness=0, cursor="hand2")
         # 固定卡片高度，確保標題、描述、按鈕都能在一頁內顯示不跳行
-        self.configure(height=98)
+        self.configure(height=76)
         self.pack_propagate(False)
         self._task = task
         self._on_select = on_select
@@ -71,10 +71,9 @@ class _TaskCard(tk.Frame):
                 font=("Georgia", 9, "bold"), fg=_FG, bg=_SURFACE, anchor="w")
         self._title.pack(fill="x")
 
-        # wraplength 設為卡片可用寬度，確保描述文字盡量一行顯示
         self._description = tk.Label(content, text=task["desc"],
                 font=("Microsoft JhengHei", 8), fg=_MUT, bg=_SURFACE,
-                anchor="w", wraplength=260)
+                anchor="w", wraplength=0)
         self._description.pack(fill="x", pady=(1, 0))
 
         # 分隔虛線
