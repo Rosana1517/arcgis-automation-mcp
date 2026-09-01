@@ -37,11 +37,20 @@ def _python27_exe() -> str:
     return detect_environment().python_exe
 
 
+def _fixture_mxd() -> str:
+    """要檢查的 .mxd：優先用 %TEMP% 下的，否則退回 repo 內附的樣本。"""
+    from_temp = os.path.join(os.environ.get("TEMP", ""), "test_project.mxd")
+    if os.path.isfile(from_temp):
+        return from_temp
+    return os.path.join(_HERE, "test_project.mxd")
+
+
 def main() -> int:
-    mxd_path = os.path.join(os.environ["TEMP"], "test_project.mxd")
+    mxd_path = _fixture_mxd()
     if not os.path.isfile(mxd_path):
         sys.stderr.write("找不到 .mxd：%s\n" % mxd_path)
         return 1
+    sys.stderr.write("使用 .mxd：%s\n" % mxd_path)
     adapter = ArcMapLegacyBridgeAdapter(
         python27_exe=_python27_exe(),
         timeout_seconds=60,
