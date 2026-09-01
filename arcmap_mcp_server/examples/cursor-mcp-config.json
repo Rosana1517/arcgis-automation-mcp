@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "arcmap": {
+      "command": "python",
+      "args": [
+        "C:\\path\\to\\ArcGIS自動化操控\\arcmap_mcp_server\\server.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  }
+}

@@ -4,8 +4,12 @@ version = "0.1.0"
 requires-python = ">=3.9"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["src"]
+# arcmap_mcp_server 是巢狀套件（自己有 pyproject.toml），但它的測試一定要跟著
+# 主 suite 一起跑：這裡漏掉它的期間，那 54 個測試從沒被執行過，其中 8 個是紅的，
+# build_propose_change_code / build_confirm_commit_code 兩個核心函式每次呼叫
+# 都丟 TypeError 也沒人發現。
+testpaths = ["tests", "arcmap_mcp_server/tests"]
+pythonpath = ["src", "."]
 
 [tool.ruff]
 line-length = 100
