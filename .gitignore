@@ -14,3 +14,22 @@ build/
 dist/
 *.zip
 *.spec
+
+# PyInstaller 產出的執行檔。可攜式測試包是搬到目標機器上重新產生的，
+# 不進版控（單顆數十 MB，且每次打包內容都會變）。
+*.exe
+
+# GUI 除錯殘留：手動跑版面／截圖用的一次性腳本與輸出，不是專案的一部分。
+_debug_gui*.py
+_diagnostic_snippets.py
+_launch_screenshot.py
+screenshot.py
+_gui_debug_output.txt
+
+# 版面調整過程中的截圖，留在磁碟上方便對照，不需要版控。
+gui_*.png
+screenshot*.png
+_gui_screenshot.png
+
+# git commit -F 用的暫存訊息檔。
+.git_commit_msg.txt
