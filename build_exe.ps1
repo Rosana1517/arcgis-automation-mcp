@@ -10,6 +10,10 @@
 #                                                中文字有 codepage 亂碼風險，已知限制，見 GUI 版說明）
 # 兩顆都要跟目標機器上的 .env 放同一個資料夾再執行。
 
+param(
+  [string]$GuiName = "arcgis_automation_smoke_test_gui"
+)
+
 $ErrorActionPreference = "Stop"
 
 python -m pip install --quiet pyinstaller
@@ -75,12 +79,18 @@ $hiddenImports = @(
   "--hidden-import", "arcgis_automation.adapters.arcpy_legacy_bridge_adapter"
 )
 
-python -m PyInstaller --onefile --windowed --name arcgis_automation_smoke_test_gui --paths . --paths src `
+python -m PyInstaller --onefile --windowed --name $GuiName --paths . --paths src `
   @allArcGisData @hiddenImports real_flow_gui.py
+if ($LASTEXITCODE -ne 0) {
+  throw "GUI PyInstaller 建置失敗，exit code=$LASTEXITCODE"
+}
 
 python -m PyInstaller --onefile --name arcgis_automation_smoke_test_cli --paths . --paths src `
   @allArcGisData @hiddenImports real_flow_cli.py
+if ($LASTEXITCODE -ne 0) {
+  throw "CLI PyInstaller 建置失敗，exit code=$LASTEXITCODE"
+}
 
-Write-Host "打包完成：dist\arcgis_automation_smoke_test_gui.exe（推薦，雙擊即可用）"
+Write-Host "打包完成：dist\$GuiName.exe（推薦，雙擊即可用）"
 Write-Host "          dist\arcgis_automation_smoke_test_cli.exe（命令列版）"
 Write-Host "搬去別台機器前，記得把 .env（LLM_BASE_URL/LLM_API_KEY/LLM_MODEL）一起複製到 exe 同資料夾。"

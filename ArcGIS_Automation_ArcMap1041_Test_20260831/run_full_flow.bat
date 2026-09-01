@@ -11,10 +11,8 @@ if "%GUI_EXE%"=="" (
   exit /b 1
 )
 set "ARCGIS_TEST_MODE=1"
+echo 正在啟動 GUI…
 "%GUI_EXE%"
-if errorlevel 1 (
-  echo GUI 執行檔已結束，錯誤碼：%errorlevel%
-  echo 請保留此視窗內容以便檢查，不要直接關閉。
-  pause
-)
+echo GUI 已關閉。
+pause
 endlocal

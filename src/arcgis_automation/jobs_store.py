@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import sqlite3
 import uuid
@@ -19,6 +20,12 @@ ADAPTER_ARCPY_PRO = "arcpy_pro"
 ADAPTER_ARCPY_LEGACY = "arcpy_legacy"
 
 _DEFAULT_DB_PATH = Path.home() / ".arcgis-automation" / "jobs.db"
+
+
+def _configured_default_db_path() -> Path:
+    """取得可選的 DB 路徑覆寫，方便可攜式測試包避開不可寫入的家目錄。"""
+    configured = os.environ.get("ARCGIS_JOBS_DB", "").strip()
+    return Path(configured) if configured else _DEFAULT_DB_PATH
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -66,8 +73,8 @@ class JobsStore:
     但建構子接受自訂路徑，方便測試用 tmp_path 隔離，不動到使用者的真實資料庫。
     """
 
-    def __init__(self, db_path: Path | str = _DEFAULT_DB_PATH) -> None:
-        self._db_path = Path(db_path)
+    def __init__(self, db_path: Path | str | None = None) -> None:
+        self._db_path = Path(db_path) if db_path is not None else _configured_default_db_path()
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._transaction() as conn:
             conn.executescript(_SCHEMA)

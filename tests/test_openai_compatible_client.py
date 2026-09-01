@@ -50,6 +50,19 @@ def test_analyze_requirement_strips_markdown_code_fence(client):
     assert result == {"layers_needed": [], "scale": "1:1000"}
 
 
+def test_analyze_requirement_extracts_json_from_explanatory_text(client):
+    fake_content = (
+        "以下是分析結果：\n\n"
+        "```json\n"
+        + json.dumps({"layers_needed": ["公車站"], "scale": "未知"}, ensure_ascii=False)
+        + "\n```\n\n以上為分析內容。"
+    )
+    with mock.patch("urllib.request.urlopen", return_value=_fake_response(fake_content)):
+        result = client.analyze_requirement("測試", None)
+
+    assert result == {"layers_needed": ["公車站"], "scale": "未知"}
+
+
 def test_translate_revision_sends_current_state_and_instruction(client):
     fake_content = json.dumps({"action": "set_symbology", "layer": "roads", "params": {}})
     captured_request = {}

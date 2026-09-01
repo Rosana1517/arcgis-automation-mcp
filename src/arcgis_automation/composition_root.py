@@ -30,6 +30,12 @@ from arcgis_automation.requirement_intake import RequirementIntake
 DEFAULT_PREVIEW_DIR = Path.home() / ".arcgis-automation" / "previews"
 
 
+def _configured_default_preview_dir() -> Path:
+    """Allow packaged runs to keep previews beside their isolated test data."""
+    configured = os.environ.get("ARCGIS_PREVIEW_DIR", "").strip()
+    return Path(configured) if configured else DEFAULT_PREVIEW_DIR
+
+
 class LLMConfigMissingError(Exception):
     """啟動 RequirementIntake 需要的 LLM 環境變數沒設定。"""
 
@@ -91,7 +97,7 @@ def build_mcp_tools(
     return MCPTools(
         store=store if store is not None else JobsStore(),
         adapters=adapters,
-        preview_dir=preview_dir if preview_dir is not None else DEFAULT_PREVIEW_DIR,
+        preview_dir=preview_dir if preview_dir is not None else _configured_default_preview_dir(),
     )
 
 
