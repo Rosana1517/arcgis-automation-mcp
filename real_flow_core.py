@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
+from enum import Enum
 from pathlib import Path
 from typing import Callable
 
@@ -23,6 +24,23 @@ from arcgis_automation.licensing import (
 )
 
 LogFn = Callable[[str], None]
+
+
+class FlowOutcome(str, Enum):
+    """run_flow 的三種結果。
+
+    原本回傳 bool，「全部成功」以外的兩種情況（開頭就失敗 vs. 步驟跑完但有幾步
+    失敗）都變成 False，GUI 只能一律顯示「執行失敗」，使用者分不出到底是完全沒
+    跑還是大部分做完了。繼承 str 讓既有的 log/序列化用法不受影響，同時覆寫
+    __bool__ 保留 `if success:` / `0 if success else 1` 這類舊寫法的語意。
+    """
+
+    SUCCESS = "success"
+    PARTIAL = "partial"
+    FAILED = "failed"
+
+    def __bool__(self) -> bool:
+        return self is FlowOutcome.SUCCESS
 
 
 def load_dotenv(env_path: Path) -> None:
@@ -52,8 +70,8 @@ def run_flow(
     log: LogFn = print,
     *,
     skip_license_check: bool = False,
-) -> bool:
-    """跑一次完整流程，回傳整體是否成功（單一步驟失敗不算整體失敗，見下方註解）。"""
+) -> FlowOutcome:
+    """跑一次完整流程，回傳 FlowOutcome（成功／部分成功／失敗）。"""
     load_dotenv(executable_dir() / ".env")
 
     # ── 步驟 0：授權驗證（PRD 用戶流程第 0 步）──
@@ -67,25 +85,27 @@ def run_flow(
             key = read_license_key(license_path)
         except licensing.LicenseInvalidError as exc:
             log(f"[失敗] {exc}")
-            return False
+            return FlowOutcome.FAILED
         try:
             verify_license(key)
         except MachineIdUnavailableError as exc:
             log(f"[失敗] {exc}（請向開發者回報此機器的機器碼）")
-            return False
+            return FlowOutcome.FAILED
         except licensing.LicenseInvalidError as exc:
             log(f"[失敗] {exc}（請向開發者重新申請授權碼）")
-            return False
+            return FlowOutcome.FAILED
         log(f"授權驗證通過：{license_path}")
     elif test_mode:
-        log("測試模式：略過 license.key 驗證")
+        # 開頭要有 "授權驗證" 這四個字，GUI 才認得出這是第 0 步
+        # （見 gui_presets.STEP_MARKERS）。
+        log("授權驗證：測試模式，略過 license.key 檢查")
 
     log("=== 0. 環境偵測 ===")
     try:
         env = composition_root.engine_router.detect_environment()
     except composition_root.engine_router.AdapterNotFoundError as exc:
         log(f"[失敗] {exc}")
-        return False
+        return FlowOutcome.FAILED
     log(f"adapter_used={env.adapter_used}, python_exe={env.python_exe}")
 
     store = JobsStore()
@@ -93,7 +113,7 @@ def run_flow(
         intake = composition_root.build_requirement_intake(store=store, detect_environment=lambda: env)
     except composition_root.LLMConfigMissingError as exc:
         log(f"[失敗] {exc}（檢查 exe 同目錄下的 .env）")
-        return False
+        return FlowOutcome.FAILED
     mcp_tools = composition_root.build_mcp_tools(store=store, detect_environment=lambda: env)
 
     log("\n=== 1. LLM 分析需求 ===")
@@ -133,8 +153,8 @@ def run_flow(
             any_step_failed = True
 
     if any_step_failed:
-        log("\n⚠️ 部分步驟失敗，請檢視上方錯誤訊息")
-        return False
+        log("\n[警告] 部分步驟失敗，請檢視上方錯誤訊息")
+        return FlowOutcome.PARTIAL
 
     log("\n=== ALL GREEN：最後一步的預覽 PNG 見上方 propose 結果的 preview_path ===")
-    return True
+    return FlowOutcome.SUCCESS

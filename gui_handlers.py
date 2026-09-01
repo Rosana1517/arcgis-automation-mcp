@@ -4,25 +4,29 @@ from __future__ import annotations
 
 import os
 import queue
+import tempfile
 
 from arcgis_automation.gui_presets import RESULT_MESSAGES, STEP_LABELS, TASKS
-from real_flow_core import run_flow
-
-_LOG_TAGS = {"success": "#68d391", "error": "#fc8181", "step": "#90cdf4"}
-# 标记队列中尚未收到 run_flow 返回值的状态，用于区分"还没跑完"和"跑完了但结果是 True/False"
-_RESULT_UNSET = object()
+from real_flow_core import FlowOutcome, run_flow
 
 
-class _LogHandler:
-    """包裝 _StructuredLog，轉發到 queue。"""
+def demo_project_path() -> str:
+    """示範用的暫存專案路徑，交給 adapter 的「自動建立空白專案」去生成。
 
-    def __init__(self, log_queue) -> None:
-        from gui_widgets import _StructuredLog
+    副檔名要跟本機實際偵測到的引擎一致（.mxd 給 ArcMap、.aprx 給 Pro），
+    偵測失敗就退回 .mxd——這個專案的部署目標是 ArcMap 10.4.1。
+    """
+    extension = ".mxd"
+    try:
+        from arcgis_automation import composition_root
 
-        self._inner = _StructuredLog(lambda et, v: log_queue.put((et, v)))
-
-    def __call__(self, message: str) -> None:
-        self._inner(message)
+        env = composition_root.engine_router.detect_environment()
+        if "pro" in str(env.adapter_used).lower():
+            extension = ".aprx"
+    except Exception:  # noqa: BLE001 — 偵測失敗不該擋住示範按鈕，退回預設即可
+        pass
+    return os.path.join(tempfile.gettempdir(),
+                        "arcgis_automation_demo", "demo_map" + extension)
 
 
 def validate_inputs(root_gui) -> str | None:
@@ -78,14 +82,14 @@ def build_pre_run_text(root_gui) -> tuple[str, str | None, str | None]:
 
 
 def run_background(project_path: str, text: str | None, image: str | None, log_handler, log_queue) -> None:
-    success: bool = False
+    outcome = FlowOutcome.FAILED
     try:
-        success = run_flow(project_path, text, image, log=log_handler, skip_license_check=False)
+        outcome = run_flow(project_path, text, image, log=log_handler, skip_license_check=False)
     except Exception as exc:  # noqa: BLE001
         log_queue.put(("error_line", f"[未預期的錯誤] {exc!r}"))
     finally:
         log_queue.put(("line", ""))
-        log_queue.put(("done", success))
+        log_queue.put(("done", outcome))
 
 
 def poll_log_queue(root_gui) -> None:
@@ -96,23 +100,38 @@ def poll_log_queue(root_gui) -> None:
             event_type, value = q.get_nowait()
             if event_type == "step_change":
                 _set_step(root_gui, value, STEP_LABELS[value])
+            elif event_type == "step_line":
+                _append_log(root_gui, value, "step")
             elif event_type == "error_line":
                 _append_log(root_gui, value, "error")
             elif event_type == "line" and value:
                 _append_log(root_gui, value)
             elif event_type == "done":
                 _set_running(root_gui, False)
-                _set_step(root_gui, total, "完成 ✓")
+                _set_step(root_gui, total, STEP_LABELS[total])
                 _show_result(root_gui, value)
     except queue.Empty:
         pass
     root_gui._root.after(100, lambda: poll_log_queue(root_gui))
 
 
+def reset_progress(root_gui) -> None:
+    """把進度條與步驟標籤歸零。清除／重新開跑時用，否則會殘留上一輪的進度。"""
+    root_gui._step_label.configure(text="請先選擇任務")
+    root_gui._progress_bar.coords(root_gui._progress_fill, 2, 2, 2, 12)
+    root_gui._step_counter.configure(text="")
+
+
 def _set_step(root_gui, index: int, label: str) -> None:
     root_gui._step_label.configure(text=label)
     ratio = max(0, min(1, index / root_gui._total_steps))
-    root_gui._progress_bar.coords(root_gui._progress_fill, 2, 2, 2 + (420 - 4) * ratio, 12)
+    # 寬度要問 Canvas 本人，不能寫死：版面調整過寬度就會對不上，
+    # 舊值 420 對上實際的 300 會讓進度條在 72% 就畫滿。
+    bar = root_gui._progress_bar
+    width = bar.winfo_width()
+    if width <= 1:  # 尚未 map 到畫面時 winfo_width() 回傳 1
+        width = bar.winfo_reqwidth()
+    bar.coords(root_gui._progress_fill, 2, 2, 2 + (width - 4) * ratio, 12)
     root_gui._step_counter.configure(text=f"步驟 {index} / {root_gui._total_steps}")
 
 
@@ -133,9 +152,10 @@ def _set_running(root_gui, running: bool) -> None:
     root_gui._status_var.set("執行中…請不要關閉視窗" if running else "就緒 — 可以執行下一個任務")
 
 
-def _show_result(root_gui, success: bool) -> None:
-    if not root_gui._running:
-        key = "success" if success else "failed"
-        msg = RESULT_MESSAGES[key]
-        from tkinter import messagebox
-        messagebox.showinfo(msg["title"], msg["body"])
+def _show_result(root_gui, outcome) -> None:
+    """跳出結果對話框。outcome 是 FlowOutcome，其值剛好等於 RESULT_MESSAGES 的 key。"""
+    from tkinter import messagebox
+
+    msg = RESULT_MESSAGES.get(str(getattr(outcome, "value", outcome)),
+                              RESULT_MESSAGES["failed"])
+    messagebox.showinfo(msg["title"], msg["body"])

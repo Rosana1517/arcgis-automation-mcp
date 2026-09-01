@@ -9,6 +9,8 @@ scale_bar 版面元素操作。跟 arcpy_legacy_adapter.py 同樣必須是 Pytho
 from __future__ import print_function
 from __future__ import unicode_literals
 
+import os
+
 
 def _apply_buffer(self, df, change_spec):
     """Buffer 分析：為輸入圖層所有要素建立指定半徑的緩衝區，輸出為新圖層。"""
@@ -70,6 +72,59 @@ def _apply_intersection(self, df, change_spec):
         "summary": "intersection %s & %s -> %s" % (input_features, join_features, output_path),
         "unsupported_options": [],
     }
+
+
+def _apply_polygon_to_point(self, df, change_spec):
+    """面轉點：每個面要素取一個代表點，輸出成新的點圖層並加進 data frame。
+
+    point_location 預設 "CENTROID"（幾何質心，可能落在面之外，適合統計用途）；
+    需要保證點一定落在面內時由呼叫端指定 "INSIDE"。
+    """
+    input_layer = change_spec["input_layer"]
+    output_path = change_spec["output_path"]
+    point_location = change_spec.get("point_location", "CENTROID")
+    in_fc = _find_layer_path(self, input_layer, df)
+    _ensure_output_dir(output_path)
+    self._arcpy.management.FeatureToPoint(in_fc, output_path, point_location)
+    new_layer = self._arcpy.mapping.Layer(output_path)
+    self._arcpy.mapping.AddLayer(df, new_layer)
+    return {
+        "summary": "polygon_to_point %s -> %s (%s)"
+        % (input_layer, output_path, point_location),
+        "unsupported_options": [],
+    }
+
+
+def _apply_kml_export(self, df, change_spec):
+    """把圖層匯出成 KML/KMZ。
+
+    LayerToKML 吃的是 layer 物件本身而不是 dataSource 路徑（跟 Buffer/Clip
+    那類工具不同），所以這裡不走 _find_layer_path。
+    """
+    layer_name = change_spec["layer"]
+    output_path = change_spec["output_path"]
+    extension = os.path.splitext(output_path)[1].lower()
+    if extension not in (".kml", ".kmz"):
+        raise ValueError(
+            "kml_export 的 output_path 副檔名必須是 .kml 或 .kmz：%s" % output_path
+        )
+    layers = self._arcpy.mapping.ListLayers(df, layer_name)
+    if not layers:
+        from arcgis_automation.adapters.arcpy_legacy_adapter import LayerNotFoundError
+        raise LayerNotFoundError("找不到圖層：%s" % layer_name)
+    _ensure_output_dir(output_path)
+    self._arcpy.conversion.LayerToKML(layers[0], output_path)
+    return {
+        "summary": "kml_export %s -> %s" % (layer_name, output_path),
+        "unsupported_options": [],
+    }
+
+
+def _ensure_output_dir(output_path):
+    """arcpy 對不存在的輸出目錄只會丟語意不明的錯，先自己建好。"""
+    parent = os.path.dirname(output_path)
+    if parent and not os.path.exists(parent):
+        os.makedirs(parent)
 
 
 def _find_layer_path(self, layer_name, df):

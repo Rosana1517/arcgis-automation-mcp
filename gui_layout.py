@@ -18,15 +18,10 @@ from gui_widgets import (
 from arcgis_automation.gui_presets import TASKS
 from arcgis_automation.llm_clients.agent_registry import LLMAgent
 
-_FG = "#3d2b1f"
-_BG = "#f5efe6"
-_SURFACE = "#faf6ef"
-_ACC = "#4a7c6f"
-_LIT = "#e8dcc8"
-_MUT = "#7a6652"
-_BDR = "#b8a08a"
-_DARK = "#4a3520"
-_RUST = "#8b3a3a"
+from gui_theme import (  # noqa: E402 -- 色票常數，見 gui_theme.py
+    ACCENT as _ACC, BG as _BG, BORDER as _BDR, DARK as _DARK, FG as _FG,
+    LIGHT as _LIT, MUTED as _MUT, RUST as _RUST, SURFACE as _SURFACE,
+)
 
 
 def attach_layout_methods(cls) -> None:
@@ -39,16 +34,47 @@ def attach_layout_methods(cls) -> None:
     cls._build_log_area       = _build_log_area
     cls._build_status_bar     = _build_status_bar
     cls._init_container       = _init_container
+    cls._init_action_bar      = _init_action_bar
 
 
 def _init_container(self) -> None:  # noqa: D401
-    self._container = tk.Frame(self._root, bg=_BG)
-    self._container.pack(fill="both", expand=True, padx=0, pady=0)
+    self._scroll_canvas = tk.Canvas(self._root, bg=_BG, highlightthickness=0)
+    self._scroll_vsb = tk.Scrollbar(self._root, orient="vertical",
+                                    command=self._scroll_canvas.yview)
+    self._scroll_canvas.configure(yscrollcommand=self._scroll_vsb.set)
+    self._scroll_vsb.pack(side="right", fill="y")
+    self._scroll_canvas.pack(fill="both", expand=True)
+    self._container = tk.Frame(self._scroll_canvas, bg=_BG)
+    self._canvas_frame_id = self._scroll_canvas.create_window(
+        (0, 0), window=self._container, anchor="nw")
+
+    def _on_frame_configure(event):  # noqa: D401
+        self._scroll_canvas.configure(scrollregion=self._scroll_canvas.bbox("all"))
+    self._container.bind("<Configure>", _on_frame_configure)
+
+    def _on_canvas_configure(event):  # noqa: D401
+        self._scroll_canvas.itemconfigure(
+            self._canvas_frame_id, width=event.width)
+    self._scroll_canvas.bind("<Configure>", _on_canvas_configure)
+
+    def _on_mousewheel(event):  # noqa: D401
+        # 游標在文字框上時交給它自己的 class binding 捲動，否則外層畫布會搶走，
+        # 執行紀錄與需求描述這兩個框的內容就永遠滑不動。
+        if isinstance(event.widget, (tk.Text, tk.Listbox)):
+            return
+        delta = event.delta
+        if delta:  # Windows / macOS
+            self._scroll_canvas.yview_scroll(int(-1 * delta / 120), "units")
+        else:  # X11 送的是 Button-4/5，沒有 delta
+            self._scroll_canvas.yview_scroll(-1 if event.num == 4 else 1, "units")
+    self._scroll_canvas.bind_all("<MouseWheel>", _on_mousewheel)
+    self._scroll_canvas.bind_all("<Button-4>", _on_mousewheel)
+    self._scroll_canvas.bind_all("<Button-5>", _on_mousewheel)
 
 
 def _build_header(self) -> None:  # noqa: D401
     header = tk.Frame(self._root, bg=_DARK, height=56)
-    header.pack(fill="x")
+    header.pack(fill="x", before=self._scroll_canvas)
     header.pack_propagate(False)
     tk.Label(header, text="\u2693  ARC / AUTOMATION",
              font=("Courier New", 9), fg="#c9b99a", bg=_DARK).pack(
@@ -60,7 +86,7 @@ def _build_header(self) -> None:  # noqa: D401
              font=("Microsoft JhengHei", 9), fg="#c9b99a", bg=_DARK).pack(
         side="right", padx=20, pady=16)
     tk.Canvas(self._root, width=980, height=2, bg=_ACC,
-              highlightthickness=0, bd=0).pack(fill="x")
+              highlightthickness=0, bd=0).pack(fill="x", before=self._scroll_canvas)
 
 
 def _build_agent_selector(self) -> None:  # noqa: D401
@@ -90,47 +116,30 @@ def _build_agent_selector(self) -> None:  # noqa: D401
 
 def _build_task_selector(self) -> None:  # noqa: D401
     f = tk.Frame(self._container, bg=_BG)
-    f.pack(fill="both", expand=True, padx=16, pady=(12, 4))
+    f.pack(fill="x", padx=16, pady=(12, 4))
     tk.Label(f, text="01  選擇工作模式",
              font=("Georgia", 10, "bold"), fg=_ACC, bg=_BG, anchor="w").pack(anchor="w")
     tk.Label(f, text="從最接近的任務開始，之後仍可在需求描述中補充細節。",
              font=("Microsoft JhengHei", 9), fg=_MUT, bg=_BG, anchor="w").pack(
         anchor="w", pady=(2, 0))
 
-    canvas = tk.Canvas(f, bg=_BG, highlightthickness=0, height=440)
-    vsb = tk.Scrollbar(f, orient="vertical", command=canvas.yview)
-    scroll_frame = tk.Frame(canvas, bg=_BG)
-
-    def _on_canvas_configure(event):
-        canvas.configure(scrollregion=canvas.bbox("all"))
-        if hasattr(_on_canvas_configure, "_item_id"):
-            canvas.itemconfigure(_on_canvas_configure._item_id, width=event.width)
-
-    _on_canvas_configure._item_id = canvas.create_window(
-        (0, 0), window=scroll_frame, anchor="nw")
-    canvas.bind("<Configure>", _on_canvas_configure)
-    canvas.configure(yscrollcommand=vsb.set)
-
-    vsb.pack(side="right", fill="y")
-    canvas.pack(side="left", fill="both", expand=True, pady=8)
-
-    def _on_mousewheel(event):
-        canvas.yview_scroll(int(-event.delta / 120), "units")
-    canvas.bind_all("<MouseWheel>", _on_mousewheel)
-
+    cards = tk.Frame(f, bg=_BG)
+    cards.pack(fill="x", pady=8)
     self._cards = []  # type: ignore[misc]
-    row_f = None
+    # 14 張卡片：5 欄剛好 3 列，比 4 欄的 4 列少掉約一整列的高度，
+    # 讓下方的表單在初始畫面就露出來。
+    columns = 5
+    for column in range(columns):
+        cards.grid_columnconfigure(column, weight=1, uniform="task_card")
     for i, task in enumerate(TASKS):
-        if i % 4 == 0:
-            row_f = tk.Frame(scroll_frame, bg=_BG)
-            row_f.pack(fill="x", pady=2)
-        card = _TaskCard(row_f, task, self._select_task)
-        card.pack(side="left", fill="x", expand=True, padx=4)
+        card = _TaskCard(cards, task, self._select_task)
+        card.grid(row=i // columns, column=i % columns,
+                  sticky="nsew", padx=4, pady=2)
         self._cards.append(card)
 
 
 def _build_input_area(self) -> None:  # noqa: D401
-    # 改為固定高度的可捲動表單，確保所有欄位 + 按鈕都能看見
+    # 所有表單內容位於主捲動容器內，視窗較小時由外層統一捲動。
     outer = tk.Frame(self._container, bg=_BG)
     outer.pack(fill="x", padx=16, pady=(6, 0))
 
@@ -139,25 +148,30 @@ def _build_input_area(self) -> None:  # noqa: D401
     self._project_path_var.trace_add("write",
         lambda *_: on_project_path_changed(self._project_path_var,
                                            self._project_hint_var))
+    # parent_window 一定要傳 self._root：filedialog 的 parent=None 在 Windows 上
+    # 不會綁定到主視窗，對話框可能跳到主視窗後面看不見。
     build_field_row(outer, "專案地圖檔案",
                     self._project_path_var,
                     lambda pw: browse_project(self._project_path_var, pw),
-                    self._project_hint_var)
+                    self._project_hint_var, parent_window=self._root)
 
     self._image_var = tk.StringVar()
     build_field_row(outer, "參考圖面影像（可選）",
                     self._image_var,
-                    lambda pw: browse_image(self._image_var, pw), None)
+                    lambda pw: browse_image(self._image_var, pw), None,
+                    parent_window=self._root)
 
     def _src_refresh() -> None:
         refresh_sources_display(self._sources_var, self._data_sources)
     self._sources_var = build_sources_area(outer,
-                                           self._data_sources, _src_refresh)
+                                           self._data_sources, _src_refresh,
+                                           parent_window=self._root)
 
     self._output_var = tk.StringVar()
     build_field_row(outer, "輸出資料夾（可選）",
                     self._output_var,
-                    lambda pw: browse_output_dir(self._output_var, pw), None)
+                    lambda pw: browse_output_dir(self._output_var, pw), None,
+                    parent_window=self._root)
 
     tk.Canvas(outer, height=1, bg=_BDR,
               highlightthickness=0, bd=0).pack(fill="x", pady=(10, 6))
@@ -169,22 +183,42 @@ def _build_input_area(self) -> None:  # noqa: D401
              font=("Microsoft JhengHei", 9), fg=_MUT, bg=_BG,
              anchor="w").pack(fill="x", pady=(0, 5))
 
-    self._desc_var = tk.StringVar(
-        value="\u2014 先選一個任務，這裡會自動填入範例 \u2014")
     self._desc_box = scrolledtext.ScrolledText(
-        outer, height=8, font=("Microsoft JhengHei", 10), wrap="word",
+        outer, height=5, font=("Microsoft JhengHei", 10), wrap="word",
         bg=_SURFACE, fg=_FG, relief="solid", bd=1,
         highlightthickness=0, highlightbackground=_BDR, padx=8, pady=7)
     self._desc_box.pack(fill="x", pady=(0, 4))
 
     self._help_var = tk.StringVar()
-    tk.Label(outer, textvariable=self._help_var,
+    help_row = tk.Frame(outer, bg=_BG)
+    help_row.pack(fill="x", pady=(0, 8))
+    tk.Label(help_row, textvariable=self._help_var,
              font=("Microsoft JhengHei", 8), fg=_MUT, bg=_BG,
-             anchor="w", wraplength=940).pack(fill="x", pady=(0, 8))
+             anchor="w").pack(side="left", fill="x", expand=True)
+    tk.Button(help_row, text="完整提示",
+              command=self._show_help,
+              font=("Microsoft JhengHei", 8), fg=_ACC, bg=_LIT,
+              relief="flat", cursor="hand2", bd=1,
+              highlightthickness=1, highlightbackground=_BDR).pack(
+              side="right", padx=(8, 0))
+
+
+def _init_action_bar(self) -> None:  # noqa: D401
+    """固定在視窗底部的操作列（進度條 + 執行按鈕）。
+
+    這一列以前跟表單一起放在捲動容器裡，實測 container 要 1327px 而可視區只有
+    632px，「開始執行」按鈕落在 y=1083——使用者開啟程式後根本看不到它。
+    釘在底部就永遠看得見，不必先捲兩頁才知道怎麼開始。
+    ⚠️ 必須在 _build_status_bar() 之後呼叫，否則會被排到狀態列下面。
+    """
+    tk.Canvas(self._root, height=1, bg=_BDR, highlightthickness=0,
+              bd=0).pack(fill="x", side="bottom")
+    self._action_bar = tk.Frame(self._root, bg=_BG)
+    self._action_bar.pack(fill="x", side="bottom")
 
 
 def _build_progress(self) -> None:  # noqa: D401
-    pf = tk.Frame(self._container, bg=_BG)
+    pf = tk.Frame(self._action_bar, bg=_BG)
     pf.pack(fill="x", padx=16, pady=(8, 0))
     self._step_label = tk.Label(pf, text="\u8acb\u5148\u9078\u64c7\u4efb\u52d9",
                                 font=("Microsoft JhengHei", 10), fg=_MUT,
@@ -201,8 +235,8 @@ def _build_progress(self) -> None:  # noqa: D401
 
 
 def _build_buttons(self) -> None:  # noqa: D401
-    bf = tk.Frame(self._container, bg=_BG)
-    bf.pack(fill="x", padx=16, pady=(10, 0))
+    bf = tk.Frame(self._action_bar, bg=_BG)
+    bf.pack(fill="x", padx=16, pady=(8, 10))
     self._btn_run = tk.Button(bf, text="\u25b8  \u958b\u59cb\u57f7\u884c",
                               command=self._on_run_clicked,
                               font=("Georgia", 12, "bold"),

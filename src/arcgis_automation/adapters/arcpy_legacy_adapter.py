@@ -37,12 +37,18 @@ from arcgis_automation.adapters.arcpy_legacy_geoprocessing import (
     _apply_buffer,
     _apply_clip,
     _apply_intersection,
+    _apply_kml_export,
     _apply_layout_element,
+    _apply_polygon_to_point,
 )
 
+# ⚠️ 這份清單會透過 read_state() 回報給 plan_operations 的 LLM prompt，
+# 讓它只規劃本機引擎真的做得到的 action。Legacy 比 Pro 多了 arcpy.mapping
+# 的三個版面元素 action，兩邊清單本來就不會一樣。
 _SUPPORTED_ACTIONS = frozenset(
     ["add_layer", "add_xy_table", "set_symbology", "set_label", "export_layout",
      "calibrate_raster", "definition_query", "buffer", "clip", "intersection",
+     "polygon_to_point", "kml_export",
      "set_legend", "add_north_arrow", "add_scale_bar"]
 )
 
@@ -91,6 +97,9 @@ class ArcMapLegacyAdapter(object):
         default_layers = self._arcpy.mapping.ListLayers(mxd, "", default_df)
         return {
             "layers": [layer.name for layer in default_layers],
+            # 讓 plan_operations 的 LLM 知道這台機器的引擎實際支援哪些 action，
+            # 否則它會照 prompt 規劃出本機引擎沒有的步驟然後被 adapter 拒絕。
+            "supported_actions": sorted(_SUPPORTED_ACTIONS),
             "data_frames": [
                 {"name": d.name, "spatial_reference": getattr(d.spatialReference, "latestWkid", None)}
                 for d in data_frames
@@ -203,6 +212,12 @@ class ArcMapLegacyAdapter(object):
 
         if action == "intersection":
             return _apply_intersection(self, df, change_spec)
+
+        if action == "polygon_to_point":
+            return _apply_polygon_to_point(self, df, change_spec)
+
+        if action == "kml_export":
+            return _apply_kml_export(self, df, change_spec)
 
         if action == "export_layout":
             output_path = change_spec["output_path"]

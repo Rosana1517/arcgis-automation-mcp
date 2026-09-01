@@ -43,10 +43,14 @@ _TRANSLATE_SYSTEM_PROMPT = (
 _PLAN_SYSTEM_PROMPT = (
     "你是 GIS 操作規劃助手。使用者會給你一份結構化的地圖需求 spec（layers_needed、scale 等）"
     "跟目前專案狀態（現有圖層、資料框），請規劃一串依序可執行的 ArcGIS 操作步驟。"
-    "每個步驟是一個 change_spec 物件，action 欄位必須是以下十三種之一："
-    "add_layer / add_xy_table / set_symbology / set_label / export_layout / calibrate_raster / definition_query / "
-    "buffer / clip / intersection / set_legend / add_north_arrow / add_scale_bar。"
-    "各 action 要求的欄位【一律放在物件最外層，不要包在 params 底下】："
+    "每個步驟是一個 change_spec 物件。"
+    "【action 欄位只能使用「目前專案狀態」JSON 裡 supported_actions 陣列所列出的值】——"
+    "那份清單是本機實際偵測到的 ArcGIS 引擎（ArcMap 或 ArcGIS Pro）真正做得到的操作，"
+    "兩種引擎的能力不同（例如版面元素 set_legend / add_north_arrow / add_scale_bar "
+    "只有 ArcMap 有）。不在 supported_actions 裡的 action 會被直接拒絕，"
+    "遇到需求需要清單外的能力時，改用清單內的 action 達成近似目標，或乾脆不規劃該步驟。"
+    "以下是所有 action 的欄位規格（實際可用哪些以 supported_actions 為準）"
+    "【欄位一律放在物件最外層，不要包在 params 底下】："
     "add_layer 需要 layer（字串）跟 data_path（字串，接受 .lyr/.lyrx/.shp/.kml/.kmz，"
     "副檔名要對應實際檔案格式）；"
     "add_xy_table 需要 layer、data_path（座標表格路徑，.xlsx/.xls/.csv，Excel 多分頁"
@@ -72,11 +76,25 @@ _PLAN_SYSTEM_PROMPT = (
     "需要 layer（字串，該圖層名稱，必須已經在專案狀態的圖層清單中存在）"
     "跟 where_clause（字串，SQL WHERE 條件，例如 \"area > 1000\"、\"type = '住宅'\"）。"
     "常見使用情境：只顯示某一類用地、只顯示面積大於某值的區劃、只顯示特定類別的地物。"
+    "buffer 需要 input_layer（字串，圖層名稱）、output_path（字串，輸出的 .shp 路徑）、"
+    "distance（字串，含單位，例如 \"500 Meters\"）；"
+    "clip 需要 input_features（被裁切的圖層名稱）、clip_features（作為裁切範圍的圖層名稱）、output_path；"
+    "intersection 需要 input_features、join_features（兩個圖層名稱）、output_path，"
+    "輸出的圖層會帶有兩者的屬性，重疊面積可從輸出圖層的面積欄位取得——"
+    "「計算兩圖層重疊區域」這類需求就用 intersection，不需要別的 action；"
+    "polygon_to_point 用於把面圖層轉成代表點圖層，需要 input_layer（面圖層名稱）、"
+    "output_path（輸出的 .shp 路徑），可選 point_location（\"CENTROID\" 幾何質心，"
+    "預設值，點可能落在面外；或 \"INSIDE\" 保證點落在面內）；"
+    "kml_export 用於把圖層匯出成 Google Earth 可讀的 KML/KMZ，需要 layer（圖層名稱）"
+    "跟 output_path（副檔名必須是 .kml 或 .kmz）。"
     "步驟順序規則（依賴關係，違反會讓整條流程失敗）："
     "對某個圖層做 set_symbology 或 set_label 之前，那個圖層名稱必須已經存在於目前專案狀態的"
     "圖層清單裡，或是規劃序列中更早的一個 add_layer/add_xy_table 步驟已經加進去；"
     "calibrate_raster 必須排在所有依賴該底圖的 set_symbology/set_label 之前（底圖要先有座標"
     "系統，後續符號化才能正確對齊）；"
+    "buffer / clip / intersection / polygon_to_point / kml_export 引用的每一個輸入圖層"
+    "（input_layer / input_features / clip_features / join_features / layer）都必須已經存在於"
+    "目前專案狀態的圖層清單裡，或由序列中更早的 add_layer / add_xy_table 步驟加入；"
     "export_layout 一定是整串步驟的最後一步，確保匯出時所有圖層都已經就緒；"
     "只規劃需求真正需要的步驟，不要為了看起來完整而多加不影響達成需求的操作。"
     "範例（僅供格式參考，不代表真實內容）：\n"
@@ -202,18 +220,30 @@ def _image_data_url(image_path: str) -> str:
 
 def _parse_json_content(raw_content: str) -> dict[str, Any]:
     text = raw_content.strip()
-    # 模型偶爾還是會用 ```json ... ``` 包住，即使 prompt 明講不要——這裡剝掉常見的包裝，
-    # 剝不掉再讓 json.loads 自然失敗、丟出帶原始內容的錯誤，而不是猜測性地硬修字串。
+    # 模型偶爾還是會用 ```json ... ``` 包住，或在 JSON 前後補充說明，
+    # 即使 prompt 明講不要。先剝掉 code fence，再用 JSONDecoder 的 raw_decode
+    # 從第一個物件開始解析；不做欄位猜測或字串修補，避免把錯誤回覆誤當成合法資料。
     if text.startswith("```"):
-        text = text.strip("`")
-        if text.startswith("json"):
-            text = text[len("json") :]
-        text = text.strip()
+        lines = text.splitlines()
+        lines = lines[1:] if lines else lines
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
 
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise LLMResponseParseError(f"LLM 回應不是合法 JSON：{raw_content!r}") from exc
+        decoder = json.JSONDecoder()
+        start = text.find("{")
+        parsed = None
+        while start >= 0:
+            try:
+                parsed, _ = decoder.raw_decode(text[start:])
+                break
+            except json.JSONDecodeError:
+                start = text.find("{", start + 1)
+        if parsed is None:
+            raise LLMResponseParseError(f"LLM 回應不是合法 JSON：{raw_content!r}") from exc
 
     if not isinstance(parsed, dict):
         raise LLMResponseParseError(f"LLM 回應 JSON 不是物件（dict）：{raw_content!r}")

@@ -8,17 +8,10 @@ from tkinter import filedialog
 
 from arcgis_automation.gui_presets import STEP_MARKERS
 
-_FG      = "#3d2b1f"
-_BG      = "#f5efe6"
-_SURFACE = "#faf6ef"
-_ACCENT  = "#4a7c6f"
-_LIGHT   = "#e8dcc8"
-_MUT     = "#7a6652"
-_BDR     = "#b8a08a"
-_DARK    = "#4a3520"
-_RUST    = "#8b3a3a"
-_MOSS    = "#5a7247"
-_RULE    = "#c9b99a"
+from gui_theme import (  # noqa: E402 -- 色票常數，見 gui_theme.py
+    ACCENT as _ACCENT, BG as _BG, BORDER as _BDR, FG as _FG, LIGHT as _LIGHT,
+    MUTED as _MUT, RULE as _RULE, RUST as _RUST, SURFACE as _SURFACE,
+)
 
 
 class _StructuredLog:
@@ -32,6 +25,10 @@ class _StructuredLog:
         for i, marker in enumerate(STEP_MARKERS):
             if marker in stripped:
                 self._on("step_change", i)
+                # 命中 marker 的行本身也要進 log。原本只發 step_change 就 break，
+                # 結果「=== 3. read_state ===」這類分段標題全部被吃掉，log 只剩
+                # 零散內容看不出段落。
+                self._on("step_line", message)
                 break
         else:
             if stripped.startswith("[失敗]"):
@@ -43,17 +40,15 @@ class _StructuredLog:
 
 
 class _TaskCard(tk.Frame):
-    """單一任務卡片：固定高度 110px，文字靠左且 wraplength 與卡片寬度匹配。"""
+    """單一任務卡片：固定高度，說明文字依實際卡片寬度換行。"""
 
     _CARD_HEIGHT = 110
-    _CARD_WRAPLENGTH = 190  # 每張卡片寬度約 220px，留些邊距
 
     def __init__(self, parent, task: dict, on_select) -> None:
         super().__init__(parent, bg=_SURFACE, highlightthickness=0,
                          cursor="hand2", height=self._CARD_HEIGHT)
         self._task = task
         self._on_select = on_select
-        self._selected = False
         self.pack_propagate(False)
         self.configure(highlightthickness=2, highlightbackground=_BDR)
 
@@ -75,9 +70,14 @@ class _TaskCard(tk.Frame):
 
         self._description = tk.Label(content, text=task["desc"],
                 font=("Microsoft JhengHei", 8), fg=_MUT, bg=_SURFACE,
-                anchor="w", justify="left",
-                wraplength=self._CARD_WRAPLENGTH)
+                anchor="w", justify="left")
         self._description.pack(fill="x", pady=(1, 0), anchor="w")
+
+        def _resize_description(event) -> None:
+            # Label 的可用寬度會隨視窗、DPI 與網格欄寬改變，不能寫死像素。
+            self._description.configure(wraplength=max(120, event.width - 4))
+
+        self._description.bind("<Configure>", _resize_description)
 
         # 分隔虛線
         sep = tk.Canvas(content, height=1, bg=_RULE,
@@ -97,7 +97,6 @@ class _TaskCard(tk.Frame):
         self.bind("<Button-1>", lambda _event: on_select(task["id"]))
 
     def set_selected(self, selected: bool) -> None:
-        self._selected = selected
         bg = _LIGHT if selected else _SURFACE
         self.configure(highlightbackground=_ACCENT if selected else _BDR)
         for widget in (self._title, self._description):

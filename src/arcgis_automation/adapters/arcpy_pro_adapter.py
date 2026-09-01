@@ -16,13 +16,22 @@ from typing import Any
 
 from arcgis_automation.adapters.arcpy_adapter_utils import ensure_pro_aprx_path
 from arcgis_automation.adapters.arcpy_pro_data_sources import (
-    _gdb_dir_name,
+    _gdb_dir_name,  # noqa: F401 -- 重新匯出方便呼叫端引用
     _resolve_gdb_fc_path,  # noqa: F401 -- 重新匯出方便呼叫端引用
+    resolve_add_layer_source,
+)
+from arcgis_automation.adapters.arcpy_pro_geoprocessing import (
+    PRO_GEOPROCESSING_ACTIONS,
+    apply_geoprocessing,
 )
 
+# ⚠️ 這份清單會透過 read_state() 回報給 plan_operations 的 LLM prompt，
+# 讓它只規劃本機引擎真的做得到的 action——Pro 沒有 arcpy.mapping 的版面元素
+# API（set_legend / add_north_arrow / add_scale_bar），那三個只有 Legacy 有。
 _SUPPORTED_ACTIONS = frozenset(
-    {"add_layer", "add_xy_table", "set_symbology", "set_label", "export_layout", "calibrate_raster", "definition_query"}
-)
+    {"add_layer", "add_xy_table", "set_symbology", "set_label", "export_layout",
+     "calibrate_raster", "definition_query"}
+) | PRO_GEOPROCESSING_ACTIONS
 
 _EXPORT_METHODS_BY_EXTENSION = {
     ".pdf": "exportToPDF",
@@ -33,10 +42,8 @@ _EXPORT_METHODS_BY_EXTENSION = {
     ".tif": "exportToTIFF",
 }
 
-_DIRECT_LAYER_EXTENSIONS = (".lyr", ".lyrx")
-_RAW_VECTOR_EXTENSIONS = (".shp",)
-_KML_EXTENSIONS = (".kml", ".kmz")
-_GDB_EXTENSIONS = (".gdb", ".mdb", ".accdb")
+# add_layer 認得的副檔名清單住在 arcpy_pro_data_sources.resolve_add_layer_source()，
+# 這裡不再留一份會漂移的副本。
 _XY_TABLE_EXTENSIONS = (".xlsx", ".xls", ".csv")
 
 # arcpy.mp 的符號化能力比 Legacy 強，但支援的子選項仍有限——v1 只允許透過 CIM 物件
@@ -89,6 +96,9 @@ class ArcPyProAdapter:
         return {
             "layers": [layer.name for layer in active_map.listLayers()],
             "layouts": [layout.name for layout in project.listLayouts()],
+            # 讓 plan_operations 的 LLM 知道這台機器的引擎實際支援哪些 action，
+            # 否則它會照 prompt 規劃出 Pro 沒有的版面元素步驟然後被 adapter 拒絕。
+            "supported_actions": sorted(_SUPPORTED_ACTIONS),
             "spatial_reference": getattr(map_sr, "latestWkid", None),
             "layer_spatial_references": [
                 {
@@ -144,6 +154,9 @@ class ArcPyProAdapter:
 
         if action == "add_xy_table":
             return self._add_xy_table(active_map, change_spec)
+
+        if action in PRO_GEOPROCESSING_ACTIONS:
+            return apply_geoprocessing(self, active_map, change_spec)
 
         if action == "export_layout":
             # plan_operations 的 LLM prompt 明講 export_layout 只需要 output_path，
@@ -217,37 +230,10 @@ class ArcPyProAdapter:
     def _resolve_add_layer_source(self, data_path: str) -> str:
         """把 add_layer 的 data_path 轉成 addDataFromPath() 吃得下的路徑。
 
-        .lyr/.lyrx/.shp 原樣回傳；.kml/.kmz 先用 KMLToLayer_conversion 轉成
-        .lyr（跟 arcpy_legacy_adapter.py 同一套邏輯）。⚠️ 這整條路徑在 Pro 上
-        還沒有真機驗證過，見上方模組層級的已知限制說明。
+        實作在 arcpy_pro_data_sources.resolve_add_layer_source()——原本這裡有一份
+        逐行重複的副本，兩份會各自漂移，改成單一實作。
         """
-        if not os.path.exists(data_path):
-            raise FileNotFoundError(f"add_layer 的 data_path 不存在：{data_path}")
-
-        extension = Path(data_path).suffix.lower()
-        if extension in _DIRECT_LAYER_EXTENSIONS or extension in _RAW_VECTOR_EXTENSIONS:
-            return data_path
-
-        if extension in _KML_EXTENSIONS:
-            out_dir = str(Path(data_path).parent / "_kml_converted")
-            if not os.path.exists(out_dir):
-                os.makedirs(out_dir)
-            name = Path(data_path).stem
-            self._arcpy.conversion.KMLToLayer(data_path, out_dir, name)
-            converted_lyr = str(Path(out_dir) / f"{name}.lyrx")
-            if not os.path.exists(converted_lyr):
-                raise FileNotFoundError(
-                    f"KML 轉換後找不到預期的 .lyrx 檔案（ArcGIS Pro 的 KMLToLayer "
-                    f"輸出 .lyrx Layer Package，不是 .lyr）：{converted_lyr}"
-                )
-            return converted_lyr
-
-        if _gdb_dir_name(data_path):
-            return data_path
-
-        raise ValueError(
-            f"add_layer 的 data_path 副檔名不支援（只接受 .lyr/.lyrx/.shp/.kml/.kmz/.gdb/.mdb/.accdb）：{data_path}"
-        )
+        return resolve_add_layer_source(self._arcpy, data_path)
 
     def _add_xy_table(self, active_map: Any, change_spec: dict[str, Any]) -> str:
         data_path = change_spec["data_path"]
