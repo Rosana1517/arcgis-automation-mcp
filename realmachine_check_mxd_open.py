@@ -10,10 +10,24 @@ ArcMap 的開發機上則是直接 collection error）。
     "C:\\Python27\\ArcGIS10.4\\python.exe" realmachine_check_mxd_open.py
 """
 import json
+import locale
 import os
 import sys
 
 import arcpy
+
+# ArcMap 10.3 的 arcpy 在中文 Windows 上回傳的圖層名稱是 cp950 位元組字串（str），
+# 不是 unicode。直接丟給 json.dumps(ensure_ascii=False) 會炸：
+#   UnicodeDecodeError: 'ascii' codec can't decode byte 0xa6
+# （實測於本機 ArcMap 10.3，圖層名含中文）。先解碼成 unicode 再序列化。
+_ENC = locale.getpreferredencoding() or "cp950"
+
+
+def _u(value):
+    """Python 2 的位元組字串解成 unicode；已是 unicode 或其他型別就原樣回傳。"""
+    if isinstance(value, bytes):
+        return value.decode(_ENC, "replace")
+    return value
 
 
 def _fixture_mxd():
@@ -36,14 +50,19 @@ def main():
     layers = []
     for df in data_frames:
         for layer in arcpy.mapping.ListLayers(mxd, "", df):
-            layers.append(layer.name)
+            layers.append(_u(layer.name))
 
-    print(json.dumps({
+    payload = json.dumps({
         "ok": True,
-        "data_frames": [d.name for d in data_frames],
+        "data_frames": [_u(d.name) for d in data_frames],
         "layers": layers,
-        "mxd_path": mxd_path,
-    }, ensure_ascii=False))
+        "mxd_path": _u(mxd_path),
+    }, ensure_ascii=False)
+    # 這支只會用 ArcMap 自帶的 Python 2.7 跑，payload 是 unicode。
+    # Windows console 的 codepage 未必是 UTF-8，明確編碼再寫出，
+    # 讓輸出無論被導向到檔案或管線都是穩定的 UTF-8。
+    sys.stdout.write(payload.encode("utf-8"))
+    sys.stdout.write("\n")
     return 0
 
 
