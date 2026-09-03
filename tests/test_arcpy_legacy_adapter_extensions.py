@@ -183,17 +183,46 @@ def test_set_label_with_empty_label_classes_returns_unsupported_options(tmp_path
     fake_mapping.ExportToPNG.assert_not_called()
 
 
-def test_ensure_project_path_creates_missing_mxd(tmp_path, monkeypatch):
-    """專案檔不存在時 read_state / propose_change / confirm_commit 前自動建空白 .mxd。"""
+def test_ensure_project_path_creates_missing_mxd(tmp_path):
+    """專案檔不存在時 read_state / propose_change / confirm_commit 前自動建空白 .mxd。
+
+    2026-09-03 在真實 ArcMap 10.3 上實測：arcpy.mapping.MapDocument("NEW") 不合法
+    （assert 只接受既存檔案路徑或 "CURRENT"，見 arcpy_adapter_utils.py 的
+    MissingSeedProjectError 說明），改成從種子檔案複製。這裡驗證的是複製行為，
+    不是呼叫 MapDocument("NEW")——那個舊斷言正是先前逃過真機驗證的錯誤實作。
+    """
     fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["roads"])
-    orig_exists = os.path.exists
-    monkeypatch.setattr("os.path.exists", lambda p: not p.endswith(".mxd"))
-    try:
-        adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
-        new_mxd = str(tmp_path / "new.mxd")
-        adapter.read_state(new_mxd)
-        calls = [c[0][0] for c in fake_mapping.MapDocument.call_args_list]
-        assert "NEW" in calls
-        fake_mapping.MapDocument.return_value.saveACopy.assert_called_once()
-    finally:
-        monkeypatch.setattr("os.path.exists", orig_exists)
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    new_mxd = str(tmp_path / "new.mxd")
+    assert not os.path.exists(new_mxd)
+
+    adapter.read_state(new_mxd)
+
+    assert os.path.isfile(new_mxd), "應該從種子檔案複製出一份新的 .mxd"
+    calls = [c[0][0] for c in fake_mapping.MapDocument.call_args_list]
+    assert "NEW" not in calls
+    assert new_mxd in calls
+    fake_mapping.MapDocument.return_value.saveACopy.assert_not_called()
+
+
+def test_ensure_project_path_creates_missing_parent_directory(tmp_path):
+    """父目錄也不存在時，自動建立空白專案要連父目錄一起建好。"""
+    fake_arcpy, _, *_ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    nested_mxd = str(tmp_path / "deep" / "nested" / "new.mxd")
+
+    adapter.read_state(nested_mxd)
+
+    assert os.path.isfile(nested_mxd)
+
+
+def test_ensure_project_path_raises_clear_error_without_seed_file(tmp_path, monkeypatch):
+    """種子檔案缺失時要報清楚的錯誤，不能讓使用者看到 MapDocument 的 AssertionError。"""
+    from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
+
+    monkeypatch.setenv("ARCGIS_BLANK_MXD_SEED", str(tmp_path / "does_not_exist.mxd"))
+    fake_arcpy, _, *_ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+
+    with pytest.raises(MissingSeedProjectError, match="File > New"):
+        adapter.read_state(str(tmp_path / "new.mxd"))

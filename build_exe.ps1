@@ -62,6 +62,21 @@ $allArcGisData = @(
   "--add-data", "src/arcgis_automation/llm_clients/gis_analyst_client.py;arcgis_automation/llm_clients"
 )
 
+# ⚠️ 2026-09-03 在真實 ArcMap 10.3 上實測發現 arcpy.mapping.MapDocument("NEW")
+# 不合法，「自動建立空白專案」改成從種子檔案複製（見 arcpy_adapter_utils.py 的
+# MissingSeedProjectError 說明）。這份種子檔案不能來自 ArcGIS 安裝目錄裡的官方
+# 範本（Esri EULA Article 4.2 禁止 distribute/unbundle Software 的元件），必須
+# 是打包者自己在自己的授權 ArcMap 上 File > New 存出來的，不會、也不該進版控，
+# 所以這裡用 Test-Path 檢查有沒有放，沒有就只警告、不擋整個打包流程——只有
+# 「專案檔不存在時自動建立空白」這一項功能會受影響，其他功能不需要這個檔案。
+$seedMxdPath = "src/arcgis_automation/adapters/assets/blank_seed.mxd"
+if (Test-Path $seedMxdPath) {
+  $allArcGisData += @("--add-data", "$seedMxdPath;arcgis_automation/adapters/assets")
+} else {
+  Write-Warning "找不到 $seedMxdPath——打包出的 exe 在專案檔不存在時無法自動建立空白 .mxd。"
+  Write-Warning "自己在授權的 ArcMap 裡 File > New 存一份空白地圖到這個路徑即可補上。"
+}
+
 $hiddenImports = @(
   "--hidden-import", "arcgis_automation.gui_presets",
   "--hidden-import", "arcgis_automation.engine_router",

@@ -33,3 +33,9 @@ _gui_screenshot.png
 
 # git commit -F 用的暫存訊息檔。
 .git_commit_msg.txt
+
+# 「自動建立空白專案」用的種子 .mxd（見 arcpy_adapter_utils.py 的
+# MissingSeedProjectError 說明）：每個人要自己在授權的 ArcMap 上
+# File > New 存一份，不進版控——不管是不是從 Esri 官方範本延伸出來的，
+# 乾脆整條路徑都排除，避免有人不小心把它加進 git。
+src/arcgis_automation/adapters/assets/
