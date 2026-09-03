@@ -39,3 +39,7 @@ _gui_screenshot.png
 # File > New 存一份，不進版控——不管是不是從 Esri 官方範本延伸出來的，
 # 乾脆整條路徑都排除，避免有人不小心把它加進 git。
 src/arcgis_automation/adapters/assets/
+
+# 同上，種子檔案也可能被放在 ARCGIS_BLANK_MXD_SEED 指到的自訂位置——
+# 2026-09-03 實際用法是直接放在專案根目錄，一併排除。
+/blank_seed.mxd
