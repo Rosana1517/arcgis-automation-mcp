@@ -13,6 +13,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
+
 _WORKER_SCRIPT = Path(__file__).resolve().parent.parent / "legacy_bridge_worker.py"
 _SRC_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -90,6 +92,12 @@ class ArcMapLegacyBridgeAdapter:
         # 只取最後一行——中間如果 arcpy 印了雜訊到 stdout，不會污染 JSON 解析。
         response = json.loads(output.splitlines()[-1])
         if not response["ok"]:
+            # MissingSeedProjectError 只從 worker 帶回最基本的 seed_path 欄位
+            # （見 legacy_bridge_worker.py 的說明：Python 2.7 + 中文路徑跨行程
+            # 序列化整段訊息不可靠），完整的指引文字在這一端用同一份
+            # build_missing_seed_message() 邏輯重新組出來，兩邊訊息保證一致。
+            if response["error_type"] == "MissingSeedProjectError":
+                raise MissingSeedProjectError(response["seed_path"])
             raise BridgeError(f"{response['error_type']}: {response['error_message']}")
         result: dict[str, Any] = response["result"]
         return result

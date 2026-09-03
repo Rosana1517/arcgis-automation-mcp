@@ -12,6 +12,7 @@ from unittest import mock
 
 import pytest
 
+from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
 from arcgis_automation.adapters.arcpy_legacy_bridge_adapter import (
     ArcMapLegacyBridgeAdapter,
     BridgeError,
@@ -110,6 +111,30 @@ def test_only_last_stdout_line_is_parsed_as_json_noise_before_it_is_ignored():
         result = adapter.read_state("C:\\proj\\a.mxd")
 
     assert result == {"layers": []}
+
+
+def test_missing_seed_project_error_is_reconstructed_with_full_guided_message():
+    """2026-09-03：worker 端只回傳 seed_path（Python 2.7 + 中文路徑跨行程序列化
+    整段訊息不可靠，見 legacy_bridge_worker.py 的說明），完整的分步驟指引要在
+    這一端用 build_missing_seed_message() 重新組出來，不能只是把 seed_path
+    原封不動當成錯誤訊息丟給呼叫端。"""
+    error_response = json.dumps({
+        "ok": False,
+        "error_type": "MissingSeedProjectError",
+        "seed_path": "C:\\proj\\assets\\blank_seed.mxd",
+    })
+    with mock.patch(
+        "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
+        return_value=_fake_completed(error_response),
+    ):
+        adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
+        with pytest.raises(MissingSeedProjectError) as exc_info:
+            adapter.read_state("C:\\proj\\a.mxd")
+
+    message = str(exc_info.value)
+    assert "File > New" in message
+    assert "C:\\proj\\assets\\blank_seed.mxd" in message
+    assert exc_info.value.seed_path == "C:\\proj\\assets\\blank_seed.mxd"
 
 
 def test_worker_env_sets_pythonpath_to_src_dir():

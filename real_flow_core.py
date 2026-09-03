@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 from arcgis_automation import composition_root, licensing
+from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
 from arcgis_automation.jobs_store import JobsStore
 from arcgis_automation.licensing import (
     MachineIdUnavailableError,
@@ -125,7 +126,16 @@ def run_flow(
     log(f"job_id: {job_id}")
 
     log("\n=== 3. read_state ===")
-    log(str(mcp_tools.read_state(job_id)))
+    try:
+        log(str(mcp_tools.read_state(job_id)))
+    except MissingSeedProjectError as exc:
+        # 指定的 .mxd 專案檔不存在，而且沒有種子檔案可以自動建立一份。這裡的
+        # 訊息本身就是完整的操作指引（見 arcpy_adapter_utils.py 的
+        # build_missing_seed_message），不能被步驟 5 那種通用的
+        # "[步驟 N 失敗，跳過]" 包裝蓋掉——那個包裝只印一行摘要，這個訊息是
+        # 三行分步驟指引，混在別的 log 裡使用者容易漏看。
+        log(f"[失敗] {exc}")
+        return FlowOutcome.FAILED
 
     log("\n=== 4. LLM 依需求規劃操作步驟（plan_operations）===")
     operations = intake.plan_operations(job_id, spec)

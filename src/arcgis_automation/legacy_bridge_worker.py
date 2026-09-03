@@ -16,6 +16,7 @@ import json
 import sys
 import traceback
 
+from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
 from arcgis_automation.adapters.arcpy_legacy_adapter import ArcMapLegacyAdapter
 
 
@@ -53,6 +54,19 @@ def main():
     try:
         result = _handle(request)
         print(json.dumps({"ok": True, "result": result}))
+    except MissingSeedProjectError as exc:
+        # ⚠️ 不走下面 _safe_repr(exc) 那條路：exc.seed_path 這個路徑本身可能含
+        # 中文（這個專案的資料夾名稱就是），repr() 會把它跟訊息文字一起轉成
+        # \xXX 逃逸序列的一長串亂碼，訊息可讀性直接歸零（不是崩潰，是變成
+        # 沒人看得懂的東西）。json.dumps 的預設 ensure_ascii=True 對 unicode
+        # 字串一樣安全，但只傳最基本的 seed_path 欄位，完整的中文指引訊息交給
+        # Python 3 那端的 arcpy_legacy_bridge_adapter.py 用同一份
+        # build_missing_seed_message() 邏輯重新組出來。
+        print(json.dumps({
+            "ok": False,
+            "error_type": "MissingSeedProjectError",
+            "seed_path": exc.seed_path,
+        }))
     except Exception as exc:
         try:
             tb = repr(traceback.format_exc())
