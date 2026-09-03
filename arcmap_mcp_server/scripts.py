@@ -29,11 +29,10 @@ from arcmap_mcp_server.script_templates import (
     build_raw_arcpy_code,  # noqa: F401 -- 同上
 )
 
-# ⚠️ 這幾個模板一律用 string.Template（${name}）而不是 %-formatting。
-# 模板內容是 Python 2 腳本，裡面本來就有大量 "...%s" % value 的字串格式化，
-# 用 %-formatting 組裝時外層會把那些 %s 當成自己的佔位符，實測讓
-# build_propose_change_code 與 build_confirm_commit_code 每次呼叫都丟
-# TypeError: not enough arguments for format string。模板內容不含 $，用 Template 沒這問題。
+# ⚠️ 這幾個模板一律用 string.Template（${name}）而不是 %-formatting：模板內容是
+# Python 2 腳本，裡面本來就有大量 "...%s" % value，用 %-formatting 組裝時外層會把
+# 那些 %s 當成自己的佔位符，實測讓 build_propose_change_code 與
+# build_confirm_commit_code 每次呼叫都丟 TypeError。模板不含 $，Template 沒這問題。
 
 # ── ping / health ────────────────────────────────────────────────────────────
 
@@ -109,9 +108,9 @@ def build_propose_change_code(change_spec: dict, preview_path: str) -> str:
         buffer             input_layer, output_path, distance
         clip               input_features, clip_features, output_path
         intersection       input_features, join_features, output_path
-        add_north_arrow    layout（可省略）, params.style/x/y/width/height
-        add_scale_bar      layout（可省略）, params.unit/style/x/y/width/height
-        set_legend         layout（可省略）, params.x/y/width/height
+        set_north_arrow    params.x/y/width/height, 可選 element_name
+        set_scale_bar      同上；set_legend 同上另可 params.title
+        ⚠️ 這三個只能改版面裡【已存在】的元素，ArcMap 的 arcpy 無法新增
     """
     action = change_spec.get("action")
 
@@ -119,8 +118,8 @@ def build_propose_change_code(change_spec: dict, preview_path: str) -> str:
         "buffer": _build_buffer_code(change_spec),
         "clip": _build_clip_code(change_spec),
         "intersection": _build_intersection_code(change_spec),
-        "add_north_arrow": _build_north_arrow_code(change_spec),
-        "add_scale_bar": _build_scale_bar_code(change_spec),
+        "set_north_arrow": _build_north_arrow_code(change_spec),
+        "set_scale_bar": _build_scale_bar_code(change_spec),
         "set_legend": _build_legend_code(change_spec),
     }
     gp_body = gp_action_codes.get(action, "")
@@ -216,8 +215,8 @@ def build_confirm_commit_code(change_spec: dict) -> str:
         "buffer": _build_buffer_code(change_spec, commit=True),
         "clip": _build_clip_code(change_spec, commit=True),
         "intersection": _build_intersection_code(change_spec, commit=True),
-        "add_north_arrow": _build_north_arrow_code(change_spec, commit=True),
-        "add_scale_bar": _build_scale_bar_code(change_spec, commit=True),
+        "set_north_arrow": _build_north_arrow_code(change_spec, commit=True),
+        "set_scale_bar": _build_scale_bar_code(change_spec, commit=True),
         "set_legend": _build_legend_code(change_spec, commit=True),
     }
     gp_body = gp_action_codes.get(change_spec.get("action"), "")

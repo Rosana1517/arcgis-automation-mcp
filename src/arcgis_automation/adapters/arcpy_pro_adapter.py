@@ -27,7 +27,7 @@ from arcgis_automation.adapters.arcpy_pro_geoprocessing import (
 
 # ⚠️ 這份清單會透過 read_state() 回報給 plan_operations 的 LLM prompt，
 # 讓它只規劃本機引擎真的做得到的 action——Pro 沒有 arcpy.mapping 的版面元素
-# API（set_legend / add_north_arrow / add_scale_bar），那三個只有 Legacy 有。
+# API（set_legend / set_north_arrow / set_scale_bar），那三個只有 Legacy 有。
 _SUPPORTED_ACTIONS = frozenset(
     {"add_layer", "add_xy_table", "set_symbology", "set_label", "export_layout",
      "calibrate_raster", "definition_query"}

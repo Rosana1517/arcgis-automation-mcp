@@ -149,90 +149,138 @@ def test_unknown_action_raises_unsupported_action_error(tmp_path):
         )
 
 
-def test_add_north_arrow_calls_add_element(tmp_path):
-    """add_north_arrow action 應呼叫 arcpy.mapping.AddElement 加入指北針。"""
-    fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["roads"])
-    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
-    layout_mock = mock.Mock()
-    layout_mock.name = "Layout 1"
-    fake_mapping.ListLayouts.return_value = [layout_mock]
-    north_arrow_mock = mock.Mock()
-    north_arrow_mock.style = "Simple Arrow"
-
-    result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
-        {"action": "add_north_arrow", "layout": "Layout 1", "params": {"style": "Simple Arrow"}},
-        str(tmp_path / "p.png"),
-    )
-
-    fake_mapping.AddElement.assert_called_once()
-    add_el_call = fake_mapping.AddElement.call_args
-    assert add_el_call[0][1] == "NORTH_ARROW"
-    assert result["success"] is True
-    assert "north arrow" in result["diff_summary"].lower()
+# ── 版面元素 ────────────────────────────────────────────────────────────────
+#
+# 2026-09-03 在本機 ArcMap 10.3 實測後重寫。舊測試斷言的是
+# arcpy.mapping.AddElement 與 ListLayouts，但那兩個函式在 ArcMap 的 arcpy
+# 裡【不存在】——mock.Mock() 會自動生出被存取的屬性，所以舊測試全綠，真機必炸。
+# 現在的語意是「修改 .mxd 版面裡已經存在的元素」，屬性名稱也改成 ArcMap 的
+# elementPositionX / elementWidth（不是 Pro 的 positionX / width）。
 
 
-def test_add_scale_bar_calls_add_element(tmp_path):
-    """add_scale_bar action 應呼叫 arcpy.mapping.AddElement 加入比例尺。"""
-    fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["roads"])
-    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
-    layout_mock = mock.Mock()
-    layout_mock.name = "Layout 1"
-    fake_mapping.ListLayouts.return_value = [layout_mock]
-
-    result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
-        {"action": "add_scale_bar", "layout": "Layout 1", "params": {"unit": "KILOMETERS"}},
-        str(tmp_path / "p.png"),
-    )
-
-    fake_mapping.AddElement.assert_called_once()
-    add_el_call = fake_mapping.AddElement.call_args
-    assert add_el_call[0][1] == "SCALE_BAR"
-    assert result["success"] is True
+def _layout_element(name):
+    element = mock.Mock()
+    element.name = name
+    return element
 
 
 def test_set_legend_repositions_existing_legend(tmp_path):
-    """set_legend action 應能移動現有圖例的位置。"""
     fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["roads"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
-    layout_mock = mock.Mock()
-    layout_mock.name = "Layout 1"
-    legend_mock = mock.Mock()
-    legend_mock.positionX = 0.0
-    legend_mock.positionY = 0.0
-    legend_mock.width = 1.0
-    legend_mock.height = 1.0
-    layout_mock.elements = [legend_mock]
-    fake_mapping.ListLayouts.return_value = [layout_mock]
-    fake_mapping.ListLayoutElements.return_value = [legend_mock]
+    legend = _layout_element("Legend")
+    fake_mapping.ListLayoutElements.return_value = [legend]
 
     result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
-        {"action": "set_legend", "layout": "Layout 1", "params": {"x": 0.1, "y": 0.5}},
+        r"C:\proj\a.mxd",
+        {"action": "set_legend", "params": {"x": 0.1, "y": 0.5, "title": "圖例"}},
         str(tmp_path / "p.png"),
     )
 
-    assert legend_mock.positionX == 0.1
-    assert legend_mock.positionY == 0.5
+    assert fake_mapping.ListLayoutElements.call_args[0][1] == "LEGEND_ELEMENT"
+    assert legend.elementPositionX == 0.1
+    assert legend.elementPositionY == 0.5
+    assert legend.title == "圖例"
     assert result["success"] is True
 
 
-def test_set_legend_no_legend_returns_unsupported_options(tmp_path):
-    """layout 中沒有圖例時 set_legend 應回報 unsupported_options。"""
+def test_set_legend_never_calls_the_nonexistent_arcmap_apis(tmp_path):
+    """ArcMap 的 arcpy 沒有 ListLayouts／AddElement，碰了就是真機 AttributeError。"""
     fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["roads"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
-    layout_mock = mock.Mock()
-    layout_mock.name = "Layout 1"
-    layout_mock.elements = []
-    fake_mapping.ListLayouts.return_value = [layout_mock]
+    fake_mapping.ListLayoutElements.return_value = [_layout_element("Legend")]
+
+    adapter.propose_change(
+        r"C:\proj\a.mxd",
+        {"action": "set_legend", "params": {"x": 0.1}},
+        str(tmp_path / "p.png"),
+    )
+
+    fake_mapping.ListLayouts.assert_not_called()
+    fake_mapping.AddElement.assert_not_called()
+
+
+def test_set_legend_no_legend_returns_unsupported_options(tmp_path):
+    fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
     fake_mapping.ListLayoutElements.return_value = []
 
     result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
-        {"action": "set_legend", "layout": "Layout 1", "params": {"x": 0.1}},
+        r"C:\proj\a.mxd",
+        {"action": "set_legend", "params": {"x": 0.1}},
         str(tmp_path / "p.png"),
     )
 
     assert result["success"] is False
-    assert "no_legend_found" in result["unsupported_options"]
+    assert "legend_not_found_in_layout" in result["unsupported_options"]
+
+
+@pytest.mark.parametrize(
+    "action,element_name",
+    [("set_north_arrow", "North Arrow 1"), ("set_scale_bar", "Scale Bar 1")],
+)
+def test_mapsurround_actions_match_by_keyword(tmp_path, action, element_name):
+    """沒給 element_name 時靠名稱關鍵字挑出指北針／比例尺。"""
+    fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    target = _layout_element(element_name)
+    fake_mapping.ListLayoutElements.return_value = [_layout_element("其他"), target]
+
+    result = adapter.propose_change(
+        r"C:\proj\a.mxd",
+        {"action": action, "params": {"x": 2.5, "width": 1.5}},
+        str(tmp_path / "p.png"),
+    )
+
+    assert fake_mapping.ListLayoutElements.call_args[0][1] == "MAPSURROUND_ELEMENT"
+    assert target.elementPositionX == 2.5
+    assert target.elementWidth == 1.5
+    assert result["success"] is True
+
+
+def test_mapsurround_action_honours_explicit_element_name(tmp_path):
+    fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    wanted = _layout_element("我的指北針")
+    decoy = _layout_element("North Arrow 1")
+    fake_mapping.ListLayoutElements.return_value = [decoy, wanted]
+
+    adapter.propose_change(
+        r"C:\proj\a.mxd",
+        {"action": "set_north_arrow", "element_name": "我的指北針", "params": {"y": 9.0}},
+        str(tmp_path / "p.png"),
+    )
+
+    assert wanted.elementPositionY == 9.0
+    assert not hasattr(decoy, "_mock_children") or "elementPositionY" not in decoy.__dict__
+
+
+def test_mapsurround_missing_element_reports_available_names(tmp_path):
+    """找不到時要一併回報版面裡有哪些元素，使用者才知道 element_name 該填什麼。"""
+    fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    fake_mapping.ListLayoutElements.return_value = [_layout_element("Data Frame")]
+
+    result = adapter.propose_change(
+        r"C:\proj\a.mxd",
+        {"action": "set_scale_bar", "params": {"x": 1.0}},
+        str(tmp_path / "p.png"),
+    )
+
+    assert result["success"] is False
+    assert "set_scale_bar_not_found_in_layout" in result["unsupported_options"]
+    assert any("Data Frame" in opt for opt in result["unsupported_options"])
+
+
+def test_unknown_layout_param_is_reported_not_silently_ignored(tmp_path):
+    fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    fake_mapping.ListLayoutElements.return_value = [_layout_element("Legend")]
+
+    result = adapter.propose_change(
+        r"C:\proj\a.mxd",
+        {"action": "set_legend", "params": {"style": "Simple Arrow"}},
+        str(tmp_path / "p.png"),
+    )
+
+    assert result["success"] is False
+    assert "style" in result["unsupported_options"]

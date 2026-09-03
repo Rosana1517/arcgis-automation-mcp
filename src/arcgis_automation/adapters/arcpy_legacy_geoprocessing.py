@@ -136,96 +136,114 @@ def _find_layer_path(self, layer_name, df):
     return layers[0].dataSource
 
 
+
+
+# ── 版面元素 ────────────────────────────────────────────────────────────────
+#
+# ⚠️ 2026-09-03 在本機 ArcMap 10.3 實測後重寫。原本的實作有三個錯誤，全部是
+# 把 ArcGIS Pro（arcpy.mp）的觀念套到 ArcMap（arcpy.mapping）上：
+#
+#   1. arcpy.mapping.ListLayouts 不存在。「多個 layout」是 Pro 的概念，
+#      一份 .mxd 只有唯一一個 page layout，所以沒有 layout 名稱要選。
+#   2. arcpy.mapping.AddElement 不存在。ArcMap 的 arcpy【無法新增版面元素】，
+#      只能列出並修改 .mxd 裡已經存在的，所以動作從 add_* 改名為 set_*。
+#   3. 位置與尺寸屬性是 elementPositionX / elementPositionY / elementWidth /
+#      elementHeight，不是 Pro 的 positionX / positionY / width / height。
+#
+# 合法的 element_type 只有六種（實測 ListLayoutElements 的錯誤訊息）：
+#   MAPSURROUND_ELEMENT / GRAPHIC_ELEMENT / LEGEND_ELEMENT /
+#   TEXT_ELEMENT / PICTURE_ELEMENT / DATAFRAME_ELEMENT
+# 沒有 NORTH_ARROW_ELEMENT 或 SCALE_BAR_ELEMENT——指北針與比例尺都是
+# MAPSURROUND_ELEMENT，只能靠元素的 name 分辨。
+
+# params 的鍵 -> ArcMap 的實際屬性名
+_ELEMENT_POSITION_ATTRS = {
+    "x": "elementPositionX",
+    "y": "elementPositionY",
+    "width": "elementWidth",
+    "height": "elementHeight",
+}
+
+# 沒給 element_name 時，用這些關鍵字去比對元素名稱來猜是哪一個 mapsurround
+_MAPSURROUND_KEYWORDS = {
+    "set_north_arrow": ("north", "arrow", "指北", "方位"),
+    "set_scale_bar": ("scale", "比例"),
+}
+
+_MAPSURROUND_LABELS = {
+    "set_north_arrow": "指北針",
+    "set_scale_bar": "比例尺",
+}
+
+
 def _apply_layout_element(self, mxd, df, change_spec):
-    """處理 layout 元素操作：set_legend / add_north_arrow / add_scale_bar。"""
+    """調整 .mxd 版面中【已經存在】的元素：set_legend / set_north_arrow / set_scale_bar。"""
     action = change_spec["action"]
-    layout = change_spec.get("layout")
-    if layout is None:
-        layouts = self._arcpy.mapping.ListLayouts(mxd)
-        if not layouts:
-            raise ValueError("找不到 layout（請先在地圖中加入版面配置）")
-        layout_obj = layouts[0]
-    else:
-        matched = [lo for lo in self._arcpy.mapping.ListLayouts(mxd) if lo.name == layout]
-        if not matched:
-            from arcgis_automation.adapters.arcpy_legacy_adapter import LayerNotFoundError
-            raise LayerNotFoundError("找不到 layout：%s" % layout)
-        layout_obj = matched[0]
-
     if action == "set_legend":
-        return _set_legend(self, mxd, df, layout_obj, change_spec)
-    if action == "add_north_arrow":
-        return _add_north_arrow(self, layout_obj, change_spec)
-    if action == "add_scale_bar":
-        return _add_scale_bar(self, layout_obj, change_spec)
+        return _set_legend(self, mxd, change_spec)
+    return _set_mapsurround(self, mxd, change_spec)
 
 
-def _set_legend(self, mxd, df, layout_obj, change_spec):
-    """調整圖例：更新圖例位置、尺寸或替換特定圖層的圖例項目。"""
-    params = change_spec.get("params", {})
-    legend = None
-    for el in layout_obj.elements:
-        if hasattr(el, "mapSeries") or el.elementType == "LEGEND_ELEMENT":
-            legend = el
-            break
-    if legend is None:
-        # 嘗試用 arcpy.mapping 新增圖例
-        try:
-            legend = self._arcpy.mapping.ListLayoutElements(mxd, "LEGEND_ELEMENT")[0]
-        except IndexError:
-            return {"summary": "", "unsupported_options": ["no_legend_found"]}
+def _apply_element_params(element, params, summary_label):
+    """把 params 套到版面元素上，未知的鍵回報成 unsupported_options。"""
+    applied = {}
+    unsupported = []
     for key, value in params.items():
-        if key == "x":
-            legend.positionX = value
-        elif key == "y":
-            legend.positionY = value
-        elif key == "width":
-            legend.width = value
-        elif key == "height":
-            legend.height = value
-        elif key == "legend_items":
-            pass
+        attr = _ELEMENT_POSITION_ATTRS.get(key)
+        if attr is not None:
+            setattr(element, attr, value)
+            applied[key] = value
+        elif key == "title" and hasattr(element, "title"):
+            element.title = value
+            applied[key] = value
+        else:
+            unsupported.append(key)
     return {
-        "summary": "set_legend on layout '%s': %s" % (change_spec.get("layout", "default"), params),
-        "unsupported_options": [],
+        "summary": "%s on '%s': %s" % (summary_label, element.name, applied),
+        "unsupported_options": sorted(unsupported),
     }
 
 
-def _add_north_arrow(self, layout_obj, change_spec):
-    """在版面中新增指北針。"""
-    params = change_spec.get("params", {})
-    arrow_name = params.get("style", "Simple Arrow")
-    x = params.get("x", 0.5)
-    y = params.get("y", 0.5)
-    width = params.get("width", 1.0)
-    height = params.get("height", 1.0)
-    try:
-        north_arrow = self._arcpy.mapping.AddElement(layout_obj, "NORTH_ARROW", x, y, width, height)
-        north_arrow.style = arrow_name
+def _set_legend(self, mxd, change_spec):
+    """調整既有圖例的位置、尺寸或標題。"""
+    element_name = change_spec.get("element_name")
+    legends = self._arcpy.mapping.ListLayoutElements(mxd, "LEGEND_ELEMENT")
+    if element_name is not None:
+        legends = [el for el in legends if el.name == element_name]
+    if not legends:
         return {
-            "summary": "added north arrow (style=%s) to layout" % arrow_name,
-            "unsupported_options": [],
+            "summary": "",
+            # ArcMap 無法用 arcpy 新增圖例，只能請使用者先在 .mxd 版面裡放好
+            "unsupported_options": ["legend_not_found_in_layout"],
         }
-    except (AttributeError, TypeError):
-        return {"summary": "", "unsupported_options": ["north_arrow_not_supported_in_this_arcmap_version"]}
+    return _apply_element_params(legends[0], change_spec.get("params", {}), "set_legend")
 
 
-def _add_scale_bar(self, layout_obj, change_spec):
-    """在版面中新增比例尺。"""
-    params = change_spec.get("params", {})
-    unit = params.get("unit", "MILES")
-    style = params.get("style", "Line")
-    x = params.get("x", 0.5)
-    y = params.get("y", 0.1)
-    width = params.get("width", 3.0)
-    height = params.get("height", 0.5)
-    try:
-        scale_bar = self._arcpy.mapping.AddElement(layout_obj, "SCALE_BAR", x, y, width, height)
-        scale_bar.style = style
-        scale_bar.units = unit
+def _set_mapsurround(self, mxd, change_spec):
+    """調整既有的指北針或比例尺（兩者在 ArcMap 都是 MAPSURROUND_ELEMENT）。"""
+    action = change_spec["action"]
+    label = _MAPSURROUND_LABELS[action]
+    element_name = change_spec.get("element_name")
+    elements = self._arcpy.mapping.ListLayoutElements(mxd, "MAPSURROUND_ELEMENT")
+
+    if element_name is not None:
+        matched = [el for el in elements if el.name == element_name]
+    else:
+        keywords = _MAPSURROUND_KEYWORDS[action]
+        matched = [
+            el for el in elements
+            if any(kw in (el.name or "").lower() for kw in keywords)
+        ]
+
+    if not matched:
+        # 把版面裡實際有哪些元素一起回報，使用者才知道 element_name 該填什麼，
+        # 而不是只看到一句「找不到」。
+        available = [el.name for el in elements]
         return {
-            "summary": "added scale bar (style=%s, unit=%s) to layout" % (style, unit),
-            "unsupported_options": [],
+            "summary": "",
+            "unsupported_options": [
+                "%s_not_found_in_layout" % action,
+                "available_mapsurround_elements=%s" % (available,),
+            ],
         }
-    except (AttributeError, TypeError):
-        return {"summary": "", "unsupported_options": ["scale_bar_not_supported_in_this_arcmap_version"]}
+    return _apply_element_params(matched[0], change_spec.get("params", {}), label)

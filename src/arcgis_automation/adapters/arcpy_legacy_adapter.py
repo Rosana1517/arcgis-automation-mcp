@@ -49,7 +49,7 @@ _SUPPORTED_ACTIONS = frozenset(
     ["add_layer", "add_xy_table", "set_symbology", "set_label", "export_layout",
      "calibrate_raster", "definition_query", "buffer", "clip", "intersection",
      "polygon_to_point", "kml_export",
-     "set_legend", "add_north_arrow", "add_scale_bar"]
+     "set_legend", "set_north_arrow", "set_scale_bar"]
 )
 
 _EXPORT_FUNCS_BY_EXTENSION = {
@@ -231,7 +231,7 @@ class ArcMapLegacyAdapter(object):
             getattr(self._arcpy.mapping, export_func_name)(mxd, output_path)
             return {"summary": "exported layout to %s" % output_path, "unsupported_options": []}
 
-        if action in ("set_legend", "add_north_arrow", "add_scale_bar"):
+        if action in ("set_legend", "set_north_arrow", "set_scale_bar"):
             return _apply_layout_element(self, mxd, df, change_spec)
 
         layer_name = change_spec["layer"]

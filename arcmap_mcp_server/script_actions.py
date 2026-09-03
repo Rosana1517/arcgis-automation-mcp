@@ -99,84 +99,85 @@ def _build_intersection_code(change_spec: dict, commit: bool = False) -> str:
     )
 
 
-# 三個版面元素 action 共用的 layout 解析程式碼，避免三份各寫一次又各自漂移。
-_RESOLVE_LAYOUT = """
-            layout_name = change_spec.get("layout")
-            params = change_spec.get("params", {})
-            layouts = arcpy.mapping.ListLayouts(mxd)
-            if not layouts:
-                raise ValueError("找不到 layout（請先在地圖中加入版面配置）")
-            if layout_name is None:
-                layout_obj = layouts[0]
-            else:
-                layout_obj = None
-                for lo in layouts:
-                    if lo.name == layout_name:
-                        layout_obj = lo
-                        break
-            if layout_obj is None:
-                raise ValueError("找不到 layout：%s" % layout_name)
-"""
+# ── 版面元素 ────────────────────────────────────────────────────────────────
+#
+# ⚠️ 2026-09-03 在本機 ArcMap 10.3 實測後重寫。原本產生的腳本用了兩個
+# arcpy.mapping 根本沒有的函式（ListLayouts、AddElement）與 Pro 的屬性名稱，
+# 在真機上必然 AttributeError。詳見
+# src/arcgis_automation/adapters/arcpy_legacy_geoprocessing.py 的同段說明。
+#
+# 重點：ArcMap 的 arcpy【無法新增版面元素】，只能修改 .mxd 裡已經存在的，
+# 所以動作名稱從 add_* 改成 set_*。指北針與比例尺都是 MAPSURROUND_ELEMENT，
+# 靠元素的 name 分辨。
 
+# params 的鍵 -> ArcMap 的實際屬性名（不是 Pro 的 positionX / width）
+_ELEMENT_ATTRS = {
+    "x": "elementPositionX",
+    "y": "elementPositionY",
+    "width": "elementWidth",
+    "height": "elementHeight",
+}
 
-def _build_north_arrow_code(change_spec: dict, commit: bool = False) -> str:
-    return _block(
-        """
-        elif action == "add_north_arrow":
-        """
-        + _RESOLVE_LAYOUT
-        + """
-            x = params.get("x", 0.5)
-            y = params.get("y", 0.5)
-            width = params.get("width", 1.0)
-            height = params.get("height", 1.0)
-            arcpy.mapping.AddElement(layout_obj, "NORTH_ARROW", x, y, width, height)
-        """,
-        commit,
-        'summary_parts.append("added north arrow to layout \'%s\'" % layout_obj.name)',
-    )
-
-
-def _build_scale_bar_code(change_spec: dict, commit: bool = False) -> str:
-    return _block(
-        """
-        elif action == "add_scale_bar":
-        """
-        + _RESOLVE_LAYOUT
-        + """
-            x = params.get("x", 0.5)
-            y = params.get("y", 0.1)
-            width = params.get("width", 3.0)
-            height = params.get("height", 0.5)
-            arcpy.mapping.AddElement(layout_obj, "SCALE_BAR", x, y, width, height)
-        """,
-        commit,
-        'summary_parts.append("added scale bar to layout \'%s\'" % layout_obj.name)',
-    )
+_APPLY_PARAMS = """
+            for _key, _value in params.items():
+                _attr = %(attrs)r.get(_key)
+                if _attr is not None:
+                    setattr(_element, _attr, _value)
+                elif _key == "title" and hasattr(_element, "title"):
+                    _element.title = _value
+                else:
+                    unsupported.append(_key)
+""" % {"attrs": _ELEMENT_ATTRS}
 
 
 def _build_legend_code(change_spec: dict, commit: bool = False) -> str:
     return _block(
         """
         elif action == "set_legend":
-        """
-        + _RESOLVE_LAYOUT
-        + """
-            legends = arcpy.mapping.ListLayoutElements(mxd, "LEGEND_ELEMENT")
-            if not legends:
-                unsupported.append("no_legend_found")
+            params = change_spec.get("params", {})
+            element_name = change_spec.get("element_name")
+            _found = arcpy.mapping.ListLayoutElements(mxd, "LEGEND_ELEMENT")
+            if element_name is not None:
+                _found = [e for e in _found if e.name == element_name]
+            if not _found:
+                unsupported.append("legend_not_found_in_layout")
             else:
-                legend = legends[0]
-                for key, value in params.items():
-                    if key == "x":
-                        legend.positionX = value
-                    elif key == "y":
-                        legend.positionY = value
-                    elif key == "width":
-                        legend.width = value
-                    elif key == "height":
-                        legend.height = value
-        """,
+                _element = _found[0]
+        """
+        + _APPLY_PARAMS,
         commit,
-        'summary_parts.append("set_legend on layout \'%s\'" % layout_obj.name)',
     )
+
+
+def _mapsurround_code(action: str, keywords: tuple, commit: bool) -> str:
+    return _block(
+        """
+        elif action == "%(action)s":
+            params = change_spec.get("params", {})
+            element_name = change_spec.get("element_name")
+            _all = arcpy.mapping.ListLayoutElements(mxd, "MAPSURROUND_ELEMENT")
+            if element_name is not None:
+                _found = [e for e in _all if e.name == element_name]
+            else:
+                _found = [e for e in _all
+                          if any(k in (e.name or "").lower() for k in %(keywords)r)]
+            if not _found:
+                unsupported.append("%(action)s_not_found_in_layout")
+                unsupported.append(
+                    "available_mapsurround_elements=%%s" %% ([e.name for e in _all],))
+            else:
+                _element = _found[0]
+        """ % {"action": action, "keywords": keywords}
+        + _APPLY_PARAMS,
+        commit,
+    )
+
+
+def _build_north_arrow_code(change_spec: dict, commit: bool = False) -> str:
+    return _mapsurround_code(
+        "set_north_arrow", ("north", "arrow", "\u6307\u5317", "\u65b9\u4f4d"), commit)
+
+
+def _build_scale_bar_code(change_spec: dict, commit: bool = False) -> str:
+    return _mapsurround_code(
+        "set_scale_bar", ("scale", "\u6bd4\u4f8b"), commit)

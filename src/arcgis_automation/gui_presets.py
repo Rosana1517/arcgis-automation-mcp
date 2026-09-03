@@ -97,14 +97,17 @@ TASKS = [
     },
     {
         "id": "layout_elements",
-        "label": "版面配置元素操作",
+        "label": "調整版面元素位置",
         "icon": "⚶",
-        "desc": "在版面中加入指北針、比例尺，或調整圖例位置",
+        # ⚠️ 措辭不能寫成「加入」：2026-09-03 在真實 ArcMap 10.3 上驗證，
+        # arcpy.mapping 沒有 AddElement，ArcMap 的 arcpy 無法新增版面元素，
+        # 只能調整 .mxd 裡已經放好的。寫成「加入」會誘導 LLM 規劃出必定失敗的步驟。
+        "desc": "移動或縮放 .mxd 版面中已存在的指北針、比例尺、圖例（無法新增）",
         "needs_project": True,
         "needs_image": False,
         "needs_sources": False,
         "example_image": "",
-        "example_text": "請在目前的版面中加入指北針（Simple Arrow 樣式，位置 x=0.9, y=0.9）和比例尺（KILOMETERS 單位，位置 x=0.5, y=0.05）。如果已有圖例，請將其移到 x=0.1, y=0.5。",
+        "example_text": "請把版面中現有的指北針移到 x=7.5, y=9.5，比例尺移到 x=1.0, y=0.5，圖例移到 x=0.5, y=4.0 並把寬度設為 2.0。（這些元素需已存在於 .mxd 版面中）",
     },
     {
         "id": "demo",

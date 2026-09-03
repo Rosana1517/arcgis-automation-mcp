@@ -74,7 +74,7 @@ _GIS_ANALYST_PLAN_PROMPT = (
 _GIS_ANALYST_TRANSLATE_PROMPT = (
     "你是 GIS Analyst。使用者會對現有的地圖提出續改指令，"
     "你會拿到目前專案狀態（JSON）與續改需求，把指令轉成可直接執行的 change_spec JSON。"
-    "每個 change_spec 的 action 欄位必須是：set_symbology / set_label / add_layer / add_xy_table / calibrate_raster / export_layout / definition_query / buffer / clip / intersection / set_legend / add_north_arrow / add_scale_bar。"
+    "每個 change_spec 的 action 欄位必須是：set_symbology / set_label / add_layer / add_xy_table / calibrate_raster / export_layout / definition_query / buffer / clip / intersection / polygon_to_point / kml_export / set_legend / set_north_arrow / set_scale_bar。"
     "\n\n續改時的專業注意事項："
     "\n- 確保續改的圖層名稱確實存在於目前狀態中，不要操作不存在的圖層。"
     "\n- 若使用者提到配色，優先使用 ColorBrewer 系列，避開紅綠色搭配。"

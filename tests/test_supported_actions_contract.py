@@ -41,7 +41,7 @@ def test_prompt_tells_the_model_to_use_supported_actions_from_state():
 def test_pro_is_a_subset_of_legacy_except_nothing_unexpected():
     """Pro 少掉的只該是 arcpy.mapping 專屬的版面元素 action。"""
     assert LEGACY_ACTIONS - PRO_ACTIONS == {
-        "set_legend", "add_north_arrow", "add_scale_bar",
+        "set_legend", "set_north_arrow", "set_scale_bar",
     }
     assert PRO_ACTIONS - LEGACY_ACTIONS == set()
 
