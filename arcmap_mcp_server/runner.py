@@ -69,8 +69,9 @@ import os, sys, json, io, traceback
 payload_path = sys.argv[1]
 result_path = sys.argv[2]
 
-payload = json.loads(open(payload_path, 'r', encoding='utf-8').read())
-code = payload['code']
+payload = json.loads(io.open(payload_path, 'r', encoding='utf-8').read())
+# inject unicode_literals so \uXXXX literals (non-ASCII paths) decode as unicode
+code = u"from __future__ import unicode_literals\n" + payload['code']
 
 stdout_buf = io.StringIO()
 stderr_buf = io.StringIO()
@@ -95,9 +96,10 @@ try:
     exec(compile(code, namespace['__file__'], 'exec'), namespace, namespace)
 except Exception as exc:  # noqa
     status = 'error'
+    # format exc via unicode; builtin str() breaks on Py2.7 unicode error messages
     error = {
         'type': exc.__class__.__name__,
-        'message': str(exc),
+        'message': u"%s" % exc,
         'traceback': traceback.format_exc(),
     }
 
@@ -110,10 +112,10 @@ result = {
 }
 
 out_dir = os.path.dirname(result_path)
-if out_dir:
-    os.makedirs(out_dir, exist_ok=True)
-with open(result_path, 'w', encoding='utf-8') as f:
-    f.write(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+if out_dir and not os.path.isdir(out_dir):
+    os.makedirs(out_dir)
+with open(result_path, 'wb') as f:
+    f.write(json.dumps(result, ensure_ascii=False, indent=2, default=str).encode('utf-8'))
 sys.exit(0 if status == 'success' else 1)
 """
 

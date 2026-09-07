@@ -118,15 +118,21 @@ _ELEMENT_ATTRS = {
     "height": "elementHeight",
 }
 
+# ⚠️ 一定要包在 if _found: 內。_block() dedent 後這段會落在 if/else 外層、無條件
+# 執行；元素找不到時 _element 從沒被定義（只在 else 分支賦值），只要 params 非空就
+# 會炸 NameError: name '_element' is not defined（2026-09-07 真機實證，blank_seed
+# 版面沒有 legend/north_arrow/scale_bar）。加 if _found: 讓找不到時乾淨跳過、只留
+# 先前 append 的 *_not_found_in_layout，回報 success=False，跟主線 Adapter 行為一致。
 _APPLY_PARAMS = """
-            for _key, _value in params.items():
-                _attr = %(attrs)r.get(_key)
-                if _attr is not None:
-                    setattr(_element, _attr, _value)
-                elif _key == "title" and hasattr(_element, "title"):
-                    _element.title = _value
-                else:
-                    unsupported.append(_key)
+            if _found:
+                for _key, _value in params.items():
+                    _attr = %(attrs)r.get(_key)
+                    if _attr is not None:
+                        setattr(_element, _attr, _value)
+                    elif _key == "title" and hasattr(_element, "title"):
+                        _element.title = _value
+                    else:
+                        unsupported.append(_key)
 """ % {"attrs": _ELEMENT_ATTRS}
 
 

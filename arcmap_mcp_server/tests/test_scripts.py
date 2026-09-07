@@ -26,11 +26,28 @@ def test_build_detect_arcmap_python_code_returns_version_info():
     assert "has_mapping" in code
 
 
+def test_layout_action_code_guards_param_apply_when_element_not_found():
+    """版面元素找不到（params 非空）時不得 NameError: name '_element' is not defined
+    ——套 params 前要有 if _found: 守衛。2026-09-07 真機實證：blank_seed 版面沒有
+    legend/北針/比例尺，原本無條件跑 setattr(_element,...) 會炸。"""
+    for action in ("set_legend", "set_north_arrow", "set_scale_bar"):
+        spec = {"action": action, "_mxd_path": r"C:\x.mxd", "params": {"x": 5}}
+        code = scripts.build_propose_change_code(spec, r"C:\p.png")
+        compile(code, "<layout>", "exec")
+        assert "if _found:" in code
+
+
 def test_build_read_state_code_embeds_project_path():
+    import json
+
     project_path = r"C:\proj\大寮.mxd"
     code = scripts.build_read_state_code(project_path)
-    assert "大寮.mxd" in code
+    # 中文路徑以 ensure_ascii 的 \uXXXX 轉義嵌入（2026-09-07 真機修復：直接寫中文
+    # 位元組會讓 ArcMap Py2.7 收到亂碼 → Invalid MXD filename）。整段腳本須純 ASCII。
+    code.encode("ascii")
     compile(code, "<read_state>", "exec")
+    # 嵌入的字面值 json 解碼後應還原成原始路徑（runner 注入 unicode_literals 使其生效）
+    assert json.loads(scripts._safe_repr(project_path)) == project_path
 
 
 def test_build_list_layers_detailed_code_includes_fields_option():

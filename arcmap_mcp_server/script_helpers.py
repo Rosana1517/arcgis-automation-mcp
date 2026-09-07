@@ -44,8 +44,15 @@ def _add_xy_table(arcpy, df, change_spec):
 
 
 def _safe_repr(obj: object) -> str:
-    """把 dict/list/str 轉成 JSON 字串，便於嵌入 Python 2/3 相容的 ArcPy 腳本。
+    """把 dict/list/str 轉成字面值，便於嵌入 Python 2/3 相容的 ArcPy 腳本。
 
     用 json.dumps 保證字元正確轉義，不用 repr()（Python 2/3 行為不一致）。
+
+    ⚠️ 一定要 ensure_ascii=True（預設）：產出純 ASCII + \\uXXXX 轉義。中文路徑
+    （本專案根目錄就是「ArcGIS自動化操控」）若用 ensure_ascii=False 直接把中文位元組
+    寫進腳本，經 Python3 → payload.json → ArcMap Python 2.7 的 compile(unicode 原始碼)
+    邊界時，非 u 前綴的 str 字面值編碼會壞掉，arcpy 收到亂碼路徑 → "Invalid MXD
+    filename."（2026-09-07 真機實證）。搭配 runner 注入的 unicode_literals，\\uXXXX
+    會被當 unicode 解讀成正確中文。
     """
-    return json.dumps(obj, ensure_ascii=False)
+    return json.dumps(obj, ensure_ascii=True)

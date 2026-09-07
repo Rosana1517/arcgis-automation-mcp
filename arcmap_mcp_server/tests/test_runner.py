@@ -52,6 +52,41 @@ def test_runner_script_handles_exception():
     assert "traceback.format_exc" in runner
 
 
+def test_runner_script_avoids_python3_only_open_and_makedirs():
+    """runner 腳本跑在 ArcMap 自帶 Python 2.7，不得用 Py3 專屬特性。2026-09-07 真機
+    抓到兩個必炸 bug（每次 run_in_arcmap 都『未產生結果檔』）：open(...,encoding=)
+    是 Py3 專屬（改 io.open 讀、binary+encode 寫）、os.makedirs(...,exist_ok=) 是 Py3.2+。"""
+    runner = _build_runner_script()
+    assert "exist_ok" not in runner
+    assert "io.open(payload_path" in runner
+    assert "open(result_path, 'wb')" in runner
+    assert ".encode('utf-8')" in runner
+
+
+def test_runner_injects_unicode_literals_and_script_is_ascii():
+    """runner 注入 unicode_literals 讓嵌入腳本的 \\uXXXX（中文路徑）解讀為 unicode；
+    且 runner 腳本本身須純 ASCII（寫檔無 encoding 宣告，含非 ASCII 會 SyntaxError）。
+    2026-09-07 真機抓到中文路徑（根目錄 ArcGIS自動化操控）→ Invalid MXD filename。"""
+    runner = _build_runner_script()
+    assert "from __future__ import unicode_literals" in runner
+    runner.encode("ascii")
+    # 錯誤訊息用 u"%s" % exc 而非 str(exc)：注入 unicode_literals 後，嵌入腳本的中文
+    # 錯誤訊息是 unicode，Py2.7 str(unicode) 會 UnicodeEncodeError 蓋掉真正的錯誤
+    # （2026-09-07 agent 審查抓到的回歸，真機已驗證修復）。
+    assert 'u"%s" % exc' in runner
+    assert "str(exc)" not in runner
+
+
+def test_safe_repr_emits_ascii_only_for_non_ascii_paths():
+    """_safe_repr 對含中文路徑要產出純 ASCII（\\uXXXX 轉義），不得把中文位元組直接
+    寫進腳本，否則經 Py3→payload→Py2 compile 邊界編碼會壞掉。"""
+    from arcmap_mcp_server.script_helpers import _safe_repr
+
+    out = _safe_repr("C:\\data\\自動化\\a.mxd")
+    out.encode("ascii")
+    assert "\\u" in out
+
+
 # ── runner.py：run_in_arcmap（mock subprocess）────────────────────────────────
 
 
