@@ -620,6 +620,38 @@ Legacy Adapter 全流程（`add_layer`/`add_xy_table`/`export_layout` 都要先�
 另外報告 JSON 也補上 `tested_path` 欄位，避免多輪測試時搞混這次測的是哪個檔案
 （第一輪就因為沒記錄，混淆了到底測的是 `land.mxd` 還是 `blank.mxd`）。
 
+## 2026-09-07：換一台 Mapping 元件正常的機器（10.3），Legacy Adapter 全流程真機端到端驗證完成，並修復五個真 bug
+
+已知問題 #7（10.4.1 機器 `arcpy.mapping.MapDocument()` 壞死，卡住全流程驗證）**已用另一台機器繞過並解決**：這次 session 換到 `C:\Python27\ArcGIS10.3\python.exe`（`arcpy.ProductInfo() == 'ArcInfo'`，Mapping 元件正常），把整條 Legacy Adapter 全流程（`read_state`／`propose_change`／`confirm_commit`／版面元素 action／自動建立空白專案）在真機上端到端驗證通過。
+
+**過程中抓到並修正的真 bug**（皆已 commit）：
+
+1. `93b4ee3` — ArcMap 10.3 中文 Windows 上 arcpy 回傳的 cp950 位元組字串被誤當 UTF-8 解碼。
+2. `0ab9b0f` — 三個版面元素 action（`set_legend`／`set_north_arrow`／`set_scale_bar`，原名 `add_north_arrow`/`add_scale_bar`）誤用了 ArcGIS Pro（`arcpy.mp`）的 API 概念套在 ArcMap（`arcpy.mapping`）上，`ListLayouts`／`AddElement` 在 ArcMap 上不存在，真機上必定 `AttributeError`。改成「修改版面裡既有元素」而不是「新增」，因為 ArcMap 的 arcpy 本來就沒有新增版面元素的能力。`arcmap_mcp_server` 的 `script_actions.py` 同步修正。
+3. `6cbca59` — `arcpy.mapping.MapDocument("NEW")` 在真機上不合法（`AssertionError: Invalid MXD filename`）。「自動建立空白專案」改成從使用者自備的種子 `.mxd` 複製（見下方「種子檔案機制」）。
+4. `1a70725` — 種子檔案缺失時的錯誤訊息在跨行程橋接（Python 3 ↔ ArcMap 內建 Python 2.7）後被壓成看不懂的東西，改成兩端各自用同一份邏輯組出訊息，只傳遞安全的路徑字串跨行程。
+5. `247259e` — `arcmap_mcp_server`（給 AI agent 用的 MCP server，跟主線 `arcpy_legacy_adapter.py` 是平行、不共用程式碼的實作）核心腳本產生器：原本 `%`-formatting 跟外層佔位符衝突，導致每次呼叫必定拋 `TypeError`。這個模組本身也是這次 session 才第一次納入版控與測試。
+
+**種子檔案機制（新東西）**：`arcpy.mapping.MapDocument("NEW")` 在 ArcMap 上不合法，且 ArcGIS 安裝目錄裡的官方範本檔案受 Esri EULA（Article 4.2）限制不能複製進版控或隨程式散布（已讀 `Desktop10.3/Documentation/Eula.pdf` 原文確認）。所以「自動建立空白專案」的種子檔案必須是使用者自己在自己授權的 ArcMap 上 File > New → Save As 產出的內容，不進版控：
+
+* 邏輯在 `src/arcgis_automation/adapters/arcpy_adapter_utils.py`（`ensure_legacy_mxd_path`／`MissingSeedProjectError`）
+* 這台機器的種子檔案實際放在專案根目錄 `blank_seed.mxd`（**不是**預設位置 `src/arcgis_automation/adapters/assets/blank_seed.mxd`——那個目錄目前不存在），路徑寫在專案根目錄 `.env` 的 `ARCGIS_BLANK_MXD_SEED`
+* 已用真機端到端驗證：`run_flow()` 對不存在的 `.mxd` 路徑，純靠 `.env` 載入（沒有手動注入環境變數），透過真的 Python 2.7 橋接自動建立空白專案並繼續往下跑，回傳 `FlowOutcome.SUCCESS`
+
+**其他**：`3e5008a`／`ad34ecd`／`c004e75`／`27044d9` 交付文件、真機檢查腳本、`.gitignore` 整理、可攜式測試包的路徑覆寫機制；`0f07bec` 種子檔案排除進 `.gitignore`。Session 尾聲清掉大量快取／舊版建置產物／除錯截圖殘留（`.mypy_cache`、`build/`、`dist/`、舊版 `.spec`、舊版測試包 zip 等，共釋放約 150MB），全部是未追蹤或已被 `.gitignore` 排除的檔案，git 歷史沒有變化。
+
+**`python -m pytest -q`：298 passed**（含 `arcmap_mcp_server/tests/`，這個子套件這次併入主 pytest 執行範圍，見 `pyproject.toml`）。
+
+**尚未解決（更新已知問題清單）**：
+
+* ArcGIS Pro adapter（`arcpy_pro_adapter.py`／`ensure_pro_aprx_path`）仍完全沒有真機驗證——手上沒有 Pro 授權的機器（延續已知問題 #2／#3）。
+* `polygon_to_point`／`kml_export` 兩個 action 只有 mock 測試覆蓋，沒有真機驗證（在拿到 ArcMap 10.3 真機存取權之前加的）。
+* `arcmap_mcp_server` 的實際 arcpy 呼叫從未在真機上執行過——這次只驗證到「產生的腳本字串能不能編譯」，沒有真的透過 MCP server 跑一次 `buffer`／`clip`／`intersection` 等 action 打到真的 arcpy。跟主線 `arcpy_legacy_geoprocessing.py` 平行、不共用程式碼，主線驗證過不代表這裡也驗證過。
+* GDB feature class 路徑解析缺口（早期就發現，一直沒修）：`os.path.splitext("foo.gdb\\roads")` 對 `.gdb` 內的 feature class 路徑回傳空副檔名，只有 `.gdb` 頂層目錄路徑能正確判斷，需要設計決定怎麼修。
+* `run_full_flow.bat` 目前會失敗——它依賴的 `.exe`（`build_exe.ps1` 打包產物）在這次 session 尾聲的清理中被判斷為舊版本刪除。開發機上直接 `python real_flow_gui.py` 沒問題；要恢復雙擊執行的可攜式測試包，需重新跑一次 `build_exe.ps1`。
+
+**這台機器的環境限制**：ArcMap 10.3，`C:\Python27\ArcGIS10.3\python.exe`，授權 `ArcInfo`（Advanced）；沒有 pip、沒有 pywin32/comtypes，無法用早期繫結方式驅動 ArcObjects COM 自動化（試過 VBScript/WSH 走晚期繫結，`esriSystem.AoInitialize` 建得出來但只暴露 `IUnknown`，結構性走不通）；沒有 ArcGIS Pro 授權；直接啟動 `ArcMap.exe`（非 headless）容易因未知參數卡死彈出對話框、佔用授權席位，需手動 `taskkill`，不要再嘗試驅動真的 GUI process；中文路徑在 Python 2.7 上要小心，`__file__`／`os.path` 給的是位元組字串（cp950），直接塞進 `json.dumps()` 或跨行程傳遞前要先 `.decode()`，見 `arcpy_adapter_utils.py` 的 `_to_text()` 這個既有處理模式可複用。
+
 ## 每次開新對話，第一條訊息這樣說：
 
 ```
