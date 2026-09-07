@@ -15,9 +15,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable
 
-from arcgis_automation import composition_root, licensing
+from arcgis_automation import composition_root, jobs_store, licensing
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
-from arcgis_automation.jobs_store import JobsStore
 from arcgis_automation.licensing import (
     MachineIdUnavailableError,
     read_license_key,
@@ -109,7 +108,13 @@ def run_flow(
         return FlowOutcome.FAILED
     log(f"adapter_used={env.adapter_used}, python_exe={env.python_exe}")
 
-    store = JobsStore()
+    # jobs.db 若損毀，先嘗試從 .bak 自動還原；備份也壞掉（不可回復）就明確中止，
+    # 不靜默用空白 db 蓋過去讓使用者以為資料還在（PRD 錯誤復原機制）。
+    try:
+        store = jobs_store.open_or_restore(log=log)
+    except jobs_store.JobsStoreCorruptionError as exc:
+        log(f"[失敗] {exc}")
+        return FlowOutcome.FAILED
     try:
         intake = composition_root.build_requirement_intake(store=store, detect_environment=lambda: env)
     except composition_root.LLMConfigMissingError as exc:

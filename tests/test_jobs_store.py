@@ -176,3 +176,81 @@ def test_restore_from_backup_raises_when_backup_itself_is_corrupt(tmp_path):
 
     with pytest.raises(jobs_store.JobsStoreCorruptionError):
         store.restore_from_backup()
+
+
+# --- open_or_restore：開啟時偵測損毀就自動還原（SPEC 01） -------------------------
+
+
+def test_open_or_restore_returns_usable_store_for_healthy_db(tmp_path):
+    """db 完好時，open_or_restore 就是一個普通的開啟，資料照樣讀得到。"""
+    db_path = tmp_path / "jobs.db"
+    store = jobs_store.JobsStore(db_path)
+    job_id = store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+
+    reopened = jobs_store.open_or_restore(db_path)
+
+    assert reopened.get_job(job_id) is not None
+
+
+def test_open_or_restore_auto_restores_corrupted_db_from_backup(tmp_path):
+    """db 損毀但有完好 .bak 時，open_or_restore 自動還原，救回 .bak 裡的 job。"""
+    db_path = tmp_path / "jobs.db"
+    store = jobs_store.JobsStore(db_path)
+    job_id = store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+    store.record_revision(job_id, "test revision")  # 讓 .bak 存在且含這筆 job
+
+    db_path.write_bytes(b"corrupted garbage, not a sqlite file")
+
+    logs: list[str] = []
+    restored = jobs_store.open_or_restore(db_path, log=logs.append)
+
+    assert restored.get_job(job_id) is not None
+    assert any("還原" in line for line in logs)
+
+
+def test_open_or_restore_raises_corruption_error_when_no_backup(tmp_path):
+    """db 損毀又沒有 .bak：明確拋 JobsStoreCorruptionError，不得靜默換成空白 db。"""
+    db_path = tmp_path / "jobs.db"
+    jobs_store.JobsStore(db_path)  # 建了 db 但從沒寫入 → 沒有 .bak
+    db_path.write_bytes(b"corrupted garbage, not a sqlite file")
+
+    with pytest.raises(jobs_store.JobsStoreCorruptionError):
+        jobs_store.open_or_restore(db_path)
+
+
+def test_open_or_restore_raises_when_backup_also_corrupt(tmp_path):
+    """db 損毀、.bak 本身也損毀：不可回復，明確拋 JobsStoreCorruptionError。"""
+    db_path = tmp_path / "jobs.db"
+    backup_path = tmp_path / "jobs.db.bak"
+    store = jobs_store.JobsStore(db_path)
+    store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+
+    db_path.write_bytes(b"corrupted garbage")
+    backup_path.write_bytes(b"also corrupt")
+
+    with pytest.raises(jobs_store.JobsStoreCorruptionError):
+        jobs_store.open_or_restore(db_path)
+
+
+def test_open_or_restore_does_not_restore_on_transient_error(tmp_path, monkeypatch):
+    """db 被鎖定這類暫時性 DatabaseError 不算損毀：原樣上拋，不得拿較舊 .bak
+    覆蓋一顆其實健康、只是當下打不開的 db（否則會靜默回退最後一次寫入）。"""
+    import sqlite3
+
+    db_path = tmp_path / "jobs.db"
+    store = jobs_store.JobsStore(db_path)
+    job_id = store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})
+    store.record_revision(job_id, "健康資料，不該被舊備份蓋掉")
+
+    # 讓開啟時拋出「非損毀」的 DatabaseError（模擬 db 被鎖定）。
+    real_init = jobs_store.JobsStore.__init__
+
+    def fake_init(self, path=None, *, _init_schema=True):
+        if _init_schema:
+            raise sqlite3.OperationalError("database is locked")
+        real_init(self, path, _init_schema=_init_schema)
+
+    monkeypatch.setattr(jobs_store.JobsStore, "__init__", fake_init)
+
+    with pytest.raises(sqlite3.OperationalError):
+        jobs_store.open_or_restore(db_path)

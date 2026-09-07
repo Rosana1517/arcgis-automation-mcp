@@ -652,6 +652,44 @@ Legacy Adapter 全流程（`add_layer`/`add_xy_table`/`export_layout` 都要先�
 
 **這台機器的環境限制**：ArcMap 10.3，`C:\Python27\ArcGIS10.3\python.exe`，授權 `ArcInfo`（Advanced）；沒有 pip、沒有 pywin32/comtypes，無法用早期繫結方式驅動 ArcObjects COM 自動化（試過 VBScript/WSH 走晚期繫結，`esriSystem.AoInitialize` 建得出來但只暴露 `IUnknown`，結構性走不通）；沒有 ArcGIS Pro 授權；直接啟動 `ArcMap.exe`（非 headless）容易因未知參數卡死彈出對話框、佔用授權席位，需手動 `taskkill`，不要再嘗試驅動真的 GUI process；中文路徑在 Python 2.7 上要小心，`__file__`／`os.path` 給的是位元組字串（cp950），直接塞進 `json.dumps()` 或跨行程傳遞前要先 `.decode()`，見 `arcpy_adapter_utils.py` 的 `_to_text()` 這個既有處理模式可複用。
 
+## 2026-09-07（同一天，再後續）：SPEC 01 — `restore_from_backup()` 串接呼叫端完成
+
+依 `specs/01_restore_from_backup_wiring.md` 實作。背景：`JobsStore.restore_from_backup()`
+與 `JobsStoreCorruptionError` 早已寫好且有測試，但**先前沒有任何呼叫端**——jobs.db
+真的損毀時不會自動還原，`run_flow()` 會直接以未攔截的 `sqlite3.DatabaseError` 崩潰。
+
+**實作（方案 A，既有測試零改動）**：
+
+* `jobs_store.py`：`__init__` 新增 `_init_schema` 參數（`False` 時建立「只綁路徑、不碰
+  db 檔案」的輕量實例，解掉「損毀時實例化本身就先炸、拿不到實例去還原」的雞生蛋
+  問題）；新增 module-level `open_or_restore(db_path, *, log)`——正常開啟，偵測到
+  **真損毀** 才用輕量實例呼叫 `restore_from_backup()`，成功重開、失敗讓
+  `JobsStoreCorruptionError` 上拋，絕不靜默用空白 db 蓋過去（PRD 要求）。
+* `real_flow_core.py`：`run_flow` 的 `store = JobsStore()` 改成
+  `jobs_store.open_or_restore(log=log)`，攔截 `JobsStoreCorruptionError` → `FlowOutcome.FAILED`。
+  串接點只放這一處：GUI/CLI 所有入口都經 `run_flow`，且它顯式把 store 傳進
+  `build_requirement_intake`/`build_mcp_tools`，`composition_root` 兩處 `JobsStore()`
+  fallback 在實際路徑不可達，不需保護（agent 審查已確認）。
+
+**agent 交叉檢核（Reality Checker）抓到並修正 1 點**：原本 `except sqlite3.DatabaseError`
+過寬——`OperationalError`（db 被鎖定、磁碟 I/O 錯誤）是其子類，會被誤判成「損毀」而
+拿較舊 `.bak` 覆蓋一顆其實健康、只是當下打不開的 db，靜默回退最後一次寫入，違反
+「錯誤不可靜默降級」原則。已收斂：新增 `_looks_like_corruption()`，只認 `file is not a
+database` / `database disk image is malformed` 這類真損毀訊息才還原，暫時性錯誤原樣上拋。
+補一個測試釘住（鎖定情境不觸發還原、原樣拋 `OperationalError`）。評分 8/10 → 修正後可 commit。
+
+**測試**：`test_jobs_store.py` +5（4 個 open_or_restore + 1 個暫時性錯誤不還原）、
+`test_real_flow_core.py` +2（run_flow 自動還原、無 .bak 明確 FAILED）。RED 先確認過
+（`AttributeError: module ... has no attribute 'open_or_restore'`）。`sh verify.sh` 全綠
+（298 → 305）。`jobs_store.py` 295 行（逼近 300 上限，下次再加要拆檔）。
+
+**本機驗證（不需 arcpy）**：製造損毀 jobs.db → `open_or_restore` 印出「偵測到損毀…已從
+備份還原」、救回原 job（證明真從 `.bak` 救回，非新開空白 db）；jobs.db 與 `.bak` 都覆蓋成
+垃圾 → 正確拋 `JobsStoreCorruptionError`（不可回復），不靜默建空白 db。四步全通過。
+
+**關閉 PRD 驗收項**：第 9 節「`jobs.db` 或專案檔寫入失敗有可驗證的復原路徑」的 jobs.db
+半邊已可打勾（`.mxd` 半邊先前已由 `CommitWriteError` 覆蓋）。
+
 ## 每次開新對話，第一條訊息這樣說：
 
 ```

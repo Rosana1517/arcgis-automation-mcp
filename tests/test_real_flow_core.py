@@ -12,6 +12,7 @@ from __future__ import annotations
 from unittest import mock
 
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
+from arcgis_automation.jobs_store import ADAPTER_ARCPY_LEGACY, JobsStore
 
 from real_flow_core import FlowOutcome, run_flow
 
@@ -59,3 +60,75 @@ def test_run_flow_reports_missing_seed_error_instead_of_crashing(tmp_path, monke
     assert "ARCGIS_BLANK_MXD_SEED" in joined
     # 崩潰時不該再往下跑 plan_operations 那一步。
     fake_intake.plan_operations.assert_not_called()
+
+
+def test_run_flow_auto_restores_corrupted_jobs_db(tmp_path, monkeypatch):
+    """jobs.db 損毀但有完好 .bak：run_flow 自動還原後繼續，不崩潰（SPEC 01）。"""
+    monkeypatch.setenv("ARCGIS_TEST_MODE", "1")
+    db_path = tmp_path / "jobs.db"
+    monkeypatch.setenv("ARCGIS_JOBS_DB", str(db_path))
+
+    seed = JobsStore(db_path)
+    job_id = seed.create_job("C:\\proj\\a.mxd", ADAPTER_ARCPY_LEGACY, {})
+    seed.record_revision(job_id, "seed revision")  # 讓 .bak 有內容
+    db_path.write_bytes(b"corrupted garbage, not a sqlite file")
+
+    fake_intake = mock.Mock()
+    fake_intake.analyze_requirement.return_value = {"layers_needed": []}
+    fake_intake.start_new_job.return_value = "job-1"
+    fake_intake.plan_operations.return_value = []  # 沒有步驟 → 直接 SUCCESS
+    fake_mcp_tools = mock.Mock()
+    fake_mcp_tools.read_state.return_value = {"layers": []}
+
+    logs: list[str] = []
+    with mock.patch(
+        "arcgis_automation.composition_root.engine_router.detect_environment",
+        return_value=_fake_env(),
+    ), mock.patch(
+        "arcgis_automation.composition_root.build_requirement_intake", return_value=fake_intake
+    ), mock.patch(
+        "arcgis_automation.composition_root.build_mcp_tools", return_value=fake_mcp_tools
+    ):
+        outcome = run_flow(
+            str(tmp_path / "proj.mxd"),
+            "測試需求",
+            None,
+            log=logs.append,
+            skip_license_check=True,
+        )
+
+    joined = "\n".join(logs)
+    assert "還原" in joined  # 走了還原路徑
+    assert outcome == FlowOutcome.SUCCESS
+
+
+def test_run_flow_fails_clearly_when_jobs_db_corrupt_and_no_backup(tmp_path, monkeypatch):
+    """jobs.db 損毀又沒有 .bak：run_flow 明確 FAILED，不靜默換成空白 db（SPEC 01）。"""
+    monkeypatch.setenv("ARCGIS_TEST_MODE", "1")
+    db_path = tmp_path / "jobs.db"
+    monkeypatch.setenv("ARCGIS_JOBS_DB", str(db_path))
+
+    JobsStore(db_path)  # 建 db 但從沒寫入 → 無 .bak
+    db_path.write_bytes(b"corrupted garbage, not a sqlite file")
+
+    fake_intake = mock.Mock()
+    logs: list[str] = []
+    with mock.patch(
+        "arcgis_automation.composition_root.engine_router.detect_environment",
+        return_value=_fake_env(),
+    ), mock.patch(
+        "arcgis_automation.composition_root.build_requirement_intake", return_value=fake_intake
+    ):
+        outcome = run_flow(
+            str(tmp_path / "proj.mxd"),
+            "測試需求",
+            None,
+            log=logs.append,
+            skip_license_check=True,
+        )
+
+    assert outcome == FlowOutcome.FAILED
+    joined = "\n".join(logs)
+    assert "[失敗]" in joined and "損毀" in joined  # 明確報損毀，不是靜默成功
+    # 損毀且不可回復時，不該繼續往下呼叫 LLM 分析。
+    fake_intake.analyze_requirement.assert_not_called()

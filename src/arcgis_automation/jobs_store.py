@@ -10,7 +10,7 @@ import os
 import shutil
 import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -73,11 +73,15 @@ class JobsStore:
     但建構子接受自訂路徑，方便測試用 tmp_path 隔離，不動到使用者的真實資料庫。
     """
 
-    def __init__(self, db_path: Path | str | None = None) -> None:
+    def __init__(self, db_path: Path | str | None = None, *, _init_schema: bool = True) -> None:
         self._db_path = Path(db_path) if db_path is not None else _configured_default_db_path()
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._transaction() as conn:
-            conn.executescript(_SCHEMA)
+        # _init_schema=False 用來建立「只綁路徑、不碰 db 檔案」的輕量實例，
+        # 專供 open_or_restore 在 db 已損毀時呼叫 restore_from_backup()——這時
+        # 若照常 executescript 會立刻在損毀檔案上拋 DatabaseError，還沒機會還原。
+        if _init_schema:
+            with self._transaction() as conn:
+                conn.executescript(_SCHEMA)
 
     @property
     def _backup_path(self) -> Path:
@@ -240,3 +244,52 @@ class JobsStore:
         self._backup_before_write()
         with self._transaction() as conn:
             conn.execute("DELETE FROM pending_changes WHERE job_id = ?", (job_id,))
+
+
+# SQLite 對「檔案內容根本不是資料庫／頁面損壞」時的訊息特徵。只有這類才代表
+# db 真的損毀、值得拿 .bak 還原；database is locked / disk I/O error / disk full
+# 這些同屬 DatabaseError 但是暫時性狀況，拿較舊的 .bak 蓋過去會靜默回退掉最後
+# 一次寫入，違反「錯誤不可靜默降級」原則，所以要放行讓它照原樣往上拋。
+_CORRUPTION_MARKERS = (
+    "file is not a database",
+    "database disk image is malformed",
+    "not a database",
+)
+
+
+def _looks_like_corruption(exc: sqlite3.DatabaseError) -> bool:
+    message = str(exc).lower()
+    return any(marker in message for marker in _CORRUPTION_MARKERS)
+
+
+def open_or_restore(
+    db_path: Path | str | None = None,
+    *,
+    log: Callable[[str], None] | None = None,
+) -> JobsStore:
+    """開啟 JobsStore；db 檔案若「真的損毀」，自動嘗試從 `.bak` 還原後再開啟。
+
+    正常路徑就是一個普通的 `JobsStore(db_path)`。只有開啟當下 SQLite 判定檔案
+    內容損毀（訊息符合 `_CORRUPTION_MARKERS`）時，才走還原：用一個
+    `_init_schema=False` 的輕量實例呼叫 `restore_from_backup()`，成功就重新正常
+    開啟；失敗（沒有 `.bak`、或 `.bak` 本身也壞了）就讓 `JobsStoreCorruptionError`
+    往上拋，**絕不**靜默用一個空白 db 蓋過去（PRD「不靜默建立空白資料庫覆蓋」）。
+
+    暫時性的 `DatabaseError`（db 被鎖定、磁碟 I/O 錯誤等）不屬於損毀——原樣往上
+    拋，不能拿較舊的 `.bak` 覆蓋一顆其實健康、只是當下打不開的 db。
+    """
+
+    def _emit(message: str) -> None:
+        if log is not None:
+            log(message)
+
+    try:
+        return JobsStore(db_path)
+    except sqlite3.DatabaseError as exc:
+        if not _looks_like_corruption(exc):
+            raise
+        _emit("偵測到 jobs.db 損毀，嘗試從備份還原…")
+        recovery = JobsStore(db_path, _init_schema=False)
+        recovery.restore_from_backup()  # 可能拋 JobsStoreCorruptionError（不可回復）
+        _emit("已從備份還原 jobs.db（來源：%s）。" % recovery._backup_path)
+        return JobsStore(db_path)
