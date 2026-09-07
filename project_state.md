@@ -758,6 +758,61 @@ polygon_to_point 的 FeatureToPoint、add_xy_table 的 XYTableToPoint 都是 GP 
 GP 恢復前無法真機驗證。版面元素的「找到並修改既有元素」成功路徑同樣沒測（需要版面已放好
 元素的 .mxd，arcpy 無法新增版面元素）。MCP stdio 協定層完整往返（方案 B）本輪未做。
 
+## 2026-09-07（同一天，再後續）：SPEC 03/04 — GP 引擎在本機再次卡死，僅完成「呼叫 GP 前」的驗證路徑
+
+依 `specs/03_polygon_to_point_kml_export_realmachine.md` 與
+`specs/04_add_xy_table_realmachine.md` 嘗試真機驗證，過程中**這台開發機的授權子系統
+再次出現已知的間歇性故障**（見已知問題 #5 那段歷史紀錄），阻擋了兩份 SPEC 真正需要
+驗證的成功路徑（`FeatureToPoint`／`LayerToKML`／`XYTableToPoint` 都是 GP 引擎工具）。
+
+**GP 引擎故障診斷（4 次獨立探針，proof 檔逐行追蹤，非只信 stdout）**：
+`arcpy.ProductInfo()` 秒回 `ArcInfo`、`import arcpy` 正常，但**第一個真正呼叫 GP 引擎的
+工具（`CreateFeatureclass_management`）無限期卡死**——proof 檔精準停在
+`arcpy_ready product=ArcInfo` 之後、`createfc_done` 之前。跟 2026-08-25 記錄的故障模式
+（「ProductInfo/CheckProduct 先成功、接著才卡在 CreateFeatureclass」）完全一致，確認是
+機器授權子系統的已知間歇性故障，不是程式碼問題，也排除了殘留卡住行程（`wmic` 查證
+無殘留 python27 行程）。**這台機器什麼時候恢復無法預測**（歷史上曾自行恢復過）。
+
+**已完成、真機驗證通過的部分**：兩份 SPEC 裡「呼叫 arcpy GP 工具之前」的驗證/錯誤路徑，
+走**真實** `ArcMapLegacyBridgeAdapter`（Python 3 → Python 2.7 subprocess，非 mock），全部
+正確在跨行程邊界序列化回傳：
+
+| 測試 | 真機結果 |
+|---|---|
+| `add_xy_table` 缺 `spatial_reference` | `SpatialReferenceRequiredError`（在碰 `arcpy.SpatialReference` 前擋下） |
+| `add_xy_table` data_path 不存在 | `IOError` |
+| `add_xy_table` 不支援副檔名（.txt） | `IOError` |
+| `kml_export` 不支援副檔名（.jpg） | `ValueError` |
+| `kml_export` 圖層不存在 | `LayerNotFoundError`（非裸 `IndexError`，跨行程正確序列化） |
+| `polygon_to_point` 圖層不存在 | `LayerNotFoundError` |
+
+這證實了 SPEC 04 §5 步驟 4（座標系統必填檢查真的在 arcpy 呼叫前擋下，不是紙上談兵）
+與 SPEC 03 步驟 6（`LayerNotFoundError` 正確跨行程序列化）。這批驗證**沒有發現任何
+bug**（既有邏輯、既有 mock 測試斷言都正確），所以沒有程式碼變更——是對既有實作的
+真機確認，不是修正。素材：自製 `points.csv`（3 筆真實座標：台北/台中/高雄的經緯度）。
+
+**尚未驗證（機器阻斷，非程式碼問題）**：
+- `polygon_to_point` CENTROID/INSIDE 實際輸出點數與落點正確性（需 `FeatureToPoint`）
+- `kml_export` 實際 KML/KMZ 檔案輸出（需 `LayerToKML`）
+- `add_xy_table` 的 `XYTableToPoint` 本身、Excel 分頁限定路徑（`file.xlsx\Sheet1$`）語法
+  能不能吃——這是 SPEC 04 最關鍵的問號，**依然完全沒被真機驗證覆蓋到**
+
+**agent 交叉檢核（Reality Checker）**：獨立寫了一支完全繞開本專案程式碼的探針（直接
+呼叫 `C:\Python27\ArcGIS10.3\python.exe`，不 import runner/adapter），親自重現同一個
+卡死點，排除「是 runner.py 或 bridge adapter 本身的 bug 讓它看起來像卡死」的可能，判定
+「機器阻斷」結論成立。同時指出更精確的訊號：`arcpy.CheckProduct('ArcInfo')` 回
+`"NotLicensed"`（即使 `ProductInfo()` 回 `"ArcInfo"`）——這比先前記錄的更早、更精確，
+補測後確認：**換成磁碟路徑 workspace（排除 `in_memory` 這個變因）結果一致，同樣卡死**，
+不是 in_memory 特有的問題。另指出 `xy_table_workbook_path()`（純 Python，不碰 arcpy）
+其實已有既有 mock 測試覆蓋，SPEC 04「完全沒被驗證」的敘述應更精確為「動用 arcpy 的
+部分沒被驗證，純 Python 的路徑解析邏輯已有測試釘住」。評分 8/10，判定「誠實且已窮盡
+本輪可做的事」。
+
+**下一步**：這台機器 GP 引擎恢復後（或换一台授權正常的機器，比照 SPEC 02 用 10.3
+本機成功、SPEC 早前用過的 10.4.1 機器），重跑 SPEC 03/04 的成功路徑部分。GP 引擎
+狀態建議每次開新 session 先探測一次（見 `gp_probe5.py`／`gp_probe6_diskpath.py` 手法：
+寫 proof 檔逐行追蹤 + `CheckProduct` 訊號），不要假設「上次能動這次也能動」。
+
 ## 每次開新對話，第一條訊息這樣說：
 
 ```
