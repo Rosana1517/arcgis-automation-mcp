@@ -1,0 +1,2 @@
+# SPEC 04 §4：素材（自製 CSV/xlsx）不進版控，用 make_fixtures.py 現場重建即可。
+fixtures/
