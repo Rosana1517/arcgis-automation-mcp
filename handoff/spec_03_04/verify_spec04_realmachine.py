@@ -66,8 +66,10 @@ def run_spec04(tools, job_id):
                 print("[OK] add_xy_table CSV: 3 點座標值抽查正確")
 
     # Step 2: Excel 分頁路徑（Sheet1$）
-    sheet1_out = os.path.join(FIXTURES, "_xy_converted", "sheet1_points.shp").replace("\\", "/")
-    rm_shp(sheet1_out)
+    # add_xy_table 的輸出目錄由 os.path.dirname(table_path) 決定；
+    # Excel 路徑經 propose_change 的 preprocess_change_spec 轉成 temp CSV 後，
+    # table_path = temp CSV 路徑，因此輸出落在 temp 目錄的 _xy_converted/，
+    # 不在 fixtures 下。用 propose_change 回傳的 preprocessed_data_path 計算。
     sheet1_data_path = xlsx_path.replace("\\", "/") + "\\Sheet1$"
     r = tools.propose_change(job_id, {
         "action": "add_xy_table",
@@ -82,6 +84,14 @@ def run_spec04(tools, job_id):
         print("[FAIL] add_xy_table Excel Sheet1 propose 失敗：%s" % r)
         all_passed = False
     else:
+        # 從 preprocess 後的 data_path 算出輸出路徑
+        pp_dp = r.get("preprocessed_data_path", "")
+        if pp_dp:
+            sheet1_out = os.path.join(os.path.dirname(pp_dp), "_xy_converted", "sheet1_points.shp").replace("\\", "/")
+        else:
+            # fallback：preprocess 沒有改 data_path（不該發生但防守用）
+            sheet1_out = os.path.join(FIXTURES, "_xy_converted", "sheet1_points.shp").replace("\\", "/")
+        rm_shp(sheet1_out)
         commit_r = tools.confirm_commit(job_id, r["change_token"])
         log("spec04_sheet1_commit", commit_r)
         if os.path.exists(sheet1_out):
@@ -93,12 +103,11 @@ def run_spec04(tools, job_id):
                 print("[FAIL] add_xy_table Excel Sheet1: 點數 %s != 2" % cnt)
                 all_passed = False
         else:
-            print("[FAIL] add_xy_table Excel Sheet1: 輸出檔案不存在")
+            print("[FAIL] add_xy_table Excel Sheet1: 輸出檔案不存在：%s" % sheet1_out)
             all_passed = False
 
     # Step 3: Excel 多分頁選擇生效（「座標資料」分頁）
-    sheet2_out = os.path.join(FIXTURES, "_xy_converted", "sheet2_points.shp").replace("\\", "/")
-    rm_shp(sheet2_out)
+    # 同 Step 2：Excel → temp CSV，輸出落在 temp 目錄，用 preprocessed_data_path 計算。
     sheet2_data_path = xlsx_path.replace("\\", "/") + "\\座標資料$"
     r = tools.propose_change(job_id, {
         "action": "add_xy_table",
@@ -113,6 +122,12 @@ def run_spec04(tools, job_id):
         print("[FAIL] add_xy_table Excel 座標資料 propose 失敗：%s" % r)
         all_passed = False
     else:
+        pp_dp = r.get("preprocessed_data_path", "")
+        if pp_dp:
+            sheet2_out = os.path.join(os.path.dirname(pp_dp), "_xy_converted", "sheet2_points.shp").replace("\\", "/")
+        else:
+            sheet2_out = os.path.join(FIXTURES, "_xy_converted", "sheet2_points.shp").replace("\\", "/")
+        rm_shp(sheet2_out)
         commit_r = tools.confirm_commit(job_id, r["change_token"])
         log("spec04_sheet2_commit", commit_r)
         if os.path.exists(sheet2_out):
@@ -124,7 +139,7 @@ def run_spec04(tools, job_id):
                 print("[FAIL] add_xy_table Excel 座標資料: 點數 %s != 3" % cnt)
                 all_passed = False
         else:
-            print("[FAIL] add_xy_table Excel 座標資料: 輸出檔案不存在")
+            print("[FAIL] add_xy_table Excel 座標資料: 輸出檔案不存在：%s" % sheet2_out)
             all_passed = False
 
     # Step 4: 缺 spatial_reference → SpatialReferenceRequiredError
