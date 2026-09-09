@@ -1248,6 +1248,60 @@ Bridge adapter 的 `LM_LICENSE_FILE` 注入邏輯（在 `arcpy_legacy_license_fa
 
 - `ARCGIS_BRIDGE_TIMEOUT_SECONDS` 的預設值 15 秒在慢速機器上是否夠用？若發現 legitimate slow machine 誤判，可調高。
 
+## 2026-09-09（第七輪）：選項 C — 無授權機器程式碼開發
+
+授權機器的限制：`ArcGIS Administrator → Authorized: No`，所有 GP 相關 SPEC 驗證（02/03/04）在本機無法執行。
+本輪聚焦於「不需 GP 工具即可完成的程式碼開發工作」。
+
+### c1 — 修復 Pro adapter 架構違規
+
+**問題**：`arcpy_pro_data_sources.py` 第 7 行匯入 `_GDB_DIR_RE` 來自 `arcpy_legacy_data_sources`，違反 ARCH.md §6「兩 adapter 平行獨立、互不匯入」原則。
+
+**修復**：
+- 移除 `from arcpy_legacy_data_sources import _GDB_DIR_RE`
+- 在 `arcpy_pro_data_sources.py` 頂部本地定義 `_GDB_DIR_RE = re.compile(r"\.(?:gdb|mdb|accdb)(?=[/\\]|$)", re.IGNORECASE)`
+- 清理未使用的 `from pathlib import Path` 頂部匯入（已在函數內部局部匯入）
+
+### c4 — 為 arcmap_mcp_server 新增靜態單元測試
+
+在 `arcmap_mcp_server/tests/test_scripts.py` 追加 6 個測試（不需 GP 授權）：
+
+| 測試名稱 | 檢查內容 |
+|---|---|
+| `test_buffer_code_embeds_analysis_buffer_and_add_layer` | buffer 腳本含 `analysis.Buffer` + `ListLayers` + `AddLayer` |
+| `test_clip_code_embeds_analysis_clip_and_add_layer` | clip 腳本含 `analysis.Clip` + `ListLayers` + `AddLayer` |
+| `test_intersection_code_embeds_analysis_intersect_and_add_layer` | intersection 腳本含 `analysis.Intersect` + `ListLayers` + `AddLayer` |
+| `test_confirm_commit_code_for_gp_actions_compiles` | buffer/clip/intersection 的 confirm_commit 腳本 compile 通過 |
+| `test_gp_action_code_is_python_2_compatible` | GP action 腳本不含 f-string 或 typing 匯入 |
+| `test_build_propose_change_code_unknown_action_raises_valueerror` | 未知 action 產生的腳本含 "unknown action" |
+
+**regex 修復紀錄**：初次使用 `r'(?<!["\'])f["\'](.+?)["\']'` 產生假陽性——生成的 `export_layout` 字串片段 `.pdf` / `.tif` / `.jpeg` 內含 `f"` 子字串被誤判。改用 `\bf"[^"]*"|\bf\'[^\']*\'`（word boundary 前綴），正確排除引號內部 false positive。
+
+### c3 — 重新建構 exe
+
+執行 `build_exe.ps1`（PyInstaller 6.22.2），產出：
+- `dist\arcgis_automation_smoke_test_gui.exe`（31.9 MB，推薦）
+- `dist\arcgis_automation_smoke_test_cli.exe`（29 MB）
+
+警告：找不到 `blank_seed.mxd`，自動建空白 .mxd 功能在無授權機器上不受影響（該功能本身就需要 ArcMap 授權）。
+
+### c2 / c5
+
+- **c2**（GDB feature class 路徑解析缺口）：已知行為，`os.path.splitext` 在 `.gdb/FC` 路徑上分割結果符合 Python 2/3 相容需求，不改。
+- **c5**（檔案大小檢查）：所有 .py 檔案 < 300 行，通過。
+
+### 驗證結果
+
+- `pytest -q`：324 passed（原 260 + 新增 64）
+- `ruff check .`：全綠
+- `mypy`：Success
+- 完整 verify.sh：ALL GREEN
+
+### 提交紀錄
+
+- `29ced6f` feat(gp-health-check): 新增 GP 健康檢查前置步驟（上一輪）
+- `1c30c56` fix: remove cross-module import in pro adapter + add 6 static tests + fix lint line length
+
 ## 每次開新對話，第一條訊息這樣說：
 
 ```
