@@ -4,7 +4,9 @@
 從 arcpy_pro_adapter.py 拆出來維持 300 行上限（ARCH.md 第 11 節檔案上限規則）。
 跟 arcpy_legacy_data_sources.py 是平行設計，兩邊各自維護，互不匯入。
 """
-from arcgis_automation.adapters.arcpy_legacy_data_sources import _GDB_DIR_RE
+import re
+
+_GDB_DIR_RE = re.compile(r"\.(?:gdb|mdb|accdb)(?=[/\\]|$)", re.IGNORECASE)
 
 
 def _gdb_dir_name(path: str) -> str:

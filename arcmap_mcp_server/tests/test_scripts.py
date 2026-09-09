@@ -124,3 +124,88 @@ def test_build_propose_change_code_exports_jpeg_and_tiff(tmp_path):
 def test_xy_table_helper_mentions_make_xy_event_layer():
     code = scripts._ADD_LYR_SOURCE_HELPERS
     assert "MakeXYEventLayer_management" in code
+
+
+# ── GP action code static checks ──────────────────────────────────────────────
+
+def test_buffer_code_embeds_analysis_buffer_and_add_layer():
+    spec = {
+        "action": "buffer",
+        "input_layer": "roads",
+        "output_path": r"C:\out\buffer.shp",
+        "distance": "500 Meters",
+    }
+    code = scripts.build_propose_change_code(spec, "")
+    compile(code, "<buffer>", "exec")
+    assert "analysis.Buffer" in code
+    assert "ListLayers" in code
+    assert "AddLayer" in code
+
+
+def test_clip_code_embeds_analysis_clip_and_add_layer():
+    spec = {
+        "action": "clip",
+        "input_features": "polyA",
+        "clip_features": "polyB",
+        "output_path": r"C:\out\clip.shp",
+    }
+    code = scripts.build_propose_change_code(spec, "")
+    compile(code, "<clip>", "exec")
+    assert "analysis.Clip" in code
+    assert "ListLayers" in code
+    assert "AddLayer" in code
+
+
+def test_intersection_code_embeds_analysis_intersect_and_add_layer():
+    spec = {
+        "action": "intersection",
+        "input_features": "polyA",
+        "join_features": "polyB",
+        "output_path": r"C:\out\intersect.shp",
+    }
+    code = scripts.build_propose_change_code(spec, "")
+    compile(code, "<intersect>", "exec")
+    assert "analysis.Intersect" in code
+    assert "ListLayers" in code
+    assert "AddLayer" in code
+
+
+def test_confirm_commit_code_for_gp_actions_compiles():
+    """confirm_commit 的 GP action（buffer/clip/intersection）產生出來的腳本須 compile 通過。"""
+    for action in ("buffer", "clip", "intersection"):
+        spec = {
+            "action": action,
+            "output_path": r"C:\out\result.shp",
+            "_mxd_path": r"C:\proj\x.mxd",
+        }
+        if action == "buffer":
+            spec.update({"input_layer": "roads", "distance": "100 Meters"})
+        else:
+            spec.update({"input_features": "a", "join_features": "b"})
+        code = scripts.build_confirm_commit_code(spec)
+        compile(code, "<commit_%s>" % action, "exec")
+
+
+def test_gp_action_code_is_python_2_compatible():
+    """GP action 產生的腳本須不含 Python 3 專屬語法（f-string、type hints）。"""
+    import re
+    # 真正的 f-string：f"..." 或 f'...'，f 前面必須是 word boundary（字首），
+    # 排除 ".pdf"、".tif"、".jpeg" 等正常字串裡 f 在引號內部的假陽性。
+    _FSTRING_RE = re.compile(r"\bf\"[^\"]*\"|\bf\'[^\']*\'")
+    for action in ("buffer", "clip", "intersection"):
+        spec = {
+            "action": action,
+            "output_path": r"C:\out\r.shp",
+            "input_layer": "a",
+            "distance": "10",
+        }
+        code = scripts.build_propose_change_code(spec, "")
+        assert not _FSTRING_RE.search(code), "%s code contains f-string" % action
+        assert "typing" not in code, "%s code imports typing" % action
+
+
+def test_build_propose_change_code_unknown_action_raises_valueerror():
+    spec = {"action": "nonexistent_action", "data_path": r"C:\x.shp"}
+    code = scripts.build_propose_change_code(spec, "")
+    compile(code, "<unknown>", "exec")
+    assert "unknown action" in code
