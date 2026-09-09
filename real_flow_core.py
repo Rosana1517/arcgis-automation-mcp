@@ -15,7 +15,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable
 
-from arcgis_automation import composition_root, jobs_store, licensing
+from arcgis_automation import composition_root, gp_health_check, jobs_store, licensing
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
 from arcgis_automation.licensing import (
     MachineIdUnavailableError,
@@ -107,6 +107,17 @@ def run_flow(
         log(f"[失敗] {exc}")
         return FlowOutcome.FAILED
     log(f"adapter_used={env.adapter_used}, python_exe={env.python_exe}")
+
+    log("\n=== 1. GP 引擎健康檢查 ===")
+    if env.adapter_used == composition_root.engine_router.ADAPTER_ARCPY_LEGACY:
+        try:
+            gp_health_check.probe_gp_health(env.python_exe)
+        except gp_health_check.GPHealthCheckError as exc:
+            log(f"[失敗] {exc}")
+            return FlowOutcome.FAILED
+    else:
+        log("Pro adapter：不走 bridge，跳過 GP 健康檢查")
+    log("GP 健康檢查通過")
 
     # jobs.db 若損毀，先嘗試從 .bak 自動還原；備份也壞掉（不可回復）就明確中止，
     # 不靜默用空白 db 蓋過去讓使用者以為資料還在（PRD 錯誤復原機制）。

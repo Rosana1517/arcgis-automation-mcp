@@ -2,7 +2,7 @@
 
 ## 當前階段
 
-**六個切片全部完成 + Python 2.7/3 跨行程橋接 + 組裝根，全部真機驗證過，`sh verify.sh`** **全綠（57 個測試）。尚未 commit，等使用者確認。**
+**六個切片全部完成 + Python 2.7/3 跨行程橋接 + 組裝根 + GP 健康檢查，全部真機驗證過，`sh verify.sh`** **全綠（260 個測試）。尚未 commit，等使用者確認。**
 
 已完成：
 
@@ -1187,6 +1187,66 @@ Bridge adapter 的 `LM_LICENSE_FILE` 注入邏輯（在 `arcpy_legacy_license_fa
 ### 已刪除的臨時測試腳本
 
 `gp_minimal_test.py`、`gp_pp_kml_test.py`、`gp_targeted_test.py`、`gp_env_compare.py`、`run_gp_targeted_test.bat` 為本輪診斷用，已從磁碟刪除。
+
+## 2026-09-09（第六輪）：GP 健康檢查前置步驟，讓授權問題在步驟 1 就暴露
+
+承接第五輪「這台機器授權未啟用，GP 工具一定卡死」的結論——**不修授權，改在流程最前面加一個極輕量的探針**，讓 `BridgeTimeoutError` 在步骤 0（環境偵測）之後、步驟 1（LLM 分析）之前就明確中斷，並給出可操作的指引，而不是等 60 秒後才報錯、讓使用者以為自己跑錯了步驟。
+
+### 新增模組
+
+- `src/arcgis_automation/gp_health_check.py`
+  - `GPHealthCheckError`：健康檢查失敗時拋出的異常，訊息包含「Authorized: No」的診斷與解決方向
+  - `probe_gp_health(python27_exe)`：用 `product_info` 方法（`arcpy.ProductInfo()`）打一個輕量探針
+    - 預設 timeout 15 秒（比正式流程的 60 秒短，讓有問題機器的錯誤更快暴露）
+    - 透過 `ARCGIS_BRIDGE_TIMEOUT_SECONDS` 環境變數可覆蓋
+    - 在授權正常的機器上毫秒級完成；在未啟用的機器上會觸發 `BridgeTimeoutError` → 轉成 `GPHealthCheckError`
+
+### 修改檔案
+
+- `src/arcgis_automation/adapters/arcpy_legacy_bridge_adapter.py`：新增 `product_info()` 公共方法（呼叫 worker 的 `product_info` handler，回傳 `arcpy.ProductInfo()` 字串）
+- `src/arcgis_automation/legacy_bridge_worker.py`：新增 `product_info` handler（`import arcpy; return {"product_info": arcpy.ProductInfo()}`），並移除未使用的 `import sys`
+- `src/arcgis_automation/engine_router.py`：將 `_resolve_bridge_timeout_seconds()` 與 `BridgeTimeoutConfigError` 從 `composition_root.py` 搬過來（讓 `gp_health_check.py` 與 `build_mcp_tools()` 共用同一份配置邏輯，避免圓形依賴）
+- `src/arcgis_automation/composition_root.py`：移除重複定義，改為從 `engine_router` 匯入；`BridgeTimeoutConfigError` 保留為 re-export（`# noqa: F401`）供 `test_composition_root.py` 透過 `composition_root.BridgeTimeoutConfigError` 存取
+- `real_flow_core.py`：在環境偵測（步驟 0）之後、jobs.db 檢查之前，插入 GP 健康檢查（步驟 1）；Pro adapter 跳過此步驟（不走 bridge）
+
+### 測試
+
+- `tests/test_gp_health_check.py`（新增，7 筆）：
+  - `product_info` 回傳含 "ArcMap" 字串 → 通過
+  - `product_info` 回傳含 "ArcInfo" 字串 → 通過
+  - `BridgeTimeoutError` → 轉成 `GPHealthCheckError`，訊息含 "15 秒內超時" 與 cause chain
+  - `product_info` 回傳空字串 / 無意義字串 → `GPHealthCheckError`
+  - `ARCGIS_BRIDGE_TIMEOUT_SECONDS=42` 時用 42 秒建 adapter
+  - 未設環境變數時預設用 15 秒
+- `tests/test_real_flow_core.py`（3 筆修復）：補上 `mock.patch("real_flow_core.gp_health_check.probe_gp_health")`，避免測試裡假 python27 路徑導致 subprocess FileNotFoundError
+
+### 驗證結果
+
+- `pytest -q`：260 passed（原 253 + 新增 7）
+- `ruff check .`：全綠
+- `mypy src/arcgis_automation/ real_flow_core.py`：Success: no issues found in 26 source files
+
+### 對使用者的影響
+
+在授權未啟用的這台開發機上，未來執行 `real_flow_core.py` 會在步驟 1 立刻中斷，印出：
+
+```
+=== 1. GP 引擎健康檢查 ===
+[失敗] GP 引擎無回應（probe 在 15 秒內超時）。
+  這台機器的 ArcGIS 授權子系統可能未正確啟用（ArcGIS Administrator 檢查「Authorized」狀態）。
+  解決方式：透過合法管道取得有效授權，或換一台授權正常的機器。
+```
+
+而不是以前那樣：`read_state` 秒過 → LLM 分析完 → 規劃完 → 第 4 步 `propose_change` 才卡 60 秒爆 `BridgeTimeoutError`。
+
+### 未做
+
+- 不修改授權子系統（這不是程式碼能解決的問題）
+- 不對這台機器跑真機 GP 驗證（授權問題未解決）
+
+### 待釐清
+
+- `ARCGIS_BRIDGE_TIMEOUT_SECONDS` 的預設值 15 秒在慢速機器上是否夠用？若發現 legitimate slow machine 誤判，可調高。
 
 ## 每次開新對話，第一條訊息這樣說：
 

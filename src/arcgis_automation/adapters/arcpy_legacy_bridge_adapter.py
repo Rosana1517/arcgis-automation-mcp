@@ -86,6 +86,17 @@ class ArcMapLegacyBridgeAdapter:
             "confirm_commit", {"project_path": project_path, "change_spec": change_spec}
         )
 
+    def product_info(self) -> str:
+        """呼叫 Python 2.7 worker 的 product_info，回傳 arcpy.ProductInfo() 字串。
+
+        用於 GP 健康檢查：在正式流程之前先打一個輕量探針，確認 bridge 通路可以
+        正常運作、不卡在授權握手層級。授權正常的機器這個呼叫毫秒級完成；授權
+        未啟用的機器會卡死，透過 timeout 轉成 BridgeTimeoutError，由 caller
+        進一步包裝成 GPHealthCheckError。
+        """
+        response = self._call("product_info", {})
+        return str(response.get("product_info", ""))
+
     def preprocess_change_spec(self, change_spec: dict[str, Any]) -> dict[str, Any]:
         """把 add_xy_table 的 Excel 路徑（含 \\SheetN$ 分頁語法）轉成 CSV 路徑。
 

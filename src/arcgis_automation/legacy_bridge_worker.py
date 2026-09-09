@@ -14,7 +14,6 @@ from __future__ import unicode_literals
 
 import json
 import os
-import sys
 import traceback
 
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
@@ -47,6 +46,9 @@ def _handle(request):
         )
     if method == "confirm_commit":
         return adapter.confirm_commit(request["project_path"], request["change_spec"])
+    if method == "product_info":
+        import arcpy
+        return {"product_info": arcpy.ProductInfo()}
     raise ValueError("unknown method: %s" % method)
 
 

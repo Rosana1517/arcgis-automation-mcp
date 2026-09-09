@@ -42,7 +42,7 @@ def test_run_flow_reports_missing_seed_error_instead_of_crashing(tmp_path, monke
         "arcgis_automation.composition_root.build_requirement_intake", return_value=fake_intake
     ), mock.patch(
         "arcgis_automation.composition_root.build_mcp_tools", return_value=fake_mcp_tools
-    ):
+    ), mock.patch("real_flow_core.gp_health_check.probe_gp_health"):
         outcome = run_flow(
             str(tmp_path / "proj.mxd"),
             "測試需求",
@@ -88,7 +88,7 @@ def test_run_flow_auto_restores_corrupted_jobs_db(tmp_path, monkeypatch):
         "arcgis_automation.composition_root.build_requirement_intake", return_value=fake_intake
     ), mock.patch(
         "arcgis_automation.composition_root.build_mcp_tools", return_value=fake_mcp_tools
-    ):
+    ), mock.patch("real_flow_core.gp_health_check.probe_gp_health"):
         outcome = run_flow(
             str(tmp_path / "proj.mxd"),
             "測試需求",
@@ -118,7 +118,7 @@ def test_run_flow_fails_clearly_when_jobs_db_corrupt_and_no_backup(tmp_path, mon
         return_value=_fake_env(),
     ), mock.patch(
         "arcgis_automation.composition_root.build_requirement_intake", return_value=fake_intake
-    ):
+    ), mock.patch("real_flow_core.gp_health_check.probe_gp_health"):
         outcome = run_flow(
             str(tmp_path / "proj.mxd"),
             "測試需求",
