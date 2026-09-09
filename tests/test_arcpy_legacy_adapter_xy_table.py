@@ -48,7 +48,7 @@ def test_add_xy_table_requires_spatial_reference(tmp_path):
             str(tmp_path / "p.png"),
         )
 
-    fake_arcpy.management.XYTableToPoint.assert_not_called()
+    fake_arcpy.MakeXYEventLayer_management.assert_not_called()
 
 
 def test_add_xy_table_with_csv_creates_point_layer(tmp_path):
@@ -71,9 +71,14 @@ def test_add_xy_table_with_csv_creates_point_layer(tmp_path):
         str(tmp_path / "p.png"),
     )
 
+    # ArcMap 10.3 沒有 XYTableToPoint（10.4+ 才有），改用 MakeXYEventLayer +
+    # CopyFeatures 這組在 10.3 就存在的 API 組合——真機驗證見 project_state.md。
     fake_arcpy.SpatialReference.assert_called_once_with(4326)
-    fake_arcpy.management.XYTableToPoint.assert_called_once_with(
-        str(csv_path), str(out_fc), "x", "y", None, fake_arcpy.SpatialReference.return_value
+    fake_arcpy.MakeXYEventLayer_management.assert_called_once_with(
+        str(csv_path), "x", "y", "xy_event_lyr", fake_arcpy.SpatialReference.return_value
+    )
+    fake_arcpy.CopyFeatures_management.assert_called_once_with(
+        fake_arcpy.MakeXYEventLayer_management.return_value, str(out_fc)
     )
     fake_mapping.Layer.assert_called_once_with(str(out_fc))
     fake_mapping.AddLayer.assert_called_once_with(df, fake_mapping.Layer.return_value)
@@ -101,10 +106,10 @@ def test_add_xy_table_with_excel_sheet_suffix_checks_workbook_existence(tmp_path
         str(tmp_path / "p.png"),
     )
 
-    # data_path 傳給 XYTableToPoint 時要保留完整的分頁限定路徑，只有存在檢查
+    # data_path 傳給 MakeXYEventLayer 時要保留完整的分頁限定路徑，只有存在檢查
     # 那一步才切掉 Sheet1$。
-    fake_arcpy.management.XYTableToPoint.assert_called_once()
-    called_args = fake_arcpy.management.XYTableToPoint.call_args[0]
+    fake_arcpy.MakeXYEventLayer_management.assert_called_once()
+    called_args = fake_arcpy.MakeXYEventLayer_management.call_args[0]
     assert called_args[0] == qualified_path
 
 
@@ -126,7 +131,7 @@ def test_add_xy_table_with_nonexistent_workbook_raises(tmp_path):
             str(tmp_path / "p.png"),
         )
 
-    fake_arcpy.management.XYTableToPoint.assert_not_called()
+    fake_arcpy.MakeXYEventLayer_management.assert_not_called()
 
 
 def test_add_xy_table_with_unsupported_extension_rejected(tmp_path):
@@ -149,4 +154,4 @@ def test_add_xy_table_with_unsupported_extension_rejected(tmp_path):
             str(tmp_path / "p.png"),
         )
 
-    fake_arcpy.management.XYTableToPoint.assert_not_called()
+    fake_arcpy.MakeXYEventLayer_management.assert_not_called()

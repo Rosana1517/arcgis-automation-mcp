@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """ArcPy script action generators for ArcMap legacy bridge.
 
 產生 buffer / clip / intersection / north_arrow / scale_bar / legend 等

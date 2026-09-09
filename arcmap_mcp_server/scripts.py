@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """ArcPy script templates for ArcMap（Python 2/3 compatible）。
 
 全部腳本用 Python 2.7 可執行的語法撰寫（不用 f-string、不用 type hints、

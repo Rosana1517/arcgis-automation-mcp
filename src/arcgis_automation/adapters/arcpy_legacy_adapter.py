@@ -89,6 +89,11 @@ class ArcMapLegacyAdapter(object):
     def __init__(self, arcpy_module=None):
         self._arcpy = arcpy_module if arcpy_module is not None else _import_arcpy()
 
+    def preprocess_change_spec(self, change_spec):
+        """預處理變更規格。子類別可覆寫（例如橋接器把 Excel 路徑轉成 CSV）。
+        預設不做任何修改，直接回傳原始 change_spec。"""
+        return change_spec
+
     def read_state(self, project_path):
         ensure_legacy_mxd_path(self._arcpy, project_path)
         mxd = self._arcpy.mapping.MapDocument(project_path)

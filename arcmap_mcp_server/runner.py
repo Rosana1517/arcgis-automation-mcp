@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """Runner：在 ArcMap Python 子行程裡執行 ArcPy 腳本，回傳結構化結果。
 
 設計對齊 Sangwxx/ArcGIS-Pro-Bridge-MCP-Server 的 arcgis_runtime_utils.py，

@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """doctor() 健康檢查的實作。
 
 從 server.py 拆出來維持單檔 300 行上限（ARCH.md 第 11 節），跟

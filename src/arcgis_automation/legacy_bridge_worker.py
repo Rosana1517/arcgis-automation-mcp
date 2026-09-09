@@ -13,6 +13,7 @@ from __future__ import print_function
 from __future__ import unicode_literals
 
 import json
+import os
 import sys
 import traceback
 
@@ -50,7 +51,11 @@ def _handle(request):
 
 
 def main():
-    request = json.loads(sys.stdin.read())
+    # Python 2.7 sys.stdin in text mode may decode bytes with the wrong
+    # console codepage (e.g. cp950 on TW Windows), mangling UTF-8 Chinese
+    # paths. Read raw bytes via os.read and decode UTF-8 ourselves.
+    raw = os.read(0, 10 * 1024 * 1024)
+    request = json.loads(raw.decode("utf-8"))
     try:
         result = _handle(request)
         print(json.dumps({"ok": True, "result": result}))

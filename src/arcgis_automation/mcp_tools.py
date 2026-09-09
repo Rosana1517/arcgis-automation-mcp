@@ -63,6 +63,13 @@ class MCPTools:
         job = self._get_job_or_raise(job_id)
         adapter = self._adapter_for(job)
 
+        # add_xy_table 的 Excel 路徑（含 \SheetN$ 分頁語法）可能需要在送出前
+        # 先轉成 CSV——橋接器（ArcMapLegacyBridgeAdapter）會覆寫此方法來處理；
+        # 純 Legacy Adapter 或 Pro Adapter 的預設實作是 no-op，直接回傳原始 spec。
+        # 這裡在 adapter.propose_change 與 store.set_pending_change 兩處都用
+        # 預處理後的 spec，避免 BridgesStore 的 JSON round-trip 把 mutation 吞掉。
+        change_spec = getattr(adapter, "preprocess_change_spec", lambda cs: cs)(change_spec)
+
         # 固定依 job_id 命名、每次覆蓋——多個 job 交錯操作時彼此的預覽互不影響，
         # 也不會在磁碟上累積歷史截圖檔案。
         preview_path = self._preview_dir / f"preview_{job_id}.png"

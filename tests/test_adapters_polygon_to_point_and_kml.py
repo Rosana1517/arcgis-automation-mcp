@@ -33,6 +33,7 @@ def _legacy_arcpy(layer_name, data_source):
     fake_mapping.ListLayers.return_value = [layer]
     fake_arcpy = mock.Mock()
     fake_arcpy.mapping = fake_mapping
+    fake_arcpy.FeatureToPoint_management = mock.Mock()
     return fake_arcpy, fake_mapping
 
 
@@ -63,7 +64,7 @@ def test_legacy_polygon_to_point_calls_feature_to_point_and_adds_layer(tmp_path)
         str(tmp_path / "p.png"),
     )
 
-    fake_arcpy.management.FeatureToPoint.assert_called_once_with(
+    fake_arcpy.FeatureToPoint_management.assert_called_once_with(
         r"C:\data\districts.shp", out, "CENTROID")
     fake_mapping.AddLayer.assert_called_once()
     assert result["success"] is True
@@ -81,7 +82,7 @@ def test_legacy_polygon_to_point_honours_explicit_point_location(tmp_path):
         str(tmp_path / "p.png"),
     )
 
-    assert fake_arcpy.management.FeatureToPoint.call_args[0][2] == "INSIDE"
+    assert fake_arcpy.FeatureToPoint_management.call_args[0][2] == "INSIDE"
 
 
 def test_legacy_polygon_to_point_creates_missing_output_directory(tmp_path):

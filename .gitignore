@@ -31,6 +31,12 @@ gui_*.png
 screenshot*.png
 _gui_screenshot.png
 
+# MCPTools.propose_change 依 job_id 命名的預覽截圖（preview_{job_id}.png）。
+# 真機驗證腳本若把 preview_dir 指到專案根目錄（見 handoff/spec_03_04/
+# verify_spec03_04_realmachine.py），每次跑都會在根目錄留下一批 UUID 檔名
+# 的 PNG，純粹是驗證過程的暫存輸出，不需要版控。
+/preview_*.png
+
 # git commit -F 用的暫存訊息檔。
 .git_commit_msg.txt
 

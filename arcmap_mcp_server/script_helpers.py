@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """ArcMap MCP Server 共享工具常數（Python 2/3 相容）。
 
 此模組包含嵌進 ArcPy 腳本字串的 helper 程式碼與安全序列化函式。

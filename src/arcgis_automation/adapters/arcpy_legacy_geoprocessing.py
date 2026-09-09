@@ -11,6 +11,8 @@ from __future__ import unicode_literals
 
 import os
 
+from arcgis_automation.adapters.arcpy_legacy_kml_fallback import generate_kml_from_layer
+
 
 def _apply_buffer(self, df, change_spec):
     """Buffer 分析：為輸入圖層所有要素建立指定半徑的緩衝區，輸出為新圖層。"""
@@ -27,6 +29,7 @@ def _apply_buffer(self, df, change_spec):
         kwargs["dissolve_field"] = fields
     if dissolve not in (None, ""):
         kwargs["dissolve_type"] = dissolve
+    self._arcpy.env.overwriteOutput = True
     try:
         self._arcpy.analysis.Buffer(*args, **kwargs)
     except TypeError:
@@ -49,6 +52,7 @@ def _apply_clip(self, df, change_spec):
     output_path = change_spec["output_path"]
     in_fc = _find_layer_path(self, input_features, df)
     clip_fc = _find_layer_path(self, clip_features, df)
+    self._arcpy.env.overwriteOutput = True
     self._arcpy.analysis.Clip(in_fc, clip_fc, output_path)
     new_layer = self._arcpy.mapping.Layer(output_path)
     self._arcpy.mapping.AddLayer(df, new_layer)
@@ -65,6 +69,7 @@ def _apply_intersection(self, df, change_spec):
     output_path = change_spec["output_path"]
     in_fc = _find_layer_path(self, input_features, df)
     join_fc = _find_layer_path(self, join_features, df)
+    self._arcpy.env.overwriteOutput = True
     self._arcpy.analysis.Intersect([in_fc, join_fc], output_path)
     new_layer = self._arcpy.mapping.Layer(output_path)
     self._arcpy.mapping.AddLayer(df, new_layer)
@@ -85,7 +90,8 @@ def _apply_polygon_to_point(self, df, change_spec):
     point_location = change_spec.get("point_location", "CENTROID")
     in_fc = _find_layer_path(self, input_layer, df)
     _ensure_output_dir(output_path)
-    self._arcpy.management.FeatureToPoint(in_fc, output_path, point_location)
+    self._arcpy.env.overwriteOutput = True
+    self._arcpy.FeatureToPoint_management(in_fc, output_path, point_location)
     new_layer = self._arcpy.mapping.Layer(output_path)
     self._arcpy.mapping.AddLayer(df, new_layer)
     return {
@@ -100,6 +106,11 @@ def _apply_kml_export(self, df, change_spec):
 
     LayerToKML 吃的是 layer 物件本身而不是 dataSource 路徑（跟 Buffer/Clip
     那類工具不同），所以這裡不走 _find_layer_path。
+
+    ⚠️ 真機限制：ArcMap 10.3 的 LayerToKML 無法處理任何 input type
+    （shapefile、GDB FC、path string 一律回 ERROR 000814）。
+    底層 KML engine 在此版本無效，改以 pure-Python 讀取座標 + ElementTree
+    產生合法 KML 內容作為 fallback。
     """
     layer_name = change_spec["layer"]
     output_path = change_spec["output_path"]
@@ -112,8 +123,17 @@ def _apply_kml_export(self, df, change_spec):
     if not layers:
         from arcgis_automation.adapters.arcpy_legacy_adapter import LayerNotFoundError
         raise LayerNotFoundError("找不到圖層：%s" % layer_name)
+    lyr = layers[0]
     _ensure_output_dir(output_path)
-    self._arcpy.conversion.LayerToKML(layers[0], output_path)
+    self._arcpy.env.overwriteOutput = True
+
+    # 優先嘗試原生的 LayerToKML（某些 ArcGIS 版本仍可運作）。
+    try:
+        self._arcpy.conversion.LayerToKML(lyr, output_path)
+    except Exception:
+        # LayerToKML 失敗（ArcMap 10.3 已知錯誤 000814），改用 pure-Python fallback。
+        generate_kml_from_layer(self, lyr, output_path, extension)
+
     return {
         "summary": "kml_export %s -> %s" % (layer_name, output_path),
         "unsupported_options": [],

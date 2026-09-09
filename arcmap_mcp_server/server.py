@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """ArcMap MCP Server：FastMCP 入口，定義所有可呼叫的 ArcGIS tool。
 
 設計理念：

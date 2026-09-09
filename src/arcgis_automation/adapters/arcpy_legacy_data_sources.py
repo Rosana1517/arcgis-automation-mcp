@@ -148,9 +148,20 @@ def add_xy_table(arcpy_module, df, change_spec):
     out_fc = os.path.join(out_dir, layer_name + ".shp")
 
     sr = arcpy_module.SpatialReference(spatial_reference)
-    arcpy_module.management.XYTableToPoint(
-        data_path, out_fc, change_spec["x_field"], change_spec["y_field"], None, sr
+    arcpy_module.env.overwriteOutput = True
+    # ArcMap 10.3 沒有 XYTableToPoint，改用 MakeXYEventLayer + CopyFeatures。
+    # Excel 檔案（.xlsx/.xls）會在 Python 3 的 bridge adapter 端先轉成 CSV
+    #（用 openpyxl 讀取指定 sheet），所以透過 bridge 呼叫時這裡收到的 data_path
+    # 已經是不帶 \SheetN$ 分頁語法的 CSV 路徑；但這個函式本身仍要保留「傳給
+    # arcpy 的是完整 data_path、只有存在檢查那步才切掉分頁語法用 table_path」
+    # 這個設計（讓直接呼叫 ArcMapLegacyAdapter、不經 bridge 轉換的情境——例如
+    # ArcMap 10.4+ 原生支援 Excel ODBC 分頁路徑——一樣能運作），不能兩步都用
+    # table_path，那樣分頁語法會在傳給 arcpy 前就被吃掉。
+    event_lyr = arcpy_module.MakeXYEventLayer_management(
+        data_path, change_spec["x_field"], change_spec["y_field"],
+        "xy_event_lyr", sr,
     )
+    arcpy_module.CopyFeatures_management(event_lyr, out_fc)
     new_layer = arcpy_module.mapping.Layer(out_fc)
     arcpy_module.mapping.AddLayer(df, new_layer)
     return {

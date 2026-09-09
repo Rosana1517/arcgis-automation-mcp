@@ -1,150 +1,260 @@
-# 交接：SPEC 03 / SPEC 04 真機驗證
+# 交接：SPEC 03 / SPEC 04 真機驗證續作
 
-**交接日期**：2026-09-08
-**交接原因**：本機 ArcMap GP 引擎目前卡死（授權子系統間歇性故障），無法繼續驗證。
-**這份文件寫給**：接手的另一個 agent／session（可能同一台機器待恢復後執行，也可能換機）。
+**交接日期**：2026-09-08  
+**這份文件寫給**：接手的另一個 LLM Agent / session  
+**目前狀態**：SPEC 03 全通；SPEC 04 的 CSV 路徑已通；Excel 分頁路徑已修到 `propose_change` 成功，但 `confirm_commit` 仍在 Step 2 失敗。
 
 ---
 
 ## 0. 一句話狀態
 
-SPEC 01、02 已完整完成並 commit（`2bf5722`、`6b68db6`）。SPEC 03、04
-（`specs/03_polygon_to_point_kml_export_realmachine.md`、
-`specs/04_add_xy_table_realmachine.md`）**只完成「呼叫 GP 引擎之前」的驗證路徑**，
-GP 相關的成功路徑（實際產生點/KML/XY 表格輸出）完全卡在本機環境問題，**不是程式碼
-問題**。詳見 `project_state.md` 最新兩節（標題含「SPEC 03/04」）。
+現在不是「整體 GP 引擎卡死、什麼都不能測」的階段了。這輪已經把 `add_xy_table`
+針對 Excel 分頁路徑（`file.xlsx\Sheet1$`）的三個真問題修掉兩個半：
 
-## 1. 開工前，第一件事：確認 GP 引擎是否健康
+1. `JobsStore` 的 JSON round-trip 會吞掉預處理後的 `data_path`
+2. 轉出 CSV 用 `utf-8-sig` 造成 BOM，ArcPy/ACE-ODBC 讀第一欄欄名出錯
+3. 固定 temp 目錄殘留的 `_xy_converted/` 與 `schema.ini` 會污染 CSV 解析
 
-**不要跳過這步、也不要假設「上次卡死這次應該好了」。** 這台機器的故障是間歇性的，
-歷史上（2026-08-25、2026-09-07 兩輪）反覆出現同一種模式：`import arcpy`／
-`CheckProduct`／`arcpy.mapping.MapDocument` 都可能秒過，但第一個真正呼叫 GP
-引擎的工具（如 `CreateFeatureclass_management`）卻無限期卡死。
+修完後的最新真機結果：
 
-```bash
-cd "C:\Users\Tong\Desktop\Project 2\ArcGIS自動化操控\handoff\spec_03_04"
-python probe_gp_health.py
+- SPEC 03：`polygon_to_point` / `kml_export` 已通
+- SPEC 04 Step 1：CSV WGS84 已通
+- SPEC 04 Step 2：Excel `Sheet1$`
+  - `propose_change`：已通
+  - `confirm_commit`：仍失敗，`ERROR 000212: Cannot create XY event source`
+- SPEC 04 Step 3：尚未驗到，因為 Step 2 先卡住
+
+所以接手 agent 的工作不是重做全部，而是**集中追 `confirm_commit` 為什麼會在同一份
+change_spec 下失敗，而 `propose_change` 卻成功**。
+
+## 1. 這輪已改過的檔案
+
+### `src/arcgis_automation/mcp_tools.py`
+
+已加：
+
+- `propose_change()` 內先呼叫 `adapter.preprocess_change_spec(change_spec)`
+- 預處理後的 `change_spec` 同時用於：
+  - `adapter.propose_change(...)`
+  - `store.set_pending_change(...)`
+
+目的：避免 `JobsStore.set_pending_change()` 的 `json.dumps()` / `json.loads()`
+把 bridge adapter 對 `change_spec["data_path"]` 的 mutation 吞掉。
+
+### `src/arcgis_automation/adapters/arcpy_legacy_adapter.py`
+
+已加：
+
+- no-op `preprocess_change_spec()`，預設直接回傳原 spec
+
+目的：讓 `MCPTools` 可以對所有 adapter 一視同仁呼叫，不必特判 bridge adapter。
+
+### `src/arcgis_automation/adapters/arcpy_legacy_bridge_adapter.py`
+
+已改三件關鍵事：
+
+1. `preprocess_change_spec()` 公開暴露 `_preprocess_excel_to_csv()`
+2. CSV 輸出編碼從 `utf-8-sig` 改成 `utf-8`
+3. temp 目錄從固定路徑改成 `tempfile.mkdtemp(prefix="arcgis_xypoint_")`
+
+現在流程是：
+
+- `add_xy_table` + Excel `data_path`
+- Python 3 端先用 `openpyxl` 讀 workbook / 指定 sheet
+- 轉成隔離 temp 目錄下的 CSV
+- 把 `change_spec["data_path"]` 改成該 CSV 路徑
+- 再送進 Python 2.7 worker 跑 ArcPy
+
+## 2. 已知最新驗證結果
+
+以 `handoff/spec_03_04/verify_spec03_04_realmachine.py` 為主測腳本。
+
+### 已通
+
+- SPEC 03 全部
+- SPEC 04 Step 1：`points_wgs84.csv`
+- SPEC 04 Step 2：`xy_table.xlsx\Sheet1$` 的 `propose_change`
+
+### 仍失敗
+
+SPEC 04 Step 2：
+
+```text
+tools.confirm_commit(job_id_spec04, r["change_token"])
+-> BridgeError
+-> ExecuteError: ERROR 000212: Cannot create XY event source
 ```
 
-- 印出 `[OK]` → GP 引擎健康，跳到第 2 節繼續。
-- 印出 `[BLOCKED]` → **不要重試超過 2-3 次**。記錄現象（用同一份 proof 檔手法，
-  不要只信 stdout），回報給使用者「GP 引擎仍卡死，需要換機或等機器恢復」，
-  更新 `project_state.md` 記一筆再停手。不要嘗試在程式碼裡「修好」——歷史已
-  證實這不是程式碼問題（見下方「已知地雷」第 1 條的診斷過程）。
+失敗點在 `mcp_tools.confirm_commit()` 內：
 
-## 2. 準備測試素材
+- 從 `pending_changes` 取回 `pending["change_spec"]`
+- 再呼叫 `adapter.confirm_commit(job["project_path"], pending["change_spec"])`
 
-### SPEC 04（add_xy_table）用的 CSV/xlsx——不需要 GP，直接跑
+換句話說，**不是 `propose_change` 內部 arcpy 呼叫本身不能跑**，而是：
+
+- 同一份邏輯在 `propose_change` 成功
+- 但從 store 取回後進 `confirm_commit` 失敗
+
+## 3. 已做過的診斷，避免重複踩坑
+
+### 已鎖定並修掉的根因
+
+#### A. BOM 問題
+
+以前 CSV 用 `utf-8-sig` 輸出，第一欄欄名會被 ArcPy 讀成帶 BOM 的字串，
+導致 `x_field` / `y_field` 對不上，觸發 `ERROR 000212`。
+
+這個已修掉。
+
+#### B. 固定 temp 目錄污染
+
+以前 temp 路徑固定在類似：
+
+`%TEMP%\arcgis_xypoint\xy_table.csv`
+
+那個目錄曾殘留：
+
+- `_xy_converted/`
+- `schema.ini`
+
+這些 ArcGIS / ACE-ODBC 相關殘留會干擾 CSV 解析。改成每次獨立 `mkdtemp()` 後，
+`propose_change` 已經能通，表示這個方向是對的。
+
+#### C. 不是 mxd 一開始就壞
+
+目前同一支驗證腳本裡：
+
+- SPEC 03 能通
+- SPEC 04 Step 1 CSV 能通
+- SPEC 04 Step 2 propose 能通
+
+代表不是「GP 引擎整體壞掉」或「這份 fixture mxd 根本不能跑」。
+
+### 已做過的重要對照實驗
+
+這些結論已經拿到，不要重做一輪：
+
+- Test A：temp CSV isolated path 仍 fail，表示不是只有 mxd 狀態
+- Test B：fixtures 目錄中的 CSV 可通
+- Test C：同一份 mxd 先跑 fixtures CSV，再跑 temp CSV，後者 fail
+- Test D：把 temp CSV 複製到 fixtures 目錄就通，表示**路徑位置有影響**
+- Test F：temp 路徑再加深一層可通，表示**不是 temp 本身，而是某些目錄狀態污染**
+
+這也是為什麼最後採用 `mkdtemp()` 隔離目錄。
+
+## 4. 接手後的最短路線
+
+### Step 1：直接重跑現成腳本，確認現況沒有漂移
 
 ```bash
-cd "C:\Users\Tong\Desktop\Project 2\ArcGIS自動化操控\handoff\spec_03_04"
-python make_fixtures.py
+cd "C:\Users\Tong\Desktop\Project 2\ArcGIS自動化操控"
+python handoff/spec_03_04/verify_spec03_04_realmachine.py
 ```
 
-輸出到 `./fixtures/`（已 gitignore，不進版控，依 SPEC 04 §4 決定）：
-- `points_wgs84.csv`：3 個台灣地標（台北101/台中公園/高雄85大樓），
-  `spatial_reference=4326, x_field=lon, y_field=lat`
-- `points_twd97.csv`：同 3 點換算 TWD97 TM2，
-  `spatial_reference=3826, x_field=X, y_field=Y`（若環境沒裝 pyproj 會跳過，不影響驗收）
-- `xy_table.xlsx`：2 個分頁——`Sheet1` 是干擾用假資料，`座標資料` 分頁才是
-  真正座標。**這個設計就是要測「分頁選擇有沒有真的生效」**：如果真機跑出來的
-  點位是空的/錯的，代表程式碼把 `Sheet1` 讀成目標分頁了，是 bug。
+預期：
 
-腳本會印出每個素材對應的 `data_path` 字串，直接複製貼上到 `propose_change` 的
-`change_spec` 裡即可，不用自己拼路徑（Excel 分頁路徑語法很容易拼錯）。
+- SPEC 03 全綠
+- SPEC 04 CSV 全綠
+- 卡在 Step 2 `confirm_commit`
 
-### SPEC 03（polygon_to_point/kml_export）用的 mxd——需要 GP 健康後才能跑
+如果現在連 Step 1 CSV 都掛了，先不要猜新原因，先檢查：
 
-```bash
-cd "C:\Users\Tong\Desktop\Project 2\ArcGIS自動化操控\handoff\spec_03_04"
-python build_fixture_mxd.py
-```
+- `%TEMP%` 是否又出現舊的 `arcgis_xypoint` 污染目錄
+- `make_fixtures.py` 是否被改過
+- `arcpy_legacy_bridge_adapter.py` 是否被回退
 
-輸出 `./fixtures/spec03_fixture.mxd`，內含一個圖層 `polygons`（3 個已知座標的
-正方形面，`FeatureToPoint` 應該輸出剛好 3 個點，方便核對）。
+### Step 2：優先查 `confirm_commit` 拿到的 `pending["change_spec"]` 到底是什麼
 
-⚠️ **這支腳本我沒能在真機上跑過**（寫的時候 GP 已經卡死），語法照 arcpy 文件
-寫但沒實測。第一次跑如果報錯，大概率是 `arcpy.da.InsertCursor`／
-`CreateFeatureclass_management` 的參數順序或型別問題，照錯誤訊息修過去即可，
-這不是核心產品碼，改壞了也不影響 `src/` 底下的東西。
+最重要的不是再猜 ArcPy，而是先確認資料面：
 
-⚠️ **不要用專案根目錄的 `test_project.mxd`** 當 SPEC 03 素材，除非你已經定位
-過它為什麼卡死（見下方「已知地雷」第 2 條）——用乾淨的 fixture 能把變因降到最低。
+1. `pending["change_spec"]["data_path"]` 是不是 isolate temp CSV 路徑
+2. 該路徑在 `confirm_commit` 當下是否真的存在
+3. 路徑內容是否仍是無 BOM 的 CSV
+4. `x_field` / `y_field` / `layer` 是否與 propose 時完全一致
 
-## 3. 驗證步驟
+建議做法：
 
-照 `specs/03_polygon_to_point_kml_export_realmachine.md` §5 與
-`specs/04_add_xy_table_realmachine.md` §5 的步驟做，走**真實**
-`ArcMapLegacyBridgeAdapter`（Python 3 → Python 2.7 bridge，不要 mock）。
-可以參考 `project_state.md` 裡「SPEC 03/04」那節記錄的 6 個已驗證案例
-的呼叫方式（`store.create_job` → `mcp_tools.propose_change(job_id, change_spec)`），
-用同樣的模式接著跑 GP 相關的成功路徑：
+- 寫一支很小的臨時診斷腳本，直接：
+  - `r = tools.propose_change(...)`
+  - `pending = store.get_pending_change(job_id)`
+  - `print(pending["change_spec"])`
+  - `os.path.exists(pending["change_spec"]["data_path"])`
+  - 再 `tools.confirm_commit(...)`
 
-- SPEC 03 §5 步驟 2-5：`polygon_to_point`（CENTROID/INSIDE）、
-  `kml_export`（.kml/.kmz）——這些是**這輪唯一還沒驗證到**的部分
-- SPEC 04 §5 步驟 1-3：CSV 真機跑通 + 座標值抽查、Excel 分頁路徑、
-  Excel 多分頁選擇生效——**這是 SPEC 04 最關鍵的問號，完全還沒驗證**
+不要先改 production code 加 debug print，先用外部 script 看清楚。
 
-驗證時務必：
-- **每步都用 proof 檔或讀輸出檔案確認**，不要只信 `propose_change`/
-  `confirm_commit` 回傳的 `success: True`——這輪 session 中段曾發生過一次
-  工具回傳結果被環境污染／捏造的事故（詳見 `project_state.md` 相關記錄，
-  搜尋「捏造」），從那之後養成的習慣是任何真機驗證都要有磁碟上的獨立證據。
-- 座標值抽查：真機輸出的點位跟 `make_fixtures.py` 印出的已知座標比對，
-  誤差應該在浮點精度範圍內，明顯偏移就是 bug（座標系統可能傳錯了）。
-- 找到任何 bug 就照專案慣例修（`arcpy_legacy_geoprocessing.py` 或
-  `arcpy_legacy_data_sources.py`），補上釘住的 pytest 測試，跑
-  `sh verify.sh` 全綠。
+### Step 3：如果 pending 資料正確，下一個假設是 commit 時的專案狀態差異
 
-## 4. 完成後
+要驗的不是「路徑對不對」而已，而是：
 
-1. 勾完 SPEC 03/04 的驗收標準清單。
-2. 更新 `project_state.md`：新增一節記錄這輪驗證結果（哪些通過、真機的
-   `FeatureToPoint`/`LayerToKML`/`XYTableToPoint` 行為細節、Excel 分頁路徑
-   到底能不能吃），格式比照既有的 SPEC 01/02/03-04 那幾節。
-3. 若有程式碼變更：`sh verify.sh` 全綠後 commit。
-4. 若沒有程式碼變更（純驗證通過）：只 commit `project_state.md` 更新。
-5. 建議找一個 agent 交叉檢核一次（本輪 SPEC 01/02/03-04 都是這樣做的，
-   抓到過 2 次真的回歸），不要自己審自己。
-6. 這份 `handoff/spec_03_04/` 資料夾在驗證完成後可以整個刪掉（連同這份
-   HANDOFF.md），它的使命就是接手這一輪，不是長期文件。
+- `propose_change` 是否把某種中間狀態留在 preview mxd / worker 流程裡，讓它可通
+- `confirm_commit` 對真 project_path 重跑時，遇到 layer name / output path / 既有圖層狀態衝突
 
-## 已知地雷
+建議兩個對照：
 
-1. **GP 引擎間歇性卡死**：見上方第 1 節。診斷方法（proof 檔逐行寫入 +
-   逾時偵測）已經被兩輪 session 獨立驗證過有效，`probe_gp_health.py`
-   就是把這套手法包成可重複跑的腳本。這不是我瞎猜的藉口——曾經有 agent
-   完全繞開本專案程式碼、直接呼叫 `python27.exe` 獨立重現同一個卡死點，
-   排除了是 `runner.py`/`bridge adapter` 本身 bug 的可能性。也測過磁碟路徑
-   workspace（排除 `in_memory` 這個變因）結果一致。
+1. **全新獨立 mxd 只跑 Step 2**
+   - 不先跑 SPEC 03
+   - 不先跑 SPEC 04 Step 1
+   - 直接建立 job，跑 Excel `Sheet1$`
 
-2. **`test_project.mxd`（專案根目錄，64 個圖層）列圖層列到一半卡死**：
-   2026-09-08 用 `arcpy.mapping.ListLayers` 走過一次，proof 檔顯示成功開啟
-   mxd、拿到 1 個 data frame、64 個圖層，但接著逐一存取圖層屬性時卡死，
-   沒查出是哪個圖層、哪個屬性。**這跟 GP 引擎卡死可能是兩個不同問題**
-   （這次測的是 `arcpy.mapping`，不是 GP 工具）——沒有進一步深挖，因為
-   `build_fixture_mxd.py` 提供的乾淨 fixture 已經能繞開這個地雷。如果之後
-   有需要用到 `test_project.mxd`，先預期它可能有一兩個壞掉的圖層資料來源。
+2. **同一份 preprocessed CSV，直接對 adapter 呼叫**
+   - 繞過 `MCPTools`
+   - 用同一份 `change_spec` 分別呼叫：
+     - `adapter.propose_change(...)`
+     - `adapter.confirm_commit(...)`
 
-3. **Windows bash 終端顯示中文亂碼是顯示問題，不是檔案問題**：這個環境的
-   bash 主控台 code page 顯示中文字串（含 `print()` 輸出、`git commit`
-   訊息）常會亂碼，但實際寫入磁碟的檔案內容（UTF-8）是對的。判斷素材/檔案
-   正確性要用 Read 工具或程式碼讀取比對，不要只看 bash 終端印出來的字。
+如果這樣仍是 propose 通、commit 掛，就幾乎可把問題收斂到：
 
-4. **Python 2.7 + `unicode_literals` 對 raw string 裡的 `\U`/`\u` 敏感**：
-   如果要手寫臨時診斷腳本組 arcpy code 字串，路徑裡含 `\Users` 這種字樣時，
-   organic的 raw string（`r"C:\Users\..."`）在 `from __future__ import
-   unicode_literals` 生效的環境下會被當成 unicode escape 解析而報錯
-   （`rawunicodeescape codec... truncated \uXXXX`）。改用正斜線路徑
-   （`"C:/Users/..."`）就沒事，本交接包裡的腳本都已經這樣寫。production
-   程式碼不受影響（路徑一律經 `_safe_repr`/json 跳脫，不是手寫 raw string）。
+- `confirm_commit` 路徑本身
+- 或 `ArcMapLegacyAdapter.confirm_commit` 最終落盤流程
 
-## 檔案清單
+## 5. 目前最值得懷疑的點
+
+以下是假說，**都還沒證實**，請逐一驗掉，不要直接改碼：
+
+1. `pending["change_spec"]` 雖然有 temp CSV 路徑，但 commit 時檔案已不存在或被其他測試清掉
+2. `confirm_commit` 走的是真 project mxd，跟 `propose_change` 的 preview copy 狀態不同
+3. `sheet1_points` 已在 mxd 中存在，同名圖層 / 同名輸出造成 ArcPy 行為差異
+4. `add_xy_table` 的輸出目錄 `_xy_converted/` 在 commit 時與前一步殘留互相干擾
+5. `JobsStore` 存回來的 `change_spec` 沒壞，但某些字串型別在 Python 3 → Python 2.7 邊界重新解讀時不同
+
+## 6. 驗證完成標準
+
+接手 agent 完成這輪工作的標準是：
+
+1. 找到並修掉 SPEC 04 Step 2 `confirm_commit` 失敗根因
+2. 重跑 `verify_spec03_04_realmachine.py`
+3. 看到至少以下結果：
+   - SPEC 03 全通
+   - SPEC 04 Step 1 CSV 全通
+   - SPEC 04 Step 2 Excel `Sheet1$` 全通
+   - SPEC 04 Step 3 Excel `座標資料$` 全通
+4. 跑 `sh verify.sh`
+5. 更新 `project_state.md`
+6. 視有無程式碼變更決定是否 commit
+
+## 7. 完成後要更新什麼
+
+### 必做
+
+1. 更新 `project_state.md`
+2. 如果改到 `src/`，補對應 pytest
+3. 跑 `sh verify.sh`
+
+### 建議寫進 `project_state.md` 的內容
+
+- Step 2 根因是什麼
+- 為什麼會出現「propose 成功 / commit 失敗」
+- 最終修法是什麼
+- Excel 分頁語法 `file.xlsx\Sheet1$` / `file.xlsx\座標資料$` 在真機上是否都可用
+
+## 8. 檔案清單
 
 | 檔案 | 用途 |
 |---|---|
-| `HANDOFF.md` | 這份文件 |
-| `probe_gp_health.py` | 開工前必跑：確認 GP 引擎健康 |
-| `make_fixtures.py` | 產生 SPEC 04 用的 CSV/xlsx（不需要 GP） |
-| `build_fixture_mxd.py` | 產生 SPEC 03 用的 mxd（需要 GP 健康，未實測過） |
-| `.gitignore` | 排除 `fixtures/`（產生的素材不進版控） |
+| `handoff/spec_03_04/HANDOFF.md` | 這份交接文件 |
+| `handoff/spec_03_04/verify_spec03_04_realmachine.py` | 主驗證腳本 |
+| `handoff/spec_03_04/make_fixtures.py` | 產生 CSV / xlsx fixture |
+| `src/arcgis_automation/mcp_tools.py` | `propose_change` 預處理入口 |
+| `src/arcgis_automation/adapters/arcpy_legacy_adapter.py` | `preprocess_change_spec()` no-op 基底 |
+| `src/arcgis_automation/adapters/arcpy_legacy_bridge_adapter.py` | Excel -> CSV 預處理主邏輯 |

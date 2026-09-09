@@ -813,6 +813,106 @@ bug**（既有邏輯、既有 mock 測試斷言都正確），所以沒有程式
 狀態建議每次開新 session 先探測一次（見 `gp_probe5.py`／`gp_probe6_diskpath.py` 手法：
 寫 proof 檔逐行追蹤 + `CheckProduct` 訊號），不要假設「上次能動這次也能動」。
 
+## 2026-09-09：SPEC 04 Step 2（Excel Sheet1$）confirm_commit 卡點——這輪被 GP 引擎再度卡死擋下，未取得新證據
+
+接手 `handoff/spec_03_04/HANDOFF.md` 記錄的續作（另一位 agent 在前一輪 session 已把
+SPEC 03 修到全通、SPEC 04 CSV 全通、SPEC 04 Excel `Sheet1$` 的 `propose_change` 修到
+成功，但 `confirm_commit` 仍失敗於 `ERROR 000212: Cannot create XY event source`）。
+
+**這輪目標**：不猜根因，先用真機證據回答「pending change 裡的 `data_path` 是不是
+預期的隔離 temp CSV、commit 當下檔案還在不在、內容對不對」，再視情況做「全新乾淨
+mxd 只跑 Step 2」與「繞過 MCPTools 直接呼叫 adapter」兩個對照實驗，鎖定問題在
+`JobsStore` round-trip、`MCPTools.confirm_commit`、還是 adapter 的 commit 路徑本身。
+
+**這輪的實際結果：完全卡在起步——本機 GP 引擎又壞了，不是新問題，也不是程式碼問題**：
+
+1. 先重跑 `verify_spec03_04_realmachine.py` 對照現況，結果**第一個 GP 呼叫**（SPEC 03
+   Step 2 `polygon_to_point` propose，交接文件宣稱這步「已通」）就逾時 120 秒卡死。
+2. 用完全不碰本專案任何程式碼/fixture 的 `probe_gp_health.py`（只呼叫
+   `arcpy.CreateFeatureclass_management` 到一個全新的 scratch gdb）獨立探測，**連續
+   3 次、每次都卡在同一點**：`import arcpy` 秒過、`CheckProduct('ArcInfo')` 回
+   `NotLicensed` 秒過，但 `CreateFeatureclass_management` 呼叫下去就無限期卡死，
+   proof 檔停在 `step3_about_to_call_gp` 之後，`step4_gp_call_done` 永遠等不到。
+3. 這證實了：**不是這份 fixture mxd 特有的問題**（探針完全不碰它），**也不是這輪
+   要修的 `add_xy_table`/Excel 相關程式碼的問題**（探針連 add_xy_table 都沒呼叫到）。
+   跟 2026-08-25、2026-09-07/08 記錄過的同一種機器授權子系統間歇性故障完全一致——
+   前一位 agent 那輪能一路迭代到 10 幾支 `debug_kml_fix*.py` 都跑得動，代表當時 GP
+   是健康的；這輪重開 session 後機器狀態又變了，是這台機器的已知間歇性特性，不是
+   回退或新引入的 bug。
+
+**副觀察（非本輪根因，但值得下一輪處理前留意）**：`spec03_fixture.mxd` 目前的
+`read_state()` 顯示圖層是 `["csv_points", "inside_pts", "centroid_pts", "test_direct",
+"polygons"]`——代表這份 fixture mxd 被前面很多輪 `confirm_commit` 真的寫入、疊加過
+（`confirm_commit` 會 `saveACopy` 後 rename 回 `project_path`，是有狀態的持久化，
+不是每次重跑都乾淨）。這是測試衛生問題，不是本輪卡點的根因（探針完全沒碰這份
+mxd 也照樣卡死），但下一輪如果要做「實驗 A：全新乾淨 mxd」，不能直接複用這份
+已經髒掉的 fixture，要嘛用 `build_fixture_mxd.py` 重新生一份、要嘛用
+`blank_seed.mxd` 現生（`diag_spec04_step2.py` 已經這樣做，見下）。
+
+**這輪唯一的產出**：新增 `handoff/spec_03_04/diag_spec04_step2.py`——已經寫好、
+**尚未執行過一次**（GP 卡死，跑不了）。內容涵蓋接手指示的 Stage 2 五個資料面問題
+（pending change_spec 到底是什麼、data_path 是不是隔離 temp CSV、commit 當下是否
+存在、內容有無 BOM、x_field/y_field/layer 是否一致）+ 實驗 A（用全新 `blank_seed.mxd`
+複本，不共用 SPEC03/Step1 疊加過的狀態）+ 實驗 B（繞開 `MCPTools`/`JobsStore`，直接
+對 `adapter.propose_change`/`adapter.confirm_commit` 呼叫同一份 preprocessed spec，
+排除 JSON round-trip 是否吞掉東西）。**沒有動 `src/` 任何程式碼**——沒有真機證據前
+不改代碼，是刻意的決定，不是忘記做。
+
+**這輪順手修掉的、跟 GP 卡死無關的真回歸**（在 GP 卡死、跑不動真機驗證的空檔，
+先讓既有的 mock 測試套件變回綠燈，這些是每次跑 `sh verify.sh` 都測得到、不需要
+真機的問題）：
+
+1. `sh verify.sh` 一開始就是紅的：3 個 ruff lint 錯誤（`arcpy_legacy_data_sources.py`
+   多 import 了沒用到的 `shutil`/`tempfile`；`arcpy_legacy_geoprocessing.py` 有個
+   賦值後沒用到的 `ds = lyr.dataSource`）+ 4 個 pytest 失敗——這些都是前一位 agent
+   把 `FeatureToPoint`/`XYTableToPoint` 從 `.management.X` 改成 `X_management`（真機
+   驗證發現 ArcMap 10.3 沒有 `.management` 這個 namespace，只有底線命名的舊式
+   API）之後，沒有同步更新對應的 mock 測試斷言。三個測試（
+   `test_legacy_polygon_to_point_honours_explicit_point_location`、
+   `test_add_xy_table_with_csv_creates_point_layer`、
+   `test_add_xy_table_with_excel_sheet_suffix_checks_workbook_existence`）已改成斷言
+   新的 API 名稱（`FeatureToPoint_management`、`MakeXYEventLayer_management` +
+   `CopyFeatures_management`），邏輯本身沒有動。
+2. `arcpy_legacy_geoprocessing.py` 因為新增的 KML pure-Python fallback
+   （`_generate_kml_from_layer`）超過 300 行上限（313 行）。抽成獨立檔案
+   `arcpy_legacy_kml_fallback.py`（`generate_kml_from_layer()`），呼叫端改成
+   import，邏輯完全沒動，純搬移。
+3. `handoff/spec_03_04/verify_spec03_04_realmachine.py` 也超過 300 行（439 行）——
+   `test_file_size_limit.py` 的掃描範圍刻意含整個專案根目錄、不只 `src/`（見該
+   測試檔自己的註解：避免漏掃根目錄），所以沒有排除 `handoff/`，改用專案既有的
+   拆檔慣例：拆成 `verify_helpers.py`（共用的 proof/讀取輔助函式）、
+   `verify_spec03_realmachine.py`（`run_spec03()`）、
+   `verify_spec04_realmachine.py`（`run_spec04()`），主檔變成薄殼 orchestrator。
+   邏輯逐行搬移，沒有改動任何判斷條件。
+4. **一個真的、跟 GP 無關的既有邏輯回歸**：`add_xy_table()`（
+   `arcpy_legacy_data_sources.py`）把 `MakeXYEventLayer_management` 的第一個參數
+   從 `data_path`（保留完整 `\SheetN$` 分頁語法）誤改成 `table_path`（
+   `xy_table_workbook_path()` 已經把分頁語法切掉、只用來做存在檢查的版本）。
+   這違反了函式自己的既有設計意圖（docstring 與既有測試都明講：只有存在檢查
+   那一步該切分頁語法，傳給 arcpy 那步要保留完整路徑，讓不經 bridge 轉換、
+   直接呼叫 `ArcMapLegacyAdapter` 的情境——例如原生支援 Excel ODBC 分頁路徑的
+   ArcMap 10.4+——一樣能運作）。已修正為傳 `data_path`。
+   **重要澄清**：這個修正對「本專案實際的 bridge 流程」是 no-op——Excel 檔案
+   在 Python 3 端的 `preprocess_change_spec()` 已經先轉成不帶分頁語法的 CSV
+   路徑，所以 `add_xy_table()` 收到的 `data_path` 本來就沒有 `\SheetN$` 尾巴，
+   `table_path == data_path`。也就是說**這不是 SPEC 04 Step 2 `confirm_commit`
+   `ERROR 000212` 的根因**，只是一個獨立、值得修的既有設計回歸，靠既有測試
+   （沒有被我改邏輯、只改了 API 名稱斷言）攔到的。
+
+修完這 4 點後 `sh verify.sh` 全綠（309 個測試）。
+
+**下一輪接手者**：先跑 `python handoff/spec_03_04/probe_gp_health.py` 確認 GP 是否
+恢復（不要重試超過 2-3 次）。健康的話，直接跑
+`python handoff/spec_03_04/diag_spec04_step2.py`，一次就能拿到 Stage 2 + 實驗 A + 
+實驗 B 的完整證據，不用再重新設計診斷流程。SPEC 04 Step 2 的 `confirm_commit`
+`ERROR 000212` 根因**依然未知**，以下都還只是假說、都還沒被證實或證偽：
+`pending["change_spec"]` 資料面是否正確、commit 時 CSV 是否還在、`propose_change`
+是否已經把某種只在該次 GP 呼叫裡才有效的中間狀態用掉了、`MakeXYEventLayer_management`
+對同一份 CSV 連續呼叫兩次（propose 一次、confirm 一次，這是整個 codebase 對所有
+action 的既有設計模式，SPEC03 的 buffer/clip/polygon_to_point 等都是這樣、且都測
+過沒事）是否唯獨對 CSV-based event layer 有特殊的 driver 層級副作用（例如
+schema.ini 或 lock 殘留在 `tempfile.mkdtemp()` 那個目錄裡）。
+
 ## 每次開新對話，第一條訊息這樣說：
 
 ```

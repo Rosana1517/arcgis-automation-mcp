@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """ArcPy script templates for ArcMap（Python 2/3 compatible）。
 
 本模組專注於 list_layers_detailed / raw_arcpy 等擴充腳本模板。

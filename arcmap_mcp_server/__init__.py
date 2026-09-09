@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """ArcMap MCP Server：讓 AI Agent 透過 MCP protocol 操控本機 ArcMap（.mxd）。
 
 架構對齊 Sangwxx/ArcGIS-Pro-Bridge-MCP-Server 的 code-injection 模式，
