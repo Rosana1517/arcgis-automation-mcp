@@ -141,3 +141,26 @@ def test_worker_env_sets_pythonpath_to_src_dir():
     adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
     env = adapter._worker_env()
     assert env["PYTHONPATH"].endswith("src")
+
+
+def test_worker_env_sets_lm_license_file_when_service_txt_exists(monkeypatch):
+    """Subprocess 沒有 LM_LICENSE_FILE 時，FlexNet 找不到授權伺服器，GP
+    工具會卡死。_worker_env() 應自動尋找 service.txt 並設入環境變數。"""
+    fake_service = "C:\\fake\\License10.3\\bin\\service.txt"
+    monkeypatch.setattr(
+        "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.find_license_file",
+        lambda: fake_service,
+    )
+    adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
+    env = adapter._worker_env()
+    assert env.get("LM_LICENSE_FILE") == fake_service
+
+
+def test_worker_env_preserves_existing_lm_license_file():
+    """若呼叫端已自行設定 LM_LICENSE_FILE，不應被覆蓋。"""
+    with mock.patch.dict(
+        "os.environ", {"LM_LICENSE_FILE": "C:\\user\\my_service.txt"}
+    ):
+        adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
+        env = adapter._worker_env()
+        assert env["LM_LICENSE_FILE"] == "C:\\user\\my_service.txt"

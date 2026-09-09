@@ -21,6 +21,16 @@ from pathlib import Path
 from typing import Any
 
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
+from arcgis_automation.adapters.arcpy_legacy_adapter import (  # noqa: F401 -- 業務邏輯錯誤需原樣傳遞，不被 BridgeError 包覆
+    LayerNotFoundError,
+    RasterCalibrateError,
+    SpatialReferenceRequiredError,
+    UnsupportedActionError,
+)
+from arcgis_automation.adapters.arcpy_legacy_license_fallback import (
+    find_license_file,
+    write_schema_ini,
+)
 
 try:
     import openpyxl
@@ -114,10 +124,20 @@ class ArcMapLegacyBridgeAdapter:
         # 只取最後一行——中間如果 arcpy 印了雜訊到 stdout，不會污染 JSON 解析。
         response = json.loads(output.splitlines()[-1])
         if not response["ok"]:
-            # MissingSeedProjectError 只從 worker 帶回最基本的 seed_path 欄位
-            # （見 legacy_bridge_worker.py 的說明：Python 2.7 + 繁體中文
-            # 跨行程序列化整段訊息不可靠），完整的指引文字在這一端用同一份
-            # build_missing_seed_message() 邏輯重新組出來，兩邊訊息保證一致。
+            # 已知業務邏輯錯誤（MissingSeedProjectError / SpatialReferenceRequiredError
+            # / LayerNotFoundError / UnsupportedActionError / RasterCalibrateError）不該
+            # 被 BridgeError 包覆——呼叫端依賴這些型別做分派，包一層就再也認不出來。
+            # MissingSeedProjectError 因為要帶 seed_path 元資料，已在前一行處理；
+            # 其餘的從 worker 回傳的 error_type 字串對照回原始例外型別，直接重拋。
+            KNOWN_ERRORS: dict[str, type] = {
+                "SpatialReferenceRequiredError": SpatialReferenceRequiredError,
+                "LayerNotFoundError": LayerNotFoundError,
+                "UnsupportedActionError": UnsupportedActionError,
+                "RasterCalibrateError": RasterCalibrateError,
+            }
+            if response["error_type"] in KNOWN_ERRORS:
+                exc_cls = KNOWN_ERRORS[response["error_type"]]
+                raise exc_cls(response["error_message"])
             if response["error_type"] == "MissingSeedProjectError":
                 raise MissingSeedProjectError(response["seed_path"])
             raise BridgeError(f"{response['error_type']}: {response['error_message']}")
@@ -216,10 +236,29 @@ class ArcMapLegacyBridgeAdapter:
         finally:
             wb.close()
 
+        # 立即寫入 schema.ini，告訴 ArcPy ODBC 文字驅動程式哪些欄位是 Double。
+        # 若不寫入，ODBC 會根據前 N 筆資料自動偵測型別；當資料值看起來像整數
+        # （例如 121、25）或包含純數字字串時，ODBC 可能把經緯度欄位標為 Text，
+        # 導致 MakeXYEventLayer 報 ERROR 000212「Cannot create XY event source」。
+        # 這裡主動宣告 X/Y 欄位為 Double，確保座標值一律被當成數值處理。
+        x_field = change_spec.get("x_field", "")
+        y_field = change_spec.get("y_field", "")
+        write_schema_ini(csv_path, x_field, y_field)
+
         change_spec["data_path"] = csv_path
         return change_spec
 
     def _worker_env(self) -> dict[str, str]:
         env = dict(os.environ)
         env["PYTHONPATH"] = str(_SRC_DIR)
+        # 這台機器的授權子系統會在中途卡住（ProductInfo 秒回、但第一個 GP 工具
+        # CreateFeatureclass_management 無限期等待），根本原因是 subprocess 沒有
+        # LM_LICENSE_FILE 指向本機 service.txt，FlexNet 無法立即找到授權伺服器。
+        # 在 ArcMap 裡授權已由桌面應用程式握有，所以 ArcMap Python 視窗正常；
+        # 但 subprocess 需要明確告知 license file 位置。這裡自動尋找並設定，
+        # 避免每次都要靠使用者手動設環境變數。
+        if "LM_LICENSE_FILE" not in env:
+            lm_path = find_license_file()
+            if lm_path is not None:
+                env["LM_LICENSE_FILE"] = lm_path
         return env

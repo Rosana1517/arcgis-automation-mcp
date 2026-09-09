@@ -94,11 +94,16 @@ class MCPTools:
             }
 
         change_token = self._store.set_pending_change(job_id, change_spec)
+        # add_xy_table 的 Excel 路徑經 preprocess 後會變成 temp CSV 路徑，
+        # 輸出 shapefile 的位置跟着 CSV 所在目錄走（不再是原始 Excel 同目錄）。
+        # 讓呼叫端（驗證腳本等）能從回傳值拿到真實 data_path，進而算出輸出路徑。
+        preprocessed_data_path = change_spec.get("data_path")
         return {
             "preview_path": str(preview_path),
             "diff_summary": result["diff_summary"],
             "change_token": change_token,
             "unsupported_options": [],
+            "preprocessed_data_path": preprocessed_data_path,
         }
 
     def confirm_commit(self, job_id: str, change_token: str) -> dict[str, Any]:

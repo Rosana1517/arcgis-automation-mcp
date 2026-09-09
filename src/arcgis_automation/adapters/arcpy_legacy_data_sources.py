@@ -146,6 +146,8 @@ def add_xy_table(arcpy_module, df, change_spec):
     if not os.path.exists(out_dir):
         os.makedirs(out_dir)
     out_fc = os.path.join(out_dir, layer_name + ".shp")
+    if not os.path.exists(os.path.dirname(out_fc)):
+        os.makedirs(os.path.dirname(out_fc))
 
     sr = arcpy_module.SpatialReference(spatial_reference)
     arcpy_module.env.overwriteOutput = True
