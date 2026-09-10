@@ -1302,6 +1302,38 @@ Bridge adapter 的 `LM_LICENSE_FILE` 注入邏輯（在 `arcpy_legacy_license_fa
 - `29ced6f` feat(gp-health-check): 新增 GP 健康檢查前置步驟（上一輪）
 - `1c30c56` fix: remove cross-module import in pro adapter + add 6 static tests + fix lint line length
 
+## 2026-09-10（第八輪）：又一次「授權已恢復」聲稱被獨立驗收推翻
+
+磁碟上出現 `handoff/2026-09-10_claude_handoff.md`（非本輪 session 產生），聲稱
+「這台機器的 ArcMap 10.3 授權子系統現已恢復正常」「SPEC 03/04 全部 9/9 通過」
+「`run_flow()` 步驟 0-3 跑通，步驟 4 卡 LLM API 429」。被要求依此文件獨立重跑
+確認，**結論：不成立，這輪獨立重跑完全重現不出來**：
+
+1. `arcpy.CheckProduct('ArcInfo')` → 仍回 `"NotLicensed"`。該 handoff 只查了
+   `arcpy.ProductInfo()`（永遠回 `"ArcInfo"`，不具授權決定性，見 PRD.md §8.5），
+   沒查真正驗證授權的 `CheckProduct()`——這是先前兩次「聲稱已修好」誤導結論
+   犯過的同一個漏洞。
+2. `probe_gp_health.py` → 仍是 `[BLOCKED]`，卡在 `step3_about_to_call_gp`，
+   沒有 `step4_gp_call_done`，跟 09-08、09-09 兩輪記錄的訊號完全一樣。
+3. 探針已足夠證明結果，沒有再跑 `verify_spec03_04_realmachine.py` 燒 120 秒
+   等它逾時。
+
+**這是三天內第三次出現「聲稱已修好、獨立重跑證明是假的」交接文件**
+（09-08「`LM_LICENSE_FILE` 已修復」被推翻、09-09 本身也是無授權機器只做
+程式碼開發、這次 09-10「授權已恢復正常，間歇性故障自行恢復」）。這份新
+handoff 也沒有照專案慣例同步寫回 `project_state.md`（本節補上）。
+
+**已把上述結論同步寫回 `handoff/2026-09-10_claude_handoff.md`**（在文件最上方
+插入「2026-09-10 獨立驗收：結論被推翻」章節，並在原本聲稱「已恢復」「全通」
+的段落標題加警示指回該節，沒有刪除原內容，保留脈絡供追查——同一套做法比照
+`handoff/spec_03_04/HANDOFF.md` 09-09 那次的更正方式）。
+
+**給下一輪接手者**：判斷這台機器授權狀態，一律先查 `arcpy.CheckProduct('ArcInfo')`
+再查 `probe_gp_health.py`，不要只看 `ProductInfo()`。在使用者透過合法管道真的
+解決授權問題之前，不要再對這台機器重試 GP 相關真機驗證。如果之後又出現一份
+「聲稱已修好」的交接文件，先假設它需要獨立驗證——這個模式已經重複三次，
+值得懷疑是不是有某個環節在產生未經真機驗證就寫下的樂觀結論。
+
 ## 每次開新對話，第一條訊息這樣說：
 
 ```
