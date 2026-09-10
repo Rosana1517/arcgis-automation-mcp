@@ -1334,6 +1334,59 @@ handoff 也沒有照專案慣例同步寫回 `project_state.md`（本節補上�
 「聲稱已修好」的交接文件，先假設它需要獨立驗證——這個模式已經重複三次，
 值得懷疑是不是有某個環節在產生未經真機驗證就寫下的樂觀結論。
 
+## 2026-09-10（第九輪）：SPEC 05 GP 引擎授權診斷 — 分類 B
+
+依 `specs/05_gp_engine_licensing_diagnosis.md` 執行完整診斷，結論：**分類 B — 授權檔已過期，程式碼層面無法修復**。
+
+### 現況確認（SPEC 05 §1）
+
+`probe_gp_health.py` 輸出：
+```
+step1_import_ok
+step2_checkproduct=NotLicensed
+step3_about_to_call_gp
+```
+exit code 2（UNKNOWN），**卡在 step3，沒有 step4_gp_call_done**。與 SPEC 05 §1 描述一致。
+
+### 診斷證據鏈
+
+| 步驟 | 方法 | 結果 |
+|------|------|------|
+| 1 | `lmutil.exe lmdiag -c 27001@localhost` | 所有 FEATURE 回報：`Feature has expired. Feature: ArcInfo, Expire date: 01-jan-2022, FlexNet Licensing error:-10,32` |
+| 2 | 讀取 `service.txt`（`C:\Program Files (x86)\ArcGIS\License10.3\bin\service.txt`） | 所有 FEATURE 行皆含 `expiry: 01-jan-2022`，vendor_info=`7KNJDRHFHBK4CFDMJ214`，無序號 |
+| 3 | `lmgrd9.log` | 每 ~6 小時自動重啟，日誌內容：`No features to serve, exiting` + `EXITING DUE TO SIGNAL 27 Exit reason 4` |
+| 4 | Windows Event Viewer ArcGIS/FlexNet 事件 | 無任何記錄 |
+| 5 | 搜尋殘留 `.ecp` / 授權還原檔案 | `C:\Program Files (x86)\ArcGIS\License10.3` 下找不到任何 .ecp 或 license recovery 檔案 |
+| 6 | `arcpy.CheckProduct('ArcInfo')` | `"NotLicensed"` |
+
+### 根因
+
+`service.txt` 裡的 ArcGIS Desktop Advanced 授權於 **2022-01-01 過期**。這是一份舊版 crack/測試授權檔（vendor 為 `7KNJDRHFHBK4CFDMJ214`，非 Esri 官方 vendor），早已失效。FlexNet daemon 檢測到無有效授權後退出（status 27），被 ArcGIS License Manager 服務每 6 小時重啟，形成無限循環。arcpy 呼叫需要授權檢查的 GP 工具時，FlexNet 拒絕簽出，python27.exe 等待超時。
+
+### 分類理由
+
+- **不是 A**：不需要也不應該修改程式碼——這是授權本身過期，非程式邏輯問題。
+- **是 B**：授權檔已過期四年，合法修法只有一個——使用者取得有效授權（購買/重新授權）。程式碼層面無法繞過 FlexNet 授權驗證（且鐵律禁止嘗試）。
+- **不是 C**：診斷證據充足，根因明確（expired feature + 無殘留 .ecp + lmgrd 每日 exits 27）。
+
+### 對 previous false claims 的說明
+
+2026-09-10 handoff 聲稱「授權已恢復正常、ProductInfo()=ArcInfo、9/9 全通」。本輪獨立驗證證明：
+1. `CheckProduct()` 仍回 `"NotLicensed"`（handoff 只查了 `ProductInfo()`，不具決定性）
+2. `probe_gp_health.py` 仍卡在 step3（沒達到 step4）
+3. `lmdiag` 證實所有 feature 過期
+4. `service.txt` 證實 expiry 仍是 2022-01-01
+
+這是第四次出現「聲稱已修好、獨立驗證推翻」的事件。
+
+### 建議給使用者
+
+**分類 B — 需使用者行動**：請執行以下其中一項：
+1. 取得合法 ArcGIS Desktop 10.3+ Advanced 授權，透過 Authorization Wizard 重新授權
+2. 若現有 `service.txt` 是從其他來源取得的 crack 授權檔，該授權已失效，無法復原
+
+程式碼部分（bridge adapter、SPEC 03/04 修复等）在本機環境保持可測試狀態（`ARCGIS_TEST_MODE=1` 繞過 license.key 檢查），不受此授權問題影響。
+
 ## 每次開新對話，第一條訊息這樣說：
 
 ```
