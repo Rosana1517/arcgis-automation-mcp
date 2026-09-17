@@ -237,8 +237,26 @@ def run_in_arcmap(
 
 
 def _build_arcmap_subprocess_env(workspace: str | None = None) -> dict[str, str]:
-    """建立乾淨的 subprocess 環境變數，避免 TRAE sandbox / 虛擬環境污染。"""
-    drop_keys = {"PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "__PYVENV_LAUNCHER__"}
+    """建立乾淨的 subprocess 環境變數，避免 TRAE sandbox / 虛擬環境污染，
+    並移除認證相關變數防止洩漏至 ArcMap Python 子進程。"""
+    drop_keys = {
+        "PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "__PYVENV_LAUNCHER__",
+        # 認證與金鑰（與 _worker_env 黑名單一致，防止 ArcMap subprocess 讀取）
+        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+        "AZURE_CLIENT_SECRET", "AZURE_TENANT_ID", "AZURE_CLIENT_ID",
+        "AZURE_OPENAI_KEY", "AZURE_OPENAI_ENDPOINT",
+        "GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN",
+        "npm_config_token", "NPM_TOKEN",
+        "AUTH_PASSWORD", "password",
+        "MYSQL_ROOT_PASSWORD", "POSTGRES_PASSWORD", "MONGO_INITDB_ROOT_PASSWORD",
+        "SECRET_KEY", "DJANGO_SECRET_KEY",
+        "JWT_SECRET", "SIGNING_KEY", "ENCRYPTION_KEY",
+        "SLACK_BOT_TOKEN", "SLACK_USER_TOKEN",
+        "DISCORD_TOKEN", "DISCORD_BOT_TOKEN",
+        "TWITTER_API_KEY", "TWITTER_API_SECRET",
+        "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY",
+        "LLM_API_KEY", "LLM_BASE_URL", "OPENAI_BASE_URL",
+    }
     drop_prefixes = ("TRAE_", "UV_",)
     env = dict(os.environ)
     for key in list(env):

@@ -19,7 +19,7 @@ def _resolve_add_layer_source(arcpy, data_path):
     if ext in (".kml", ".kmz"):
         name = os.path.splitext(os.path.basename(data_path))[0]
         out_dir = os.path.dirname(data_path) or "."
-        arcpy.KMLToLayer_conversion(data_path, out_dir, name)
+        arcpy.conversion.KMLToLayer(data_path, out_dir, name)
         lyrx = os.path.join(out_dir, name + ".lyr")
         if os.path.exists(lyrx):
             return lyrx
@@ -32,15 +32,18 @@ def _add_xy_table(arcpy, df, change_spec):
     y_field = change_spec["y_field"]
     z_field = change_spec.get("z_field")
     spatial_reference = change_spec.get("spatial_reference")
-    out_layer_name = change_spec.get("out_layer_name", "XYTableOutput")
-    # z_field 是 MakeXYEventLayer 自己的第 6 個參數，不需要（也沒有）另一個
-    # 工具來補。原本這裡寫成 arcpy.Add XY Z Values_management(...)，函式名稱
-    # 中間有空白，整個 helper 區塊都無法 compile，連帶讓
-    # _resolve_add_layer_source 也一起失效。
-    arcpy.MakeXYEventLayer_management(
-        table_path, x_field, y_field, out_layer_name, spatial_reference, z_field)
-    arcpy.mapping.AddLayer(df, arcpy.mapping.Layer(out_layer_name))
-    return "added xy table: " + out_layer_name
+    layer_name = change_spec.get("layer", "XYTableOutput")
+    out_dir = os.path.join(os.path.dirname(table_path), "_xy_converted")
+    if not os.path.exists(out_dir):
+        os.makedirs(out_dir)
+    out_fc = os.path.join(out_dir, layer_name + ".shp")
+    sr = arcpy.SpatialReference(spatial_reference)
+    event_lyr = arcpy.MakeXYEventLayer_management(
+        table_path, x_field, y_field, "xy_event_lyr", sr, z_field)
+    arcpy.CopyFeatures_management(event_lyr, out_fc)
+    new_layer = arcpy.mapping.Layer(out_fc)
+    arcpy.mapping.AddLayer(df, new_layer)
+    return "added xy table: " + layer_name
 """
 
 

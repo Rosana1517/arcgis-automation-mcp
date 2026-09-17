@@ -18,7 +18,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
 from arcgis_automation.adapters.arcpy_legacy_adapter import (  # noqa: F401 -- 業務邏輯錯誤需原樣傳遞，不被 BridgeError 包覆
@@ -133,9 +133,12 @@ class ArcMapLegacyBridgeAdapter:
             )
 
         output = completed.stdout.strip().decode("utf-8") if completed.stdout else ""
+        stderr_text = (
+            completed.stderr.decode("utf-8", errors="replace").strip() if completed.stderr else ""
+        )
         if not output:
             raise BridgeError(
-                f"Legacy worker 沒有輸出任何結果（method={method}）。stderr: {completed.stderr}"
+                f"Legacy worker 沒有輸出任何結果（method={method}）。stderr: {stderr_text}"
             )
 
         # 只取最後一行——中間如果 arcpy 印了雜訊到 stdout，不會污染 JSON 解析。
@@ -169,7 +172,7 @@ class ArcMapLegacyBridgeAdapter:
 
     @staticmethod
     def _preprocess_excel_to_csv(change_spec: dict[str, Any]) -> dict[str, Any]:
-        """把 add_xy_table 的 Excel 路徑（含 \SheetN$ 分頁語法）轉成 CSV 路徑。
+        """把 add_xy_table 的 Excel 路徑（含 \\SheetN$ 分頁語法）轉成 CSV 路徑。
 
         注意：此方法會對輸入的 change_spec 進行淺拷貝後修改，不影響 caller 持有的原始 dict 引用。
         """
@@ -262,13 +265,11 @@ class ArcMapLegacyBridgeAdapter:
         # （例如 121、25）或包含純數字字串時，ODBC 可能把經緯度欄位標為 Text，
         # 導致 MakeXYEventLayer 報 ERROR 000212「Cannot create XY event source」。
         # 這裡主動宣告 X/Y 欄位為 Double，確保座標值一律被當成數值處理。
-        x_field = change_spec.get("x_field", "")
-        y_field = change_spec.get("y_field", "")
-        write_schema_ini(csv_path, x_field, y_field)
-
+        write_schema_ini(
+            csv_path, change_spec.get("x_field", ""), change_spec.get("y_field", "")
+        )
         change_spec["data_path"] = csv_path
         return change_spec
-
     @staticmethod
     def _worker_env() -> dict[str, str]:
         """複製 os.environ 移除敏感鍵（黑名單），強制設定 PYTHONPATH 與 LM_LICENSE_FILE。"""
@@ -276,6 +277,7 @@ class ArcMapLegacyBridgeAdapter:
         SENSITIVE_KEYS = frozenset([
             "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
             "AZURE_CLIENT_SECRET", "AZURE_TENANT_ID", "AZURE_CLIENT_ID",
+            "AZURE_OPENAI_KEY", "AZURE_OPENAI_ENDPOINT",
             "GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN",
             "npm_config_token", "NPM_TOKEN",
             "AUTH_PASSWORD", "password", "PWD",
@@ -286,6 +288,7 @@ class ArcMapLegacyBridgeAdapter:
             "DISCORD_TOKEN", "DISCORD_BOT_TOKEN",
             "TWITTER_API_KEY", "TWITTER_API_SECRET",
             "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY",
+            "LLM_API_KEY", "LLM_BASE_URL", "OPENAI_BASE_URL",
         ])
         for key in SENSITIVE_KEYS:
             env.pop(key, None)
