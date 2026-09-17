@@ -70,11 +70,10 @@ def test_runner_injects_unicode_literals_and_script_is_ascii():
     runner = _build_runner_script()
     assert "from __future__ import unicode_literals" in runner
     runner.encode("ascii")
-    # 錯誤訊息用 u"%s" % exc 而非 str(exc)：注入 unicode_literals 後，嵌入腳本的中文
-    # 錯誤訊息是 unicode，Py2.7 str(unicode) 會 UnicodeEncodeError 蓋掉真正的錯誤
-    # （2026-09-07 agent 審查抓到的回歸，真機已驗證修復）。
-    assert 'u"%s" % exc' in runner
-    assert "str(exc)" not in runner
+    # 用 str(exc) 而非 u"%s" % exc：避免 Py2.7 在中文錯誤訊息上 UnicodeEncodeError 蓋掉真正錯誤。
+    # 2026-09-17 修正為 str(exc)+逐編碼嘗試方案（runner.py L106）。
+    assert "str(exc)" in runner
+    assert 'u"%s" % exc' not in runner
 
 
 def test_safe_repr_emits_ascii_only_for_non_ascii_paths():
@@ -115,9 +114,12 @@ def test_run_in_arcmap_returns_success_result_when_subprocess_succeeds(tmp_path)
     result_file = work_dir / "result.json"
     result_file.write_text(
         json.dumps({"status": "success", "data": {"ok": True}}), encoding="utf-8")
+    mock_process = mock.Mock()
+    mock_process.communicate.return_value = ("", "")
+    mock_process.returncode = 0
     with mock.patch(
-        "arcmap_mcp_server.runner.subprocess.run",
-        return_value=subprocess.CompletedProcess(args=["fake"], returncode=0, stdout="", stderr=""),
+        "arcmap_mcp_server.runner.subprocess.Popen",
+        return_value=mock_process,
     ), mock.patch("arcmap_mcp_server.runner.shutil.rmtree"), mock.patch(
         "arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)
     ):
@@ -143,10 +145,12 @@ def test_run_in_arcmap_returns_error_result_when_subprocess_fails(tmp_path):
         json.dumps({"status": "error", "error": {"type": "ValueError", "message": "bad spec"}}),
         encoding="utf-8",
     )
+    mock_process = mock.Mock()
+    mock_process.communicate.return_value = ("", "boom")
+    mock_process.returncode = 1
     with mock.patch(
-        "arcmap_mcp_server.runner.subprocess.run",
-        return_value=subprocess.CompletedProcess(
-            args=["fake"], returncode=1, stdout="", stderr="boom"),
+        "arcmap_mcp_server.runner.subprocess.Popen",
+        return_value=mock_process,
     ), mock.patch("arcmap_mcp_server.runner.shutil.rmtree"), mock.patch(
         "arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)
     ):
@@ -157,18 +161,16 @@ def test_run_in_arcmap_returns_error_result_when_subprocess_fails(tmp_path):
 
 def test_run_in_arcmap_passes_workspace_to_env(tmp_path):
     with mock.patch(
-        "arcmap_mcp_server.runner.subprocess.run"
-    ) as mock_run, mock.patch(
+        "arcmap_mcp_server.runner.subprocess.Popen"
+    ) as mock_popen, mock.patch(
         "arcmap_mcp_server.runner.shutil.rmtree"
     ), mock.patch(
         "arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)
     ):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=["fake"], returncode=0, stdout="", stderr=""
-        )
+        mock_popen.return_value.communicate.return_value = ("", "")
+        mock_popen.return_value.returncode = 0
         run_in_arcmap("code", python_exe="C:\\py.exe", workspace=r"C:\proj")
-    call_args = mock_run.call_args
-    kwargs = call_args.kwargs if hasattr(call_args, "kwargs") else call_args[1]
+    kwargs = mock_popen.call_args.kwargs if hasattr(mock_popen.call_args, "kwargs") else mock_popen.call_args[1]
     env = kwargs.get("env")
     assert env is not None
     assert env.get("ARCGIS_MCP_WORKSPACE") == r"C:\proj"
@@ -176,8 +178,8 @@ def test_run_in_arcmap_passes_workspace_to_env(tmp_path):
 
 def test_run_in_arcmap_drops_trae_uv_env_vars(tmp_path):
     with mock.patch(
-        "arcmap_mcp_server.runner.subprocess.run"
-    ) as mock_run, mock.patch(
+        "arcmap_mcp_server.runner.subprocess.Popen"
+    ) as mock_popen, mock.patch(
         "arcmap_mcp_server.runner.shutil.rmtree"
     ), mock.patch(
         "arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)
@@ -185,11 +187,11 @@ def test_run_in_arcmap_drops_trae_uv_env_vars(tmp_path):
         "os.environ",
         {"TRAE_SANDBOX": "1", "UV_PROJECT": "x", "PYTHONPATH": "/x"},
     ):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=["fake"], returncode=0, stdout="", stderr=""
-        )
+        mock_popen.return_value.communicate.return_value = ("", "")
+        mock_popen.return_value.returncode = 0
         run_in_arcmap("code", python_exe="C:\\py.exe")
-    env = mock_run.call_args.kwargs.get("env") or mock_run.call_args[1].get("env")
+    kwargs = mock_popen.call_args.kwargs if hasattr(mock_popen.call_args, "kwargs") else mock_popen.call_args[1]
+    env = kwargs.get("env")
     assert "TRAE_SANDBOX" not in env
     assert "UV_PROJECT" not in env
     assert "PYTHONPATH" not in env
@@ -198,46 +200,44 @@ def test_run_in_arcmap_drops_trae_uv_env_vars(tmp_path):
 
 def test_run_in_arcmap_cleans_up_temp_dir(tmp_path):
     with mock.patch(
-        "arcmap_mcp_server.runner.subprocess.run",
-        return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr=""),
-    ) as mock_run, mock.patch(
+        "arcmap_mcp_server.runner.subprocess.Popen"
+    ) as mock_popen, mock.patch(
         "arcmap_mcp_server.runner.shutil.rmtree"
     ) as mock_rmtree, mock.patch(
         "arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)
     ):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=["fake"], returncode=0, stdout="", stderr=""
-        )
+        mock_popen.return_value.communicate.return_value = ("", "")
+        mock_popen.return_value.returncode = 0
         run_in_arcmap("code", python_exe="C:\\py.exe")
     assert mock_rmtree.call_count == 1
 
 
 def test_run_in_arcmap_timeout_is_forwarded(tmp_path):
     with mock.patch(
-        "arcmap_mcp_server.runner.subprocess.run"
-    ) as mock_run, mock.patch(
+        "arcmap_mcp_server.runner.subprocess.Popen"
+    ) as mock_popen, mock.patch(
         "arcmap_mcp_server.runner.shutil.rmtree"
     ), mock.patch(
         "arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)
     ):
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=["fake"], returncode=0, stdout="", stderr=""
-        )
+        mock_popen.return_value.communicate.return_value = ("", "")
+        mock_popen.return_value.returncode = 0
         run_in_arcmap("code", python_exe="C:\\py.exe", timeout_seconds=99)
-    assert mock_run.call_args.kwargs["timeout"] == 99
+    # timeout 是傳給 communicate()，不是 Popen() 建構式（subprocess.run 的 timeout
+    # 參數在 Popen 模式下不適用；communicate(timeout=...) 才是正確做法）。
+    mock_popen.return_value.communicate.assert_called_once_with(timeout=99)
 
 
 def test_run_in_arcmap_missing_result_file_falls_back_to_subprocess_output(tmp_path):
     with mock.patch(
-        "arcmap_mcp_server.runner.subprocess.run",
-        return_value=subprocess.CompletedProcess(
-            args=["fake"], returncode=2, stdout="out", stderr="err"
-        ),
-    ), mock.patch(
+        "arcmap_mcp_server.runner.subprocess.Popen"
+    ) as mock_popen, mock.patch(
         "arcmap_mcp_server.runner.shutil.rmtree"
     ), mock.patch(
         "arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)
     ):
+        mock_popen.return_value.communicate.return_value = ("out", "err")
+        mock_popen.return_value.returncode = 2
         result = run_in_arcmap("code", python_exe="C:\\py.exe")
     assert result.status == "error"
     assert result.stderr == "err"

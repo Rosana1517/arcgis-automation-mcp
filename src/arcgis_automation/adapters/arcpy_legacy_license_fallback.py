@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import glob
 import os
+from typing import Optional
 
 
-def find_license_file() -> str | None:
+def find_license_file() -> Optional[str]:
     """尋找 ArcGIS Desktop 本機授權的 service.txt。
 
     常見路徑（依優先順序）：
@@ -32,7 +33,10 @@ def find_license_file() -> str | None:
     home = os.environ.get("ARCGIS_HOME10.3", "").strip()
     if home:
         candidates.append(os.path.join(home, "..", "License10.3", "bin", "service.txt"))
-        candidates.append(os.path.join(home, "..", "License*", "bin", "service.txt"))
+        # os.path.join 不會展開 * 萬用字元，改用 glob.glob 精確匹配 License* 子目錄
+        for p in glob.glob(os.path.join(home, "..", "License*", "bin", "service.txt")):
+            if p not in candidates:
+                candidates.append(p)
     for base in (
         r"C:\Program Files (x86)\ArcGIS",
         r"C:\Program Files\ArcGIS",
@@ -62,7 +66,7 @@ def write_schema_ini(csv_path: str, x_field: str, y_field: str) -> None:
         return
     schema_path = os.path.join(os.path.dirname(csv_path), "schema.ini")
     csv_basename = os.path.basename(csv_path)
-    with open(schema_path, "w", encoding="ascii") as f:
+    with open(schema_path, "w", encoding="utf-8") as f:
         f.write("[{}]\n".format(csv_basename))
         # CSV 第一欄是 ID / name / 其他文字欄位（Col1），X 在第 2 欄，Y 在第 3 欄
         if x_field:

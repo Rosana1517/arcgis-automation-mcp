@@ -7,12 +7,16 @@ action 產生器位於 script_actions.py。
 """
 from __future__ import annotations
 
+import json
+
 
 def build_list_layers_detailed_code(project_path: str, include_fields: bool) -> str:
-    safe_path = project_path.replace("\\", "\\\\")
+    """用 _safe_repr 安全序列化 project_path，避免双引号逃逸导致代码注入。"""
+    from arcmap_mcp_server.script_helpers import _safe_repr
+    safe_path = _safe_repr(project_path)
     return (
         'INCLUDE_FIELDS = %(include_fields)s\n'
-        'mxd = arcpy.mapping.MapDocument("%(path)s")\n'
+        'mxd = arcpy.mapping.MapDocument(%(path)s)\n'
         'data_frames = arcpy.mapping.ListDataFrames(mxd)\n'
         'result = {"data_frames": [], "layers": []}\n'
         'for df in data_frames:\n'

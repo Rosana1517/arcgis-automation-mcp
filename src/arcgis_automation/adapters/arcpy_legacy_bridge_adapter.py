@@ -18,7 +18,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, Optional
 
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
 from arcgis_automation.adapters.arcpy_legacy_adapter import (  # noqa: F401 -- 業務邏輯錯誤需原樣傳遞，不被 BridgeError 包覆
@@ -81,9 +81,16 @@ class ArcMapLegacyBridgeAdapter:
             },
         )
 
-    def confirm_commit(self, project_path: str, change_spec: dict[str, Any]) -> dict[str, Any]:
+    def confirm_commit(
+        self, project_path: str, change_spec: dict[str, Any], dry_run: bool = False
+    ) -> dict[str, Any]:
         return self._call(
-            "confirm_commit", {"project_path": project_path, "change_spec": change_spec}
+            "confirm_commit",
+            {
+                "project_path": project_path,
+                "change_spec": change_spec,
+                "dry_run": dry_run,
+            },
         )
 
     def product_info(self) -> str:
@@ -103,7 +110,7 @@ class ArcMapLegacyBridgeAdapter:
         此方法在 MCPTools.propose_change 裡會被提前呼叫（在 adapter.propose_change
         與 store.set_pending_change 之前），確保預處理後的 CSV 路徑同時用於：
         1. 送給 Python 2.7 worker 執行 propose_change
-        2. 存入 pending_changes 讓 confirm_commit 拿到同樣的 CSV 路徑
+        2. 存入 pending_changes 讓 confirm_commit 拿到同樣的 CSV 路徑。
         """
         return self._preprocess_excel_to_csv(change_spec)
 
@@ -114,9 +121,8 @@ class ArcMapLegacyBridgeAdapter:
         try:
             completed = subprocess.run(
                 [self._python27_exe, str(_WORKER_SCRIPT)],
-                input=json.dumps(request),
+                input=json.dumps(request).encode("utf-8"),
                 capture_output=True,
-                text=True,
                 timeout=self._timeout_seconds,
                 env=self._worker_env(),
             )
@@ -126,14 +132,20 @@ class ArcMapLegacyBridgeAdapter:
                 "——不確定 arcpy 那邊實際發生了什麼，不能自動重試。"
             )
 
-        output = completed.stdout.strip()
+        output = completed.stdout.strip().decode("utf-8") if completed.stdout else ""
         if not output:
             raise BridgeError(
                 f"Legacy worker 沒有輸出任何結果（method={method}）。stderr: {completed.stderr}"
             )
 
         # 只取最後一行——中間如果 arcpy 印了雜訊到 stdout，不會污染 JSON 解析。
-        response = json.loads(output.splitlines()[-1])
+        try:
+            response = json.loads(output.splitlines()[-1])
+        except (json.JSONDecodeError, IndexError):
+            raise BridgeError(
+                f"Legacy worker 回傳非 JSON 格式輸出（method={method}）。"
+                f"stdout: {output!r}。stderr: {completed.stderr.decode('utf-8', errors='replace') if completed.stderr else ''}"
+            )
         if not response["ok"]:
             # 已知業務邏輯錯誤（MissingSeedProjectError / SpatialReferenceRequiredError
             # / LayerNotFoundError / UnsupportedActionError / RasterCalibrateError）不該
@@ -159,14 +171,9 @@ class ArcMapLegacyBridgeAdapter:
     def _preprocess_excel_to_csv(change_spec: dict[str, Any]) -> dict[str, Any]:
         """把 add_xy_table 的 Excel 路徑（含 \SheetN$ 分頁語法）轉成 CSV 路徑。
 
-        若 change_spec 不是 add_xy_table、沒有 data_path、或 data_path 不是 Excel，
-        原樣回傳。轉換後的 CSV 寫在暫存目錄（temp\\arcgis_xypoint\\），檔名保留
-        原始 Excel 檔名去掉非 ASCII 字元（保證 ArcPy 能正確解析）。
-
-        注意：開頭會 strip 掉 data_path 尾端的分頁語法（如 \\Sheet1$、\\座標資料$），
-        因為 openpyxl 吃的是「活頁簿路徑 + sheet 名稱」，而不是這種 folder-style
-        語法；轉出的 CSV 路徑也不帶有分頁語法，讓 worker 端可以原樣使用。
+        注意：此方法會對輸入的 change_spec 進行淺拷貝後修改，不影響 caller 持有的原始 dict 引用。
         """
+        change_spec = dict(change_spec)  # shallow copy，避免原地 mutation
         if change_spec.get("action") != "add_xy_table":
             return change_spec
         data_path = change_spec.get("data_path", "")
@@ -174,13 +181,16 @@ class ArcMapLegacyBridgeAdapter:
             return change_spec
 
         # data_path 可能是混合斜線格式（如 C:/foo/xy_table.xlsx\Sheet1$），
-        # os.path.splitext 對這種路徑會回傳空副檔名，所以先手動找出活頁簿路徑
-        #（以 .xlsx 或 .xls 結尾的最長前綴），再用 splitext 確認副檔名。
+        # os.path.splitext 對這種路徑會回傳空副檔名，所以先手動找出活頁簿路徑。
+        # 用正則精確匹配「以 .xls(x)? 結尾且在 \ 或 / 之後」的路徑，避免誤匹配
+        # 路徑中段出現的同名字串（如 backup.xls\actual.xlsx）。
+        import re as _re
         workbook_path = None
         for ext in (".xlsx", ".xls"):
-            idx = data_path.lower().find(ext)
-            if idx != -1:
-                candidate = data_path[: idx + len(ext)]
+            pattern = _re.compile(r'(.*\.xls[x]?)[/\\].*', _re.IGNORECASE)
+            m = pattern.search(data_path)
+            if m:
+                candidate = m.group(1)
                 if os.path.isfile(candidate):
                     workbook_path = candidate
                     break
@@ -259,15 +269,27 @@ class ArcMapLegacyBridgeAdapter:
         change_spec["data_path"] = csv_path
         return change_spec
 
-    def _worker_env(self) -> dict[str, str]:
+    @staticmethod
+    def _worker_env() -> dict[str, str]:
+        """複製 os.environ 移除敏感鍵（黑名單），強制設定 PYTHONPATH 與 LM_LICENSE_FILE。"""
         env = dict(os.environ)
+        SENSITIVE_KEYS = frozenset([
+            "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+            "AZURE_CLIENT_SECRET", "AZURE_TENANT_ID", "AZURE_CLIENT_ID",
+            "GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN",
+            "npm_config_token", "NPM_TOKEN",
+            "AUTH_PASSWORD", "password", "PWD",
+            "MYSQL_ROOT_PASSWORD", "POSTGRES_PASSWORD", "MONGO_INITDB_ROOT_PASSWORD",
+            "SECRET_KEY", "DJANGO_SECRET_KEY",
+            "JWT_SECRET", "SIGNING_KEY", "ENCRYPTION_KEY",
+            "SLACK_BOT_TOKEN", "SLACK_USER_TOKEN",
+            "DISCORD_TOKEN", "DISCORD_BOT_TOKEN",
+            "TWITTER_API_KEY", "TWITTER_API_SECRET",
+            "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY",
+        ])
+        for key in SENSITIVE_KEYS:
+            env.pop(key, None)
         env["PYTHONPATH"] = str(_SRC_DIR)
-        # 這台機器的授權子系統會在中途卡住（ProductInfo 秒回、但第一個 GP 工具
-        # CreateFeatureclass_management 無限期等待），根本原因是 subprocess 沒有
-        # LM_LICENSE_FILE 指向本機 service.txt，FlexNet 無法立即找到授權伺服器。
-        # 在 ArcMap 裡授權已由桌面應用程式握有，所以 ArcMap Python 視窗正常；
-        # 但 subprocess 需要明確告知 license file 位置。這裡自動尋找並設定，
-        # 避免每次都要靠使用者手動設環境變數。
         if "LM_LICENSE_FILE" not in env:
             lm_path = find_license_file()
             if lm_path is not None:

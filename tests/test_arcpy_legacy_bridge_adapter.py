@@ -20,12 +20,12 @@ from arcgis_automation.adapters.arcpy_legacy_bridge_adapter import (
 )
 
 
-def _fake_completed(stdout: str, stderr: str = "") -> subprocess.CompletedProcess:
+def _fake_completed(stdout: bytes, stderr: bytes = b"") -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess(args=["fake"], returncode=0, stdout=stdout, stderr=stderr)
 
 
 def test_read_state_parses_ok_response():
-    ok_response = json.dumps({"ok": True, "result": {"layers": ["roads"]}})
+    ok_response = json.dumps({"ok": True, "result": {"layers": ["roads"]}}).encode("utf-8")
     with mock.patch(
         "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
         return_value=_fake_completed(ok_response),
@@ -40,7 +40,7 @@ def test_read_state_parses_ok_response():
 
 
 def test_propose_change_sends_all_params_and_uses_configured_timeout():
-    ok_response = json.dumps({"ok": True, "result": {"diff_summary": "x"}})
+    ok_response = json.dumps({"ok": True, "result": {"diff_summary": "x"}}).encode("utf-8")
     with mock.patch(
         "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
         return_value=_fake_completed(ok_response),
@@ -66,7 +66,7 @@ def test_worker_error_response_raises_bridge_error_with_original_type_and_messag
             "error_message": "data_path 不存在",
             "traceback": "...",
         }
-    )
+    ).encode("utf-8")
     with mock.patch(
         "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
         return_value=_fake_completed(error_response),
@@ -91,7 +91,7 @@ def test_subprocess_timeout_raises_bridge_timeout_error_not_a_silent_failure():
 def test_empty_stdout_raises_bridge_error_instead_of_crashing_on_json_parse():
     with mock.patch(
         "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
-        return_value=_fake_completed("", stderr="python27 crashed somehow"),
+        return_value=_fake_completed(b"", stderr=b"python27 crashed somehow"),
     ):
         adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
         with pytest.raises(BridgeError, match="沒有輸出"):
@@ -100,9 +100,9 @@ def test_empty_stdout_raises_bridge_error_instead_of_crashing_on_json_parse():
 
 def test_only_last_stdout_line_is_parsed_as_json_noise_before_it_is_ignored():
     """arcpy 有時會在 stdout 印警告雜訊；只有最後一行是要解析的 JSON。"""
-    noisy_output = "some deprecation warning\nanother noisy line\n" + json.dumps(
+    noisy_output = ("some deprecation warning\nanother noisy line\n" + json.dumps(
         {"ok": True, "result": {"layers": []}}
-    )
+    )).encode("utf-8")
     with mock.patch(
         "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
         return_value=_fake_completed(noisy_output),
@@ -122,7 +122,7 @@ def test_missing_seed_project_error_is_reconstructed_with_full_guided_message():
         "ok": False,
         "error_type": "MissingSeedProjectError",
         "seed_path": "C:\\proj\\assets\\blank_seed.mxd",
-    })
+    }).encode("utf-8")
     with mock.patch(
         "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
         return_value=_fake_completed(error_response),

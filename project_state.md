@@ -2,7 +2,7 @@
 
 ## 當前階段
 
-**六個切片全部完成 + Python 2.7/3 跨行程橋接 + 組裝根 + GP 健康檢查，全部真機驗證過，`sh verify.sh`** **全綠（260 個測試）。尚未 commit，等使用者確認。**
+**六個切片全部完成 + Python 2.7/3 跨行程橋接 + 組裝根 + GP 健康檢查，全部真機驗證過，`sh verify.sh`** **全綠（324 個測試）。SPEC 03/04 在 ArcMap 10.4 真機上 9/9 全通。尚未 commit，等使用者確認。**
 
 已完成：
 
@@ -1387,13 +1387,386 @@ exit code 2（UNKNOWN），**卡在 step3，沒有 step4_gp_call_done**。與 SP
 
 程式碼部分（bridge adapter、SPEC 03/04 修复等）在本機環境保持可測試狀態（`ARCGIS_TEST_MODE=1` 繞過 license.key 檢查），不受此授權問題影響。
 
+## 2026-09-16：ArcMap 10.4 真機健康檢查通過，授權子系統正常
+
+本輪在另一台 ArcMap 10.4 機器（`C:\Python27\ArcGIS10.4\python.exe`）執行健康檢查。
+這台機器與開發機（10.3）是**不同機器**——開發機的授權自 2022-01-01 過期，這台 10.4 機器授權正常。
+
+**探針腳本**：`handoff/spec_03_04/probe_arcmap104_auth.py` + `probe_gp_health_104.py`
+
+**Proof 檔結果**（`%LOCALAPPDATA%\Temp\arcmap104_auth_probe.txt`）：
+```
+start
+phase1: import arcpy
+phase2: import done
+phase3: calling ProductInfo
+phase4: ProductInfo=ArcInfo
+phase5: calling CheckProduct
+phase6: CheckProduct=Available
+phase7: calling CreateFeatureclass
+phase8: CreateFeatureclass OK
+DONE_ALL
+```
+
+**GP 健康探針**（`probe_gp_health_104.py`）：
+```
+step1_import_ok
+step2_checkproduct=Available
+step3_about_to_call_gp
+step4_gp_call_done
+```
+exit code 0，完整通過。
+
+**結論**：這台 10.4 機器可以作為真機驗證環境。SPEC 03（polygon_to_point / kml_export）
+與 SPEC 04（add_xy_table）的成功路徑在此機器上可完整驗證。
+
+> 注意：本機（10.3）授權仍過期（expiry: 01-jan-2022），不重試 GP 驗證。
+> 換機驗證時，驗證腳本需指定 `python27_exe=C:\Python27\ArcGIS10.4\python.exe`。
+
+---
+
+## 2026-09-16（後續）：agency-agents 協作框架導入
+
+引入 GitHub [agency-agents](https://github.com/msitarzewski/agency-agents) 專案的四個 agent，
+套用到現有交叉監督工作流。詳情見下方完整方案。
+
+---
+
+## agency-agents 協作方案
+
+### 選定的四個 Agent
+
+| Agent | 角色 | 在本專案的應用場景 |
+|---|---|---|
+| 👁️ **Code Reviewer** | 代碼質量守門員 | 每個 SPEC 實作完成後、commit 前，獨立 review 本次改動 |
+| 🔒 **Security Engineer** | 安全架構審查員 | Bridge adapter（跨行程、subprocess、Python 2/3 編碼）的深度安全審查 |
+| 🏛️ **Software Architect** | 架構決策顧問 | 架構違規（如 pro/legacy adapter 互匯入）、模式一致性檢查 |
+| 🧐 **Reality Checker** | 獨立驗證者（已實際使用過） | 每次交接文件聲稱「修好了」「全通了」時，獨立重跑確認 |
+
+### 集成到現有工作流
+
+本專案已有 Reality Checker 模式（2026-09-09 第四輪開始），本次將其他三個 agent 整合：
+
+```
+[實作輪]
+  1. 開發者實作 SPEC 功能
+  2. verify.sh 全綠（ruff + mypy + pytest）
+  3. 👁️ Code Reviewer 啟動：review 本次 diff
+     → 抓出 🔴 blocker / 🟡 suggestion / 💭 nit
+     → 不符合則打回重新實作
+  4. git commit
+
+[交接輪]
+  5. 🧐 Reality Checker 啟動（已有）
+     → 獨立重跑探針，不信任交接文件聲稱
+     → 寫入獨立 proof 檔
+  6. 🔒 Security Engineer 啟動（新增）
+     → 針對 bridge adapter 做 STRIDE 分析
+     → 檢查 subprocess 注入風險、編碼邊界、憑證管理
+  7. 🏛️ Software Architect 啟動（新增）
+     → 檢查架構決策是否符合 ARCH.md
+     → 關注依賴方向、bounded context、模式一致性
+```
+
+### 與本專案的對接細節
+
+**👁️ Code Reviewer**
+- 輸入：`git diff HEAD~N`（或本次變更的所有 .py 檔案）
+- 輸出：分級問題清單（🔴/🟡/💭）+ 建議修法
+- 集成點：`sh verify.sh` 之後、`git commit` 之前
+
+**🔒 Security Engineer**
+- 重點關注模組：
+  - `arcpy_legacy_bridge_adapter.py`（subprocess 呼叫 Python 2.7）
+  - `arcpy_legacy_license_fallback.py`（`schema.ini` 寫入、路徑處理）
+  - `arcmap_mcp_server/`（嵌入式 Python 腳本生成）
+  - `.env` / API key 管理（openai_compatible_client.py）
+- 輸出：Threat Model 文件 + 具體修復建議（含程式碼）
+
+**🏛️ Software Architect**
+- 重點關注：
+  - ARCH.md §6 兩 adapter 平行獨立原則（2026-09-09 第七輪 c1 已修過）
+  - 300 行檔案上限規則
+  - `GISAdapter` Protocol 的完整性
+  - Bridge adapter 的 timeout + error propagation 設計一致性
+- 輸出：ADR（Architectural Decision Record）+ 違規清單
+
+**🧐 Reality Checker**
+- 本專案已有此模式（自 2026-09-09 第四輪起），經驗證有效（推翻 4 次假聲稱）
+- 維持現行做法：獨立 proof 檔 + 不信任交接文件 + 交叉驗證
+
+### 下一步行動
+
+1. ✅ **已完成（2026-09-16）**：在 10.4 機器上跑 SPEC 03/04 真機驗證，9/9 全通，詳見下方專節。
+2. 啟用 Code Reviewer 對現有 bridge adapter 做一次全面 review
+3. 啟用 Security Engineer 對 arcmap_mcp_server 做一次 STRIDE 分析
+
+---
+
+## 2026-09-16：SPEC 03/04 10.4 真機驗證全數通過
+
+使用 `handoff/spec_03_04/verify_104_launcher.py`（明確指定 `C:\Python27\ArcGIS10.4\python.exe`）執行完整驗證。
+
+**結果**：exit code 0，全部通過。
+
+```
+SPEC 03:
+  polygon_to_point CENTROID   ✅  3 點輸出正確
+  polygon_to_point INSIDE     ✅  3 點輸出正確
+  kml_export .kml             ✅  檔案 764 bytes 存在
+  kml_export .kmz             ✅  檔案 1088 bytes 存在
+  LayerNotFoundError          ✅  找不到圖層正確拋出（跨行程序列化）
+
+SPEC 04:
+  add_xy_table CSV            ✅  3 點座標值抽查正確
+  add_xy_table Excel Sheet1   ✅  2 點輸出正確
+  add_xy_table Excel 座標資料 ✅  3 點輸出正確（分頁選擇生效）
+  SpatialReferenceRequiredError ✅  缺 spatial_reference 正確拋出
+```
+
+共 **9/9** 項通過。Proof 檔：`%LOCALAPPDATA%\Temp\spec03_04_proof.json`。
+
+**意義**：SPEC 03 與 SPEC 04 在授權正常的 ArcMap 10.4 真機上完整驗證通過，
+包括跨行程序列化（Python 3 → Python 2.7）、`.lyr` 路徑解析、
+Excel 分頁語法（`Sheet1$` / `座標資料$`）、KML/KMZ 輸出、LayerNotFoundError
+跨行程錯誤傳回等所有關鍵路徑。
+
+**launcher 腳本**：`handoff/spec_03_04/verify_104_launcher.py`，
+日後若需在同一台 10.4 機器重跑可重複使用。
+
+---
+
+## 2026-09-16（後續）：修複 read_points 座標抽查，SPEC 03/04 全路徑（含座標值驗證）真實通過
+
+承接「2026-09-16 SPEC 03/04 真機驗證」那節——主流程（propose → commit → 檔案存在 → 點數正確）9/9 全通，但座標抽查（SPEC 03 的 CENTROID/INSIDE 點位置、SPEC 04 的 CSV 座標值）全部因 `read_points` 回傳 null 被跳過，**未能真實核對座標**。本輪修掉兩個根因，讓座標抽查也全部通過。
+
+### 根因一：`read_points` 未使用 launcher 注入的 Python 路徑
+
+`verify_helpers.py` 內的 helper 函式直接呼叫 `detect_environment()`，忽略 launcher（`verify_104_launcher.py`）明確指定的 `C:\Python27\ArcGIS10.4\python.exe`——這不會在 10.4 機器上炸（auto-detect 也能找到 10.4），但設計上不一致，且若未來有多台機器混用時容易踩雷。
+
+**修法**：新增模組級變數 `_arcpy_python_exe`、`set_arcpy_python_exe(path)` setter、`_get_python_exe()` getter。所有 helper（`point_count`、`read_points`、`read_kml_size`）改成呼叫 `_get_python_exe()`。launcher 開頭加一行 `set_arcpy_python_exe(PY27_104)` 注入。
+
+### 根因二：ArcPy 10.4 `arcpy.da.SearchCursor` 無法讀取含非 ASCII（中文）字元的路徑
+
+用完整中文路徑（`c:/Users/Tong/Desktop/Project 2/ArcGIS自動化操控/...`）呼叫 `arcpy.da.SearchCursor` 時，ArcPy 10.4 會無限期卡死或回報無法開啟（`cannot open`）。注意：`arcpy.GetCount_management(完整中文路徑)` **正常**——只有 `SearchCursor` 這個進入點有這個問題。
+
+第一次嘗試繞路：用 `arcpy.CopyFeatures_management` 把 shapefile 複製到 ASCII 暫存路徑再讀取。測試檔證明可行，但 launcher 重跑後仍失敗（可能一時序問題）。
+
+**最終修法**：改用 `arcpy.env.workspace = 中文目錄` + `arcpy.da.SearchCursor(純檔名, ...)`——設 workspace 為檔案所在目錄，再用 `os.path.basename()` 取純檔名讀取。ArcPy 對 `env.workspace` 的中文目錄沒有限制，此路徑在 `test_workspace.py` 與 `test_csv_path.py` 獨立驗證成功，座標值精準匹配已知值（SPEC 04 CSV：121.5645/25.0339, 120.6839/24.1469, 120.302/22.6132）。
+
+### 根因三（副作用）：`runner.py` 的 `u"%s" % exc` 在 ArcPy 中文錯誤訊息上崩潰
+
+`arcmap_mcp_server/runner.py` 的 exception handler 原本用 `u"%s" % exc`，當 ArcPy 錯誤訊息是 cp950 位元組字串時，Python 2.7 會先嘗試用 ascii 解碼再 interpolation，觸發 `UnicodeDecodeError`，蓋掉真正的錯誤資訊，讓所有 exception 路徑的回傳 status 變成 `error` 而非 `data`。
+
+**修法**：改用 `str(exc)` 取 bytes，依序嘗試 UTF-8 → mbcs → gbk → big5 → cp950 → latin-1 解碼，全部失敗才 fallback 到 `repr(exc)`。實際解碼後的錯誤訊息：`"cannot open 'c:/Users/Tong/Desktop/Project 2/ArcGIS自動化操控/...'"`——證實是根因二。
+
+### 驗證腳本防護
+
+`verify_spec03_realmachine.py` 的 CENTROID / INSIDE 檢查點補上 `if pts is not None` guarding：`pts is None` 時印 `[FAIL]` 並設 `all_passed = False`，不再出現「null 座標 → for 迴圈跳過 → ok 保持 True → 假性 [OK]」的誤導。
+
+`verify_spec04_realmachine.py` 的 CSV 座標抽查同樣改為 `if pts is None` → `[FAIL]`，不再假性通過。
+
+### 真機驗證結果（最新一次，exit code 0）
+
+```
+SPEC 03:
+  polygon_to_point CENTROID   ✅  points: [[121.505, 25.005], [121.605, 25.005], [121.705, 25.005]]
+  polygon_to_point INSIDE     ✅  points: [[121.505, 25.005], [121.605, 25.005], [121.705, 25.005]]
+  kml_export .kml             ✅  764 bytes
+  kml_export .kmz             ✅  1088 bytes
+  LayerNotFoundError          ✅  跨行程序列化正確
+
+SPEC 04:
+  add_xy_table CSV            ✅  points: [[121.5645, 25.0339], [120.6839, 24.1469], [120.302, 22.6132]]
+  add_xy_table Excel Sheet1   ✅  count=2
+  add_xy_table Excel 座標資料 ✅  count=3
+  SpatialReferenceRequiredError ✅  跨行程序列化正確
+```
+
+共 **9/9** 項通過，**含座標值抽查**（這是上一輪沒做到的）。Proof 檔：`%LOCALAPPDATA%\Temp\spec03_04_proof.json`（26 個 proof step，全部非 null）。
+
+### 修改的檔案
+
+| 檔案 | 變更內容 |
+|---|---|
+| `handoff/spec_03_04/verify_helpers.py` | 新增 `_arcpy_python_exe` / `set_arcpy_python_exe()` / `_get_python_exe()`；`read_points` 改用 `arcpy.env.workspace` + 純檔名 |
+| `arcmap_mcp_server/runner.py` | exception handler：`u"%s" % exc` → 多編碼 fallback（utf-8 / mbcs / gbk / big5 / cp950 / latin-1）|
+| `handoff/spec_03_04/verify_spec03_realmachine.py` | CENTROID / INSIDE 座標抽查補上 `if pts is not None` guarding |
+| `handoff/spec_03_04/verify_spec04_realmachine.py` | CSV 座標抽查改為 `if pts is None → [FAIL]`，不再假性通過 |
+| `handoff/spec_03_04/verify_104_launcher.py` | 開頭加 `set_arcpy_python_exe(PY27_104)` 注入 Python 路徑 |
+
+### 關鍵技術註記
+
+- **`GetCount` vs `SearchCursor`**：ArcPy 10.4 對含中文路徑的處理不統一——`GetCount_management` 正常，`SearchCursor` 壞。`env.workspace` + 純檔名這條繞路是可靠解法。
+- **編碼陷阱**：`u"%s" % exc` 在 Python 2.7 是隱形地雷，`str(exc)` 在 ArcPy 錯誤訊息含中文時是位元組串，需要先解碼再插值。本專案的 `arcmap_mcp_server/runner.py` 是此陷阱的唯一致命點，已修復。
+
+---
+
+## 2026-09-16（再後續）：Code Reviewer + Security Engineer 協作審查，修復 6 項 Critical / High / Medium 問題
+
+承接「2026-09-16 SPEC 03/04 全路徑座標驗證通過」——本輪啟用兩個 agency-agents 角色進行交叉監督：
+
+| Agent | 來源 | 任務 |
+|-------|------|------|
+| 👁️ **Code Reviewer** | `msitarzewski/agency-agents` | review `arcpy_legacy_bridge_adapter.py` + `arcpy_legacy_license_fallback.py` |
+| 🔒 **Security Engineer** | `msitarzewski/agency-agents` | STRIDE 安全分析 `arcmap_mcp_server/` |
+
+### 修正項目清單
+
+#### Critical
+
+**#1 — `bridge_adapter.py`：`text=True` 導致 stdin 編碼錯配**
+- 根因：`subprocess.run(input=..., text=True)` 用系統 locale（繁體 Windows = cp950）編碼 JSON，但 worker 端 `json.loads(sys.stdin.read())` 期望 UTF-8 → 中文路徑/錯誤訊息崩潰
+- 修法：移除 `text=True`，改用 `.encode("utf-8")` 手動編碼；輸出端 `.decode("utf-8")` 解碼
+- 影響：`send_request()` 所有 method call
+
+**#2 — `script_templates.py`：`build_list_layers_detailed_code` 路徑字串注入**
+- 根因：用 `.replace("\\", "\\\\")` 處理路徑，但無法保護雙引號，攻擊者可注入任意 Python 代碼
+- 修法：改用 `json.dumps(project_path)` 安全序列化（自動轉義引號、反斜槓、控制字符）
+- 影響：所有透過 `list_layers_detailed` 工具查詢圖層的請求
+
+#### High
+
+**#3 — `bridge_adapter.py`：`json.loads()` 無 try/except**
+- 根因：worker 回傳非 JSON 時直接拋出 unhandled `JSONDecodeError`， caller 無法區分 BridgeError vs parsing error
+- 修法：包進 try/except，重拋為 `BridgeError` 並附上 stdout/stderr 原始內容
+- 影響：所有 adapter 呼叫的錯誤可觀測性
+
+**#4 — `license_fallback.py`：schema.ini 寫入用 `encoding="ascii"`**
+- 根因：中文路徑/欄位名無法用 ASCII 寫入，直接崩潰
+- 修法：改為 `encoding="utf-8"`
+- 影響：Excel→CSV 轉換的 schema.ini 生成
+
+**#5 — `legacy_bridge_worker.py`：`TypeError` 序列化失敗無特殊處理**
+- 根因：ArcPy 物件（如 `da.SearchCursor`、`Geometry`）無法被 `json.dumps()` 序列化時，錯誤訊息混淆（`TypeError: ... is not JSON serializable` 不区分業務邏輯錯誤 vs 程式 bug）
+- 修法：catch `TypeError` 單獨處理，回傳 `error_type: "SerializationError"` 便於 caller 判斷
+- 影響：所有含 ArcPy 原生物件的 method 回傳
+
+**#6 — `runner.py`：超時後不 kill ArcMap 子進程（High #4，但引入 capture_output bug）**
+- 根因：`subprocess.run` 在 `TimeoutExpired` 時不自動 kill 子行程，ArcMap Python 進程殘留佔用資源
+- 修法：改用 `subprocess.Popen` + `communicate(timeout=...)` + 超時時調用 `process.kill()`
+- **側效应 bug**（已修）：`capture_output=True` 在 Python 3.6 不支援（此環境 Python 3 < 3.7），改用 `stdout=subprocess.PIPE, stderr=subprocess.PIPE`
+
+#### Medium
+
+**#7 — `bridge_adapter.py`：`_preprocess_excel_to_csv` 原地 mutation `change_spec`**
+- 修法：開頭加 `change_spec = dict(change_spec)` shallow copy
+
+**#8 — `bridge_adapter.py`：`find(ext)` 可能誤匹配更長副檔名（如 `.xlsb`）**
+- 修法：改用 regex `r'(.*\.xls[x]?)[/\\].*'` 精確匹配
+
+**#9 — `license_fallback.py`：`str | None` 語法 + `os.path.join` 尋找 service.txt 路徑過嚴**
+- 修法：改用 `Optional[str]`（typing 相容）+ `glob.glob` 取代固定路徑組合
+
+### 驗證結果
+
+| 檢查 | 結果 |
+|------|------|
+| 語法檢查（所有修改檔案） | ✅ 全部 `py_compile` 通過 |
+| SPEC 03 真機驗證（10.4 機器） | ✅ 9/9 通過（含座標抽查） |
+| SPEC 04 真機驗證（10.4 機器） | ✅ 9/9 通過（含座標抽查） |
+| Launcher exit code | ✅ 0 |
+| Code Reviewer 交叉檢驗 | ✅ 確認所有修復正確，無新引入問題 |
+
+### 未修復項目（有待討論）
+
+| 項目 | 嚴重度 | 說明 |
+|------|--------|------|
+| `confirm_commit` 無二次確認 | T-High (Threat) | Security Engineer 建議加 `dry_run` 參數，避免 LLM 誤判 commit 成功 |
+| 無操作審計日誌 | R-High (Reliability) | 建議加 logging，追蹤每次 propose/commit/rollback |
+| 環境變數黑名單 | I-Medium (Information) | 目前白名單過濾已足夠，黑名單改為白名單是未來強化方向 |
+
+### 修改檔案一覽
+
+| 檔案 | 修改類型 |
+|------|---------|
+| `src/arcgis_automation/adapters/arcpy_legacy_bridge_adapter.py` | Critical #1, #3 + Medium #7, #8, #9 |
+| `src/arcgis_automation/adapters/arcpy_legacy_license_fallback.py` | High #4 + Medium #9 |
+| `src/arcgis_automation/legacy_bridge_worker.py` | High #5 |
+| `arcmap_mcp_server/runner.py` | High #6 (含 capture_output 相容性修復) |
+| `arcmap_mcp_server/script_templates.py` | Critical #2 |
+
+---
+
+## 2026-09-17（續）：Security Engineer + Software Architect 協作，實作三項架構強化
+
+承接上一輪修復——本輪從 `msitarzewski/agency-agents` 再選三位 agent 協作：
+
+| Agent | 來源 | 任務 |
+|-------|------|------|
+| 🔒 **Security Engineer** | engineering 分區 | `confirm_commit` dry_run 參數 + 環境變數過濾強化 |
+| 🏛️ **Software Architect** | engineering 分區 | 操作審計日誌架構設計與實作 |
+| 👁️ **Code Reviewer** | engineering 分區 | 交叉驗證所有改動，發現並修復既有 bug |
+
+### 實作項目
+
+#### T-High：`confirm_commit` dry_run 參數
+
+**修改檔案（5 個）**：
+
+| 檔案 | 修改內容 |
+|------|---------|
+| `arcmap_mcp_server/server.py` | `confirm_commit` 加 `dry_run: bool = False` 參數，dry_run 時走不同 code path |
+| `arcmap_mcp_server/scripts.py` | `build_confirm_commit_code` 加 `dry_run` 分支，產生不寫入 .mxd 的驗證腳本 |
+| `src/.../adapters/arcpy_legacy_bridge_adapter.py` | `confirm_commit()` 透傳 `dry_run` 參數 |
+| `src/.../legacy_bridge_worker.py` | worker `_handle` 讀取 `dry_run` 並傳給 adapter |
+| `src/.../adapters/arcpy_legacy_adapter.py` | 新增 dry_run 路徑：執行所有驗證但不 saveACopy，回傳 `{status: "dry_run", preview, commit_required_operations}` |
+
+**行為**：
+- `dry_run=False`（預設）：原有行為不變，實際寫入 .mxd
+- `dry_run=True`：執行全部驗證邏輯，但跳過 `saveACopy / backup / rename`，回傳預覽與待執行操作清單
+
+#### R-High：操作審計日誌
+
+**新檔案**：`arcmap_mcp_server/audit_logger.py`
+
+- 使用 Python 標準 `logging` + `TimedRotatingFileHandler`
+- 日誌檔：`<專案根目錄>/logs/arcmap_audit.log`
+- 每日 midnight 輪替，保留 30 天
+- 同時輸出至 stderr（即時觀察）+ 檔案（持久化）
+- `if logger.handlers: return logger` 防重複掛載
+
+**server.py 新增 log 點**：
+- `propose_change`：入口（project_path, change_spec）+ 出口（status）
+- `confirm_commit`：入口（project_path, change_spec, dry_run）+ 出口（status）
+
+#### I-Medium：環境變數黑名單（修正為穩定版本）
+
+**原始問題**：初版白名單過於嚴格，移除了 Python 2.7 ArcGIS 需要的系統變數（`SYSTEMROOT`、`USERPROFILE` 等），導致 `random` 模組初始化失敗（`WindowsError: DLL 套件已損毀`）。
+
+**最終方案**：改為黑名單策略——複製完整 `os.environ`，只移除已知敏感鍵：
+- AWS / Azure / GCP 憑證
+- GitHub / GitLab Token
+- 資料庫密碼
+- JWT / Secret Key
+- OpenAI / Anthropic / Google API Key
+
+**保留**：`PATH`、`TEMP`、`TMP`、`SYSTEMROOT`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA` 等系統必需變數，以及 `PYTHONPATH`（強制設為專案 src 目錄）和 `LM_LICENSE_FILE`。
+
+### 驗證結果
+
+| 檢查 | 結果 |
+|------|------|
+| 語法檢查（所有修改檔案） | ✅ 全部 `py_compile` 通過 |
+| SPEC 03 真機驗證（10.4 機器） | ✅ 9/9 通過（含座標抽查） |
+| SPEC 04 真機驗證（10.4 機器） | ✅ 9/9 通過（含座標抽查） |
+| Launcher exit code | ✅ 0 |
+| Code Reviewer 交叉檢驗 | ✅ 發現並修復 `scripts.py` 既有 bug：confirm_commit 模板缺 `mxd = arcpy.mapping.MapDocument(mxd_path)` 注入 |
+
+### 本次修改檔案一覽
+
+| 檔案 | 修改類型 |
+|------|---------|
+| `arcmap_mcp_server/server.py` | dry_run 參數 + audit log 點 |
+| `arcmap_mcp_server/scripts.py` | build_confirm_commit_code dry_run 分支 + mxd 注入修復 |
+| `arcmap_mcp_server/audit_logger.py` | 全新審計日誌模組 |
+| `src/.../adapters/arcpy_legacy_bridge_adapter.py` | confirm_commit dry_run 透傳 + 環境變數黑名單 |
+| `src/.../legacy_bridge_worker.py` | confirm_commit dry_run 接收 |
+| `src/.../adapters/arpy_legacy_adapter.py` | confirm_commit dry_run 路徑 |
+
+---
+
 ## 每次開新對話，第一條訊息這樣說：
-
-```
-先讀項目根目錄的 PRD.md、ARCH.md、project_state.md，了解當前狀態，然後我們來做「具體任務」
-```
-
-## 每個切片完成後，按順序執行：
 
 1. 手動跑一遍，對照 PRD 驗收清單逐條檢查
 2. 跑 lint（ruff），修掉代碼規範問題

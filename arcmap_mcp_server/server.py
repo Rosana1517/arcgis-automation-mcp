@@ -27,6 +27,9 @@ from arcgis_automation.engine_router import AdapterNotFoundError, detect_environ
 from . import scripts  # noqa: E402
 from .runner import SERVER_NAME, ArcGISExecutionResult, run_in_arcmap  # noqa: E402
 from .server_doctor import run_doctor  # noqa: E402
+from .audit_logger import get_logger  # noqa: E402
+
+_AUDIT = get_logger()
 
 # ── MCP 實例 ──────────────────────────────────────────────────────────────────
 
@@ -200,8 +203,14 @@ def propose_change(
     """
     if not os.path.isfile(project_path):
         return _file_not_found(project_path)
+    _AUDIT.info(
+        "propose_change | project_path=%s | change_spec=%s | preview_path=%s",
+        project_path, change_spec, preview_path,
+    )
     code = scripts.build_propose_change_code(change_spec, preview_path or "")
     result = _run(code, timeout_seconds=60)
+    status = result.status
+    _AUDIT.info("propose_change | status=%s", status)
     return _tool_result(result)
 
 
@@ -211,14 +220,41 @@ def propose_change(
 def confirm_commit(
     project_path: str,
     change_spec: dict[str, Any],
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """將 propose_change 提出的變更實際寫入 .mxd（會備份為 .mxd.bak）。"""
+    """將 propose_change 提出的變更實際寫入 .mxd（會備份為 .mxd.bak）。
+
+    dry_run 參數：
+      - False（預設）：執行所有驗證後，將變更實際寫入 .mxd 檔案。
+      - True：執行所有驗證邏輯（包含 ArcPy 操作），但不寫入 .mxd；回傳
+        {status: "dry_run", preview: {…}, commit_required_operations: […]}.
+        適用於 AI 在呼叫前再次確認「這份變更是否正確」。
+    """
     if not os.path.isfile(project_path):
         return _file_not_found(project_path)
+    _AUDIT.info(
+        "confirm_commit | project_path=%s | change_spec=%s | dry_run=%s",
+        project_path, change_spec, dry_run,
+    )
     commit_spec = dict(change_spec)
     commit_spec["_mxd_path"] = project_path
-    code = scripts.build_confirm_commit_code(commit_spec)
+    code = scripts.build_confirm_commit_code(commit_spec, dry_run=dry_run)
+    if dry_run:
+        result = _run(code, timeout_seconds=60)
+        if result.status == "success" and isinstance(result.data, dict):
+            status_val = result.data.get("status", "dry_run")
+            if status_val == "dry_run":
+                preview = result.data.get("preview", {})
+                ops = result.data.get("commit_required_operations", [])
+                return {
+                    "status": "dry_run",
+                    "preview": preview,
+                    "commit_required_operations": ops,
+                }
+        return _tool_result(result)
     result = _run(code, timeout_seconds=60)
+    status = result.status
+    _AUDIT.info("confirm_commit | status=%s", status)
     return _tool_result(result)
 
 

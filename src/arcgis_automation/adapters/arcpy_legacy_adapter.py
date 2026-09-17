@@ -134,13 +134,20 @@ class ArcMapLegacyAdapter(object):
         self._arcpy.mapping.ExportToPNG(mxd, preview_path)
         return {"diff_summary": result["summary"], "unsupported_options": [], "success": True}
 
-    def confirm_commit(self, project_path, change_spec):
+    def confirm_commit(self, project_path, change_spec, dry_run=False):
         ensure_legacy_mxd_path(self._arcpy, project_path)
         mxd = self._arcpy.mapping.MapDocument(project_path)
         result = self._apply_change(mxd, change_spec)
         if result["unsupported_options"]:
             del mxd
             return {"success": False, "unsupported_options": result["unsupported_options"]}
+        if dry_run:
+            del mxd
+            return {
+                "status": "dry_run",
+                "preview": {"diff_summary": result["summary"]},
+                "commit_required_operations": result.get("operations", []),
+            }
 
         tmp_dir = tempfile.mkdtemp()
         backup_path = project_path + ".bak"

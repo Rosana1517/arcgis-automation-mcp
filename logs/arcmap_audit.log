@@ -1,0 +1,28 @@
+2026-09-17 20:07:14,307 | INFO | propose_change | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1425\test_propose_change_calls_runn0\test.mxd | change_spec={'action': 'add_layer', 'data_path': 'C:\\data.shp'} | preview_path=None
+2026-09-17 20:07:14,309 | INFO | propose_change | status=success
+2026-09-17 20:07:14,314 | INFO | confirm_commit | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1425\test_confirm_commit_calls_runn0\test.mxd | change_spec={'action': 'add_layer'} | dry_run=False
+2026-09-17 20:07:14,315 | INFO | confirm_commit | status=success
+2026-09-17 20:07:37,863 | INFO | propose_change | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1426\test_propose_change_calls_runn0\test.mxd | change_spec={'action': 'add_layer', 'data_path': 'C:\\data.shp'} | preview_path=None
+2026-09-17 20:07:37,864 | INFO | propose_change | status=success
+2026-09-17 20:07:37,870 | INFO | confirm_commit | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1426\test_confirm_commit_calls_runn0\test.mxd | change_spec={'action': 'add_layer'} | dry_run=False
+2026-09-17 20:07:37,871 | INFO | confirm_commit | status=success
+2026-09-17 20:09:25,349 | INFO | propose_change | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1428\test_propose_change_calls_runn0\test.mxd | change_spec={'action': 'add_layer', 'data_path': 'C:\\data.shp'} | preview_path=None
+2026-09-17 20:09:25,349 | INFO | propose_change | status=success
+2026-09-17 20:09:25,355 | INFO | confirm_commit | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1428\test_confirm_commit_calls_runn0\test.mxd | change_spec={'action': 'add_layer'} | dry_run=False
+2026-09-17 20:09:25,356 | INFO | confirm_commit | status=success
+2026-09-17 20:19:26,644 | INFO | propose_change | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1429\test_propose_change_calls_runn0\test.mxd | change_spec={'action': 'add_layer', 'data_path': 'C:\\data.shp'} | preview_path=None
+2026-09-17 20:19:26,645 | INFO | propose_change | status=success
+2026-09-17 20:19:26,652 | INFO | confirm_commit | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1429\test_confirm_commit_calls_runn0\test.mxd | change_spec={'action': 'add_layer'} | dry_run=False
+2026-09-17 20:19:26,653 | INFO | confirm_commit | status=success
+2026-09-17 20:29:24,105 | INFO | propose_change | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1431\test_propose_change_calls_runn0\test.mxd | change_spec={'action': 'add_layer', 'data_path': 'C:\\data.shp'} | preview_path=None
+2026-09-17 20:29:24,106 | INFO | propose_change | status=success
+2026-09-17 20:29:24,110 | INFO | confirm_commit | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1431\test_confirm_commit_calls_runn0\test.mxd | change_spec={'action': 'add_layer'} | dry_run=False
+2026-09-17 20:29:24,113 | INFO | confirm_commit | status=success
+2026-09-17 20:32:17,369 | INFO | propose_change | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1434\test_propose_change_calls_runn0\test.mxd | change_spec={'action': 'add_layer', 'data_path': 'C:\\data.shp'} | preview_path=None
+2026-09-17 20:32:17,371 | INFO | propose_change | status=success
+2026-09-17 20:32:17,376 | INFO | confirm_commit | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1434\test_confirm_commit_calls_runn0\test.mxd | change_spec={'action': 'add_layer'} | dry_run=False
+2026-09-17 20:32:17,377 | INFO | confirm_commit | status=success
+2026-09-17 20:33:33,954 | INFO | propose_change | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1437\test_propose_change_calls_runn0\test.mxd | change_spec={'action': 'add_layer', 'data_path': 'C:\\data.shp'} | preview_path=None
+2026-09-17 20:33:33,956 | INFO | propose_change | status=success
+2026-09-17 20:33:33,961 | INFO | confirm_commit | project_path=C:\Users\Tong\AppData\Local\Temp\pytest-of-Tong\pytest-1437\test_confirm_commit_calls_runn0\test.mxd | change_spec={'action': 'add_layer'} | dry_run=False
+2026-09-17 20:33:33,962 | INFO | confirm_commit | status=success

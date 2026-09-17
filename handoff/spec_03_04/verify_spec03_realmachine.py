@@ -49,7 +49,11 @@ def run_spec03(tools, job_id):
         else:
             pts = read_points(centroid_out, 3)
             log("spec03_centroid_coords", {"points": pts})
-            print("[OK] polygon_to_point CENTROID: 3 點輸出正確")
+            if pts is not None:
+                print("[OK] polygon_to_point CENTROID: 3 點輸出正確")
+            else:
+                print("[FAIL] read_points 回傳 None，無法核對 CENTROID 座標")
+                all_passed = False
 
     # Step 3: polygon_to_point INSIDE
     inside_out = os.path.join(FIXTURES, "inside_pts.shp").replace("\\", "/")
@@ -75,7 +79,11 @@ def run_spec03(tools, job_id):
         else:
             pts = read_points(inside_out, 3)
             log("spec03_inside_coords", {"points": pts})
-            print("[OK] polygon_to_point INSIDE: 3 點輸出正確")
+            if pts is not None:
+                print("[OK] polygon_to_point INSIDE: 3 點輸出正確")
+            else:
+                print("[FAIL] read_points 回傳 None，無法核對 INSIDE 座標")
+                all_passed = False
 
     # Step 4: kml_export .kml
     kml_out = os.path.join(FIXTURES, "polygons.kml").replace("\\", "/")

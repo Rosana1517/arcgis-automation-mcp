@@ -45,7 +45,10 @@ def _handle(request):
             request["project_path"], request["change_spec"], request["preview_path"]
         )
     if method == "confirm_commit":
-        return adapter.confirm_commit(request["project_path"], request["change_spec"])
+        dry_run = request.get("dry_run", False)
+        return adapter.confirm_commit(
+            request["project_path"], request["change_spec"], dry_run=dry_run
+        )
     if method == "product_info":
         import arcpy
         return {"product_info": arcpy.ProductInfo()}
@@ -73,6 +76,15 @@ def main():
             "ok": False,
             "error_type": "MissingSeedProjectError",
             "seed_path": exc.seed_path,
+        }))
+    except TypeError as exc:
+        # ArcPy 物件（Geometry / Cursor / Row）無法 JSON 序列化時，
+        # 不要讓 traceback 吞掉結構化訊息。傳回自訂錯誤型別與簡短說明，
+        # 讓 Python 3 端的 _call() 可以包裝成 BridgeError 而不只是 dump traceback。
+        print(json.dumps({
+            "ok": False,
+            "error_type": "SerializationError",
+            "error_message": "結果無法序列化為 JSON: %s" % _safe_repr(exc),
         }))
     except Exception as exc:
         try:

@@ -54,16 +54,21 @@ def run_spec04(tools, job_id):
                 (120.3020, 22.6132),
             ]
             ok = True
-            for i, (ex, ey) in enumerate(known):
-                if pts and i < len(pts):
-                    dx = abs(pts[i][0] - ex)
-                    dy = abs(pts[i][1] - ey)
-                    if dx > 0.001 or dy > 0.001:
-                        print("[FAIL] 點 %d 座標偏移過大: got (%.6f, %.6f) expected (%.6f, %.6f)"
-                              % (i, pts[i][0], pts[i][1], ex, ey))
-                        ok = False
-            if ok:
-                print("[OK] add_xy_table CSV: 3 點座標值抽查正確")
+            if pts is None:
+                print("[FAIL] read_points 回傳 None，座標抽查無法執行")
+                all_passed = False
+                ok = False
+            else:
+                for i, (ex, ey) in enumerate(known):
+                    if i < len(pts):
+                        dx = abs(pts[i][0] - ex)
+                        dy = abs(pts[i][1] - ey)
+                        if dx > 0.001 or dy > 0.001:
+                            print("[FAIL] 點 %d 座標偏移過大: got (%.6f, %.6f) expected (%.6f, %.6f)"
+                                  % (i, pts[i][0], pts[i][1], ex, ey))
+                            ok = False
+                if ok:
+                    print("[OK] add_xy_table CSV: 3 點座標值抽查正確")
 
     # Step 2: Excel 分頁路徑（Sheet1$）
     # add_xy_table 的輸出目錄由 os.path.dirname(table_path) 決定；

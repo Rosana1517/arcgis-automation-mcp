@@ -44,7 +44,6 @@ def build_ping_code() -> str:
         """
     ).strip()
 
-
 def build_arcpy_health_code() -> str:
     return dedent(
         """
@@ -59,7 +58,6 @@ def build_arcpy_health_code() -> str:
         """
     ).strip()
 
-
 def build_detect_arcmap_python_code() -> str:
     return dedent(
         """
@@ -73,9 +71,6 @@ def build_detect_arcmap_python_code() -> str:
         })
         """
     ).strip()
-
-
-# ── read_state ────────────────────────────────────────────────────────────────
 
 def build_read_state_code(project_path: str) -> str:
     return Template(
@@ -94,36 +89,12 @@ def build_read_state_code(project_path: str) -> str:
         )
     ).substitute(path=_safe_repr(project_path))
 
-
 # ── propose_change ────────────────────────────────────────────────────────────
 
 def build_propose_change_code(change_spec: dict, preview_path: str) -> str:
-    """回傳一段 ArcPy 腳本字串，套用 change_spec 後匯出 preview_path。
-
-    支援的 action 與各自需要的欄位（都放在 change_spec 最外層）：
-        add_layer          data_path
-        add_xy_table       table_path, x_field, y_field, spatial_reference
-        set_symbology      layer, params.symbology_layer_file
-        set_label          layer, params
-        export_layout      output_path（.pdf/.png/.jpg/.jpeg/.tiff/.tif）
-        buffer             input_layer, output_path, distance
-        clip               input_features, clip_features, output_path
-        intersection       input_features, join_features, output_path
-        set_north_arrow    params.x/y/width/height, 可選 element_name
-        set_scale_bar      同上；set_legend 同上另可 params.title
-        ⚠️ 這三個只能改版面裡【已存在】的元素，ArcMap 的 arcpy 無法新增
-    """
+    """回傳一段 ArcPy 腳本字串，套用 change_spec 後匯出 preview_path。"""
     action = change_spec.get("action")
-
-    gp_action_codes = {
-        "buffer": _build_buffer_code(change_spec),
-        "clip": _build_clip_code(change_spec),
-        "intersection": _build_intersection_code(change_spec),
-        "set_north_arrow": _build_north_arrow_code(change_spec),
-        "set_scale_bar": _build_scale_bar_code(change_spec),
-        "set_legend": _build_legend_code(change_spec),
-    }
-    gp_body = gp_action_codes.get(action, "")
+    gp_body = {"buffer": _build_buffer_code(change_spec), "clip": _build_clip_code(change_spec), "intersection": _build_intersection_code(change_spec), "set_north_arrow": _build_north_arrow_code(change_spec), "set_scale_bar": _build_scale_bar_code(change_spec), "set_legend": _build_legend_code(change_spec)}.get(action, "")
 
     return Template(
         dedent(
@@ -211,25 +182,11 @@ def build_propose_change_code(change_spec: dict, preview_path: str) -> str:
     )
 
 
-def build_confirm_commit_code(change_spec: dict) -> str:
-    gp_action_codes = {
-        "buffer": _build_buffer_code(change_spec, commit=True),
-        "clip": _build_clip_code(change_spec, commit=True),
-        "intersection": _build_intersection_code(change_spec, commit=True),
-        "set_north_arrow": _build_north_arrow_code(change_spec, commit=True),
-        "set_scale_bar": _build_scale_bar_code(change_spec, commit=True),
-        "set_legend": _build_legend_code(change_spec, commit=True),
-    }
-    gp_body = gp_action_codes.get(change_spec.get("action"), "")
+# ── confirm_commit ────────────────────────────────────────────────────────────
 
-    return Template(
-        dedent(
-            """
-        import os, shutil, tempfile
-        change_spec = ${spec}
-        mxd_path = ${mxd_path}
-        summary_parts = []
-        unsupported = []
+def _generate_action_body() -> str:
+    return dedent(
+        """
         df_name = change_spec.get("data_frame")
         data_frames = arcpy.mapping.ListDataFrames(mxd)
         if df_name is not None:
@@ -240,6 +197,8 @@ def build_confirm_commit_code(change_spec: dict) -> str:
         else:
             df = data_frames[0]
         action = change_spec.get("action")
+        summary_parts = []
+        unsupported = []
         if action == "add_layer":
             data_path = change_spec["data_path"]
             resolved = _resolve_add_layer_source(arcpy, data_path)
@@ -265,6 +224,45 @@ def build_confirm_commit_code(change_spec: dict) -> str:
         ${gp_body}
         else:
             raise ValueError("unknown action: " + str(action))
+        """
+    )
+
+
+def build_confirm_commit_code(change_spec: dict, dry_run: bool = False) -> str:
+    gp_action_codes = {"buffer": _build_buffer_code(change_spec, commit=True), "clip": _build_clip_code(change_spec, commit=True), "intersection": _build_intersection_code(change_spec, commit=True), "set_north_arrow": _build_north_arrow_code(change_spec, commit=True), "set_scale_bar": _build_scale_bar_code(change_spec, commit=True), "set_legend": _build_legend_code(change_spec, commit=True)}
+    gp_body = gp_action_codes.get(change_spec.get("action"), "")
+    spec_repr = _safe_repr(change_spec)
+    mxd_path_repr = _safe_repr(change_spec.get("_mxd_path", ""))
+    action_body = _generate_action_body().replace("${gp_body}", gp_body)
+    if dry_run:
+        return Template(
+            dedent(
+                """
+            import os
+            change_spec = ${spec}
+            mxd_path = ${mxd_path}
+            mxd = arcpy.mapping.MapDocument(mxd_path)
+            ${action_body}
+            if unsupported:
+                result = {"status": "dry_run", "preview": {"diff_summary": "", "unsupported_options": unsupported}, "commit_required_operations": []}
+            else:
+                result = {
+                    "status": "dry_run",
+                    "preview": {"diff_summary": ", ".join(summary_parts)},
+                    "commit_required_operations": summary_parts,
+                }
+            set_result(result)
+            """
+            )
+        ).substitute(spec=spec_repr, mxd_path=mxd_path_repr, action_body=action_body)
+    return Template(
+        dedent(
+            """
+        import os, shutil, tempfile
+        change_spec = ${spec}
+        mxd_path = ${mxd_path}
+        mxd = arcpy.mapping.MapDocument(mxd_path)
+        ${action_body}
         tmp_dir = tempfile.mkdtemp()
         backup_path = mxd_path + ".bak"
         backed_up = False
@@ -293,8 +291,4 @@ def build_confirm_commit_code(change_spec: dict) -> str:
         set_result({"success": True})
         """
         )
-    ).substitute(
-        spec=_safe_repr(change_spec),
-        mxd_path=_safe_repr(change_spec.get("_mxd_path", "")),
-        gp_body=gp_body,
-    )
+    ).substitute(spec=spec_repr, mxd_path=mxd_path_repr, action_body=action_body)

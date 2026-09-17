@@ -97,10 +97,27 @@ try:
     exec(compile(code, namespace['__file__'], 'exec'), namespace, namespace)
 except Exception as exc:  # noqa
     status = 'error'
-    # format exc via unicode; builtin str() breaks on Py2.7 unicode error messages
+    # Extract exception message safely in Python 2/3.
+    # ArcPy error messages on Windows zh-TW/zh-CN use the system ANSI codepage
+    # (e.g. GBK/BIG5), not UTF-8.  Try UTF-8 first, then fall back to the
+    # system encoding; use str(exc) instead of %-formatting with unicode prefix
+    # to avoid UnicodeEncodeError on Py2.7 when error text contains non-ASCII.
+    try:
+        exc_msg_bytes = str(exc)
+    except Exception:
+        exc_msg_bytes = b""
+    exc_msg = None
+    for enc in ("utf-8", "mbcs", "gbk", "big5", "cp950", "latin-1"):
+        try:
+            exc_msg = exc_msg_bytes.decode(enc)
+            break
+        except (UnicodeDecodeError, LookupError, AttributeError):
+            continue
+    if exc_msg is None:
+        exc_msg = repr(exc)
     error = {
         'type': exc.__class__.__name__,
-        'message': u"%s" % exc,
+        'message': exc_msg,
         'traceback': traceback.format_exc(),
     }
 
@@ -158,41 +175,58 @@ def run_in_arcmap(
         # noqa: S603 — 不經過 shell，argv 是固定的四個元素：python_exe 來自
         # ArcMap 安裝路徑偵測，另外三個是本函式剛建立的暫存檔路徑。使用者提供的
         # code 走 payload.json，不進 argv，所以沒有命令注入面。
-        completed = subprocess.run(  # noqa: S603
+        #
+        # 用 Popen 而非 subprocess.run：超時後必須調用 process.kill() 終止子行程，
+        # 避免 ArcMap Python 進程殘留佔用系統資源。subprocess.run 在 TimeoutExpired
+        # 時不會自動 kill，需要自行處理。
+        process = subprocess.Popen(  # noqa: S603
             [python_exe, str(runner_path), str(payload_path), str(result_path)],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
             stdin=subprocess.DEVNULL,
             cwd=str(temp_dir),
             env=env,
-            timeout=timeout_seconds,
-            check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-
-        if result_path.exists():
-            result_payload = json.loads(result_path.read_text(encoding="utf-8"))
-        else:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout_seconds)
+            exit_code = process.returncode
+        except subprocess.TimeoutExpired:
+            process.kill()
+            stdout, stderr = process.communicate()
+            exit_code = -1
             result_payload = {
                 "status": "error",
-                "stdout": completed.stdout,
-                "stderr": completed.stderr,
+                "stdout": "",
+                "stderr": "ArcMap Python 子行程超時（%d 秒），已被終止。" % timeout_seconds,
                 "data": None,
-                "error": {
-                    "type": "RunnerExecutionError",
-                    "message": "ArcMap Python 子行程未產生結果檔",
-                },
+                "error": {"type": "TimeoutError", "message": "ArcMap Python 子行程超時（%d 秒）" % timeout_seconds},
             }
+        else:
+            if result_path.exists():
+                result_payload = json.loads(result_path.read_text(encoding="utf-8"))
+            else:
+                result_payload = {
+                    "status": "error",
+                    "stdout": stdout,
+                    "stderr": stderr,
+                    "data": None,
+                    "error": {
+                        "type": "RunnerExecutionError",
+                        "message": "ArcMap Python 子行程未產生結果檔",
+                    },
+                }
 
         hint = _build_hint(result_payload.get("stderr", ""), result_payload.get("error"))
         return ArcGISExecutionResult(
             status=result_payload.get("status", "error"),
-            exit_code=completed.returncode,
+            exit_code=exit_code,
             python_exe=os.path.realpath(python_exe),
-            stdout=result_payload.get("stdout", ""),
-            stderr=result_payload.get("stderr", completed.stderr or ""),
+            stdout=result_payload.get("stdout", stdout or ""),
+            stderr=result_payload.get("stderr", stderr or ""),
             data=result_payload.get("data"),
             error=result_payload.get("error"),
             hint=hint,
