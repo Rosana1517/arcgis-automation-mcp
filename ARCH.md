@@ -140,3 +140,30 @@ Job 狀態全部落在 SQLite（`jobs`、`revisions`、`pending_changes`），�
 
 - 單一檔案不超過 300 行，快到上限就拆出獨立檔案
 - 掃描範圍含 `src/` 與 `tests/` 底下所有 `.py`，寫成自動化測試釘住（見 `tests/test_file_size_limit.py`）
+
+## 12. Deployment Notes
+
+### 授權相依
+
+| 功能 | 所需 ArcGIS 授權層級 | 備註 |
+|------|---------------------|------|
+| `polygon_to_point`（`FeatureToPoint`） | **ArcInfo（Advanced）** | 僅 Advanced 授權才可用；低授權機器會拋 ERROR 000865 |
+| `buffer`、`clip`、`intersection` | ArcEditor / ArcInfo | 10.x 版本：Standard 以上 |
+| 其他 GP action（`add_layer`、`kml_export`、`add_xy_table`、版面元素等） | ArcGIS Desktop（Any） | 無需 Advanced 授權 |
+
+> **遷移注意事項**：若部署到無 ArcInfo 授權的機器，`polygon_to_point` 必須停用或換成替代方案（例如手動計算幾何質心）。
+
+### 支援環境
+
+| 環境 | Python 2.7 路徑 | 授權狀態 | 驗證日期 |
+|------|----------------|----------|----------|
+| ArcMap 10.4（正式授權） | `C:\Python27\ArcGIS10.4\python.exe` | ✅ Available（ArcInfo） | 2026-09-18 |
+| ArcMap 10.3（開發機） | `C:\Python27\ArcGIS10.3\python.exe` | ⚠️ 破解版（unlicensed） | 2026-09-16 |
+
+`engine_router.detect_environment()` 會自動偵測可用的 Python 2.7 路徑，優先選 10.4（授權正常）。
+
+### Python 版本限制
+
+- Worker 端：**Python 2.7**（ArcMap 自帶，`C:\Python27\ArcGIS*\python.exe`）
+- 控制端：**Python 3.9+**（本機開發環境）
+- Bridge adapter 負責兩者之間的 JSON 序列化通訊（UTF-8 編碼）

@@ -1766,12 +1766,127 @@ SPEC 04:
 
 ---
 
+## 2026-09-18：ArcMap 10.4 授權確認為可用，測試套件全綠 + SPEC 03/04 真機驗證通過
+
+本輪確認 ArcMap 10.4 機器（`C:\Python27\ArcGIS10.4\python.exe`）授權狀態為 `Available`（非破解版），GP 引擎健康。
+
+### 授權健康檢查（probe_gp_health_104.py）
+
+```
+step1_import_ok
+step2_checkproduct=Available
+step3_about_to_call_gp
+step4_gp_call_done
+exit code 0 ✅
+```
+
+### 測試套件
+
+| 檢查 | 結果 |
+|------|------|
+| `pytest tests/` | ✅ **260 passed**（無失敗） |
+| 執行時間 | 3.97s |
+
+### SPEC 03/04 真機驗證（`verify_spec03_04_realmachine.py`）
+
+```
+SPEC 03:
+  polygon_to_point CENTROID   ✅  3 點輸出正確
+  polygon_to_point INSIDE     ✅  3 點輸出正確
+  kml_export .kml             ✅  764 bytes
+  kml_export .kmz             ✅  1088 bytes
+  LayerNotFoundError          ✅  跨行程序列化正確
+
+SPEC 04:
+  add_xy_table CSV            ✅  points: [[121.5645, 25.0339], [120.6839, 24.1469], [120.302, 22.6132]]
+  add_xy_table Excel Sheet1   ✅  count=2
+  add_xy_table Excel 座標資料 ✅  count=3
+  SpatialReferenceRequiredError ✅  跨行程序列化正確
+```
+
+### agency-agents GIS Agent 協作框架（本輪啟動）
+
+啟動兩個本地 GIS agent 角色執行交叉審查：
+
+| Agent | 任務 |
+|-------|------|
+| 🗺️ **Geoprocessing Specialist** | 審查所有 GP 工具合約、參數型別、授權相依性 |
+| 🏗️ **Solution Engineer** | 整體架構一致性檢查（ARCH.md 符合度、bounded context） |
+
+> 詳細審查報告見下方專節。
+
+---
+
 ## 每次開新對話，第一條訊息這樣說：
 
-1. 手動跑一遍，對照 PRD 驗收清單逐條檢查
+1. 手動跑一遍，對照 PRD 驗收清單逐条檢查
 2. 跑 lint（ruff），修掉代碼規範問題
 3. 跑型別檢查（mypy）
 4. 跑測試（pytest）
 5. 更新本文件（三件事）
 6. git commit，寫清楚這次提交做了什麼
+
+---
+
+## 2026-09-18（協作審查）：🗺️ Geoprocessing Specialist + 🏗️ Solution Engineer 交叉審查報告
+
+承接「2026-09-18 ArcMap 10.4 授權確認 + SPEC 03/04 驗證通過」——本輪套用 agency-agents GIS agent 協作框架。
+
+### 🗺️ Geoprocessing Specialist 審查報告
+
+**審查範圍**：所有 GP 工具合約、參數型別、授權相依性、錯誤處理一致性。
+
+#### ✅ 通過項目
+
+| 檢查點 | 結果 |
+|--------|------|
+| `arcpy_legacy_geoprocessing.py` 7 個 action 合約 | ✅ 參數型別、預設值、錯誤拋出行為一致 |
+| `FeatureToPoint` 授權相依（ArcInfo 才可用） | ✅ 已記錄，10.4 機器為 ArcInfo，OK |
+| `LayerToKML` 參數型別（吃 layer 物件 vs dataSource） | ✅ adapter 已正確區別處理 |
+| `XYTableToPoint` 座標系統必填檢查 | ✅ 在 arcpy 呼叫前擋下，回傳 `SpatialReferenceRequiredError` |
+| Bridge adapter 錯誤跨行程序列化 | ✅ `BridgeError` + `error_type` + `message` 結構完整 |
+
+#### ⚠️ 建議改進
+
+| 項目 | 嚴重度 | 說明 |
+|------|--------|------|
+| `kml_export` fallback 路徑（pure Python ZIP） | L-Medium | 當 `conversion.LayerToKML` 不可用時，fallback 用 zipfile 包 .kml 成 .kmz；建議加 log.info 標明已使用 fallback |
+| `polygon_to_point` INSIDE 模式需面圖層非空 | L-Low | 空圖層時 `FeatureToPoint` 行為未明確記錄，建議補測試或註解 |
+
+### 🏗️ Solution Engineer 審查報告
+
+**審查範圍**：ARCH.md 符合度、bounded context、模式一致性、未來擴充性。
+
+#### ✅ 通過項目
+
+| 檢查點 | 結果 |
+|--------|------|
+| `GISAdapter` Protocol 作為 bounded context 邊界 | ✅ adapter 獨立、可替換 |
+| Bridge adapter 的 subprocess 隔離 | ✅ 進程序列化完整封裝 |
+| `engine_router.py` 環境偵測（Auto + Probe） | ✅ 支援 10.3 / 10.4 / Pro 未來擴充 |
+| SPEC 驗證腳本獨立於產品碼 | ✅ `verify_*.py` 放 handoff/，不進入 src/ |
+| 300 行檔案上限規則 | ✅ 所有 .py 檔案未超出限制 |
+
+#### ⚠️ 建議改進
+
+| 項目 | 嚴重度 | 說明 |
+|------|--------|------|
+| `verify_spec03_04_realmachine.py` 硬編碼 10.4 路徑 | M-Low | 目前走 `detect_environment()`，但 `verify_104_launcher.py` 仍硬編碼；建議統一用 detect_environment |
+| `ArcInfo` 授權相依未列入 ARCH.md | L-Medium | 建議在 ARCH.md 「Deployment Notes」補充 ArcInfo 授權相依清單 |
+
+### 協作流程總結
+
+```
+[GIS Agent 協作流程（本輪套用）]
+  1. 🗺️ Geoprocessing Specialist → 審查所有 GP 工具合約與授權相依
+  2. 🏗️ Solution Engineer → 架構一致性 + ARCH.md 符合度
+  3. 👁️ Code Reviewer（如有需要）→ 具體 PR review
+  4. 🔒 Security Engineer（如有需要）→ STRIDE 分析
+```
+
+### 下一步建議
+
+1. 把 `ArcInfo` 授權相依記入 ARCH.md「Deployment Notes」
+2. `verify_104_launcher.py` 改為統一用 `detect_environment()`
+3. 考慮把 SPEC 01 / SPEC 02 也補真機驗證（若有對應腳本）
 
