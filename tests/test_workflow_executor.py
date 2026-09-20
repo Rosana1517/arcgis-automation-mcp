@@ -68,6 +68,32 @@ class TestExecuteSingleNode:
         result = execute_single_node(node, mcp, "C:\\test.mxd")
         assert result["success"] is False
 
+    def test_export_layout_rejects_path_traversal(self):
+        node = WorkflowNode(id="n1", type="export_layout",
+                             params={"output_path": "C:\\proj\\..\\..\\evil.pdf"})
+        mcp = _make_fake_mcp()
+        result = execute_single_node(node, mcp, "C:\\proj\\test.mxd")
+        assert result["success"] is False
+        assert "路徑穿越" in result["result"]["error"]
+        mcp.propose_change.assert_not_called()
+
+    @pytest.mark.parametrize("action", [
+        "create_feature_class", "export_to_excel", "buffer", "clip",
+        "intersection", "polygon_to_point", "kml_export",
+    ])
+    def test_run_action_rejects_path_traversal_output_path(self, action):
+        """2026-09-20 抓到：只有 export_layout 檢查過 output_path 路徑穿越，
+        這七個一樣吃 output_path 的 action 透過 _run_action 完全沒防護，
+        跟先前 WorkflowStore.save() 那個路徑穿越漏洞同一類，只是另一條沒被
+        覆蓋到的路徑（同一次審查、同一個 workflow API 入口）。"""
+        node = WorkflowNode(id="n1", type=action,
+                             params={"output_path": "C:\\proj\\..\\..\\evil.shp"})
+        mcp = _make_fake_mcp()
+        result = execute_single_node(node, mcp, "C:\\proj\\test.mxd")
+        assert result["success"] is False
+        assert "路徑穿越" in result["result"]["error"]
+        mcp.propose_change.assert_not_called()
+
     @pytest.mark.parametrize("bad_path", [
         "../../etc/passwd",
         "..\\..\\windows\\system32",

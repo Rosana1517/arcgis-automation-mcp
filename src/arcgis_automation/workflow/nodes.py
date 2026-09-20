@@ -211,11 +211,23 @@ def _run_action(
     mcp_tools: Any,
     project_path: str,
 ) -> Result:
-    """通用節點執行：封裝成 change_spec → propose → commit。"""
+    """通用節點執行：封裝成 change_spec → propose → commit。
+
+    2026-09-20 code review 抓到：只有 exec_export_layout 對 output_path 做了
+    _is_safe_output_path 路徑穿越檢查，但 buffer/clip/intersection/
+    polygon_to_point/kml_export/create_feature_class/export_to_excel 這七個
+    action 全部也吃 output_path、透過同一個 /api/workflow/run 入口被呼叫，
+    卻完全沒檢查——跟先前 WorkflowStore.save() 那個路徑穿越漏洞同一類，只是
+    另一條沒被覆蓋到的路徑。這裡統一補上，覆蓋所有帶 output_path 的 action。
+    """
     change_spec = {"action": action, **spec}
     # 移除內部控制欄位（不外洩給 adapter）
     for k in ("id", "type", "node_id"):
         change_spec.pop(k, None)
+
+    output_path = change_spec.get("output_path")
+    if output_path and not _is_safe_output_path(output_path, project_path):
+        return {"success": False, "error": "output_path 含有非法路徑穿越字元"}
 
     proposed = mcp_tools.propose_change(project_path, change_spec)
     if not proposed.get("change_token"):

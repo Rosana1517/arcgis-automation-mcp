@@ -79,3 +79,51 @@ def test_workflow_ids_are_ascii():
     workflows = get_builtin_workflows()
     for wf in workflows:
         assert wf.id.isascii(), f"工作流 ID '{wf.id}' 不是 ASCII"
+
+
+# 2026-09-20 code review 抓到：內建範例工作流有一整批節點的 params 欄位名稱
+# 跟真正的 adapter 契約（arcpy_legacy_adapter.py / arcpy_legacy_geoprocessing.py /
+# arcpy_legacy_editing.py 裡直接 change_spec[...] 索引取值的欄位）對不上——
+# clip 用了 input_layer/clip_layer 而不是 input_features/clip_features、
+# add_feature 用了不存在的 geometry 而不是 points、set_symbology/set_label
+# 少包了一層 params 巢狀結構等，執行到這些內建範本會直接 KeyError 或（legend/
+# north_arrow/scale_bar 的情況）靜默什麼都不做卻回報成功。現有測試只驗證
+# action 覆蓋率跟 DAG 合法性，從沒檢查過 params 的欄位名稱是否對得上——
+# 這裡直接對照原始碼核實過的必要欄位表，鎖住每個內建節點的 params 契約。
+_REQUIRED_PARAMS: dict[str, set[str]] = {
+    "add_layer": {"layer", "data_path"},
+    "add_xy_table": {"layer", "data_path", "x_field", "y_field", "spatial_reference"},
+    "buffer": {"input_layer", "output_path"},
+    "clip": {"input_features", "clip_features", "output_path"},
+    "intersection": {"input_features", "join_features", "output_path"},
+    "polygon_to_point": {"input_layer", "output_path"},
+    "kml_export": {"layer", "output_path"},
+    "create_feature_class": {"output_path"},
+    "start_editing": {"layer"},
+    "add_feature": {"layer", "points"},
+    "add_field": {"layer", "fields"},
+    "calculate_field": {"layer", "field", "expression"},
+    "export_to_excel": {"layer", "output_path"},
+    "set_symbology": {"layer", "params"},
+    "set_label": {"layer", "params"},
+    "definition_query": {"layer"},
+    "calibrate_raster": {"layer", "spatial_reference"},
+    "export_layout": {"output_path"},
+}
+
+
+def test_builtin_workflow_nodes_have_required_params():
+    """每個內建節點的 params 都要包含該 action 真正必要的欄位（見上方對照
+    表，逐一核對過 adapter 原始碼裡直接索引 change_spec[...] 的欄位），
+    缺一個代表這個內建範本一執行就會 KeyError。"""
+    workflows = get_builtin_workflows()
+    problems = []
+    for wf in workflows:
+        for node in wf.nodes:
+            required = _REQUIRED_PARAMS.get(node.type)
+            if required is None:
+                continue
+            missing = required - node.params.keys()
+            if missing:
+                problems.append(f"{wf.id}::{node.id}({node.type}) 缺少欄位：{sorted(missing)}")
+    assert not problems, "\n".join(problems)

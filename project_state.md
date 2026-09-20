@@ -2082,3 +2082,33 @@ spec 12 明講 `add_feature` 的 `attributes` 是「可選，附帶屬性」（�
 
 **測試統計**：`sh verify.sh` 全綠（706 tests + 3 skipped，700→706，lint/mypy 皆乾淨）。
 
+## 2026-09-20（同一天，續）：掃還沒細看過的模組（workflow/nodes.py、presets.py、gui_handlers.py），抓到 3 個真 bug
+
+使用者要求對還沒細看的模組跑一輪。目標鎖定 `workflow/nodes.py`、`workflow/presets.py`、`gui_handlers.py`、`arcmap_mcp_server/server.py`（後者沒發現新問題——`execute_raw_arcpy` 那類「風險」是刻意的 MCP 工具設計，呼叫者是受信任的 AI agent，跟 web API 的信任模型不同）。
+
+### 🔴 nodes.py：只有 export_layout 檢查 output_path 路徑穿越，其餘七個 action 完全沒防護
+
+`_is_safe_output_path()` 只掛在 `exec_export_layout` 上，但 `buffer`／`clip`／`intersection`／`polygon_to_point`／`kml_export`／`create_feature_class`／`export_to_excel` 這七個 action 全部透過同一個 `_run_action()` 也吃 `output_path`、透過同一個 `/api/workflow/run` 入口被呼叫，卻完全沒檢查——跟先前修的 `WorkflowStore.save()` 路徑穿越漏洞同一類，只是另一條沒覆蓋到的路徑。修法：在 `_run_action()` 裡統一補上同一個檢查。新增 8 個測試（`tests/test_workflow_executor.py`）鎖住 export_layout 本身（先前這個既有防護也從沒被測試驗證過）跟這七個 action 都拒絕 `../` 路徑。
+
+### 🔴 presets.py：內建範例工作流有 9 個節點的欄位名稱跟真正的 adapter 契約對不上
+
+逐一核對 `arcpy_legacy_adapter.py`／`arcpy_legacy_geoprocessing.py`／`arcpy_legacy_editing.py` 裡直接 `change_spec[...]` 索引取值的必要欄位，抓到：
+
+- `clip` 用 `input_layer`/`clip_layer`，真正要 `input_features`/`clip_features`
+- `intersection` 用 `input_layer`/`intersect_layer`，真正要 `input_features`/`join_features`
+- `kml_export` 用 `input_layer`，真正要 `layer`
+- `add_feature` 用不存在的 `geometry`（GeoJSON 風格），真正要 `points`（陣列格式）
+- `add_field` 用 `field_name`/`field_type`，真正要 `fields`（陣列，每筆含 name/type）
+- `calculate_field` 用 `field_name`，真正要 `field`（單數）
+- `set_symbology`／`set_label`／`set_legend`／`set_north_arrow`／`set_scale_bar` 少包了一層 `params` 巢狀結構，欄位全部扁平放在頂層
+
+前六個會讓使用者一鍵套用內建範本時直接 `KeyError` 崩潰；後五個因為 adapter 端用 `.get("params", {})` 取值，不會報錯，但會**靜默什麼都不做卻回報 success**——圖例/指北針/比例尺的位置完全沒被移動，使用者會以為套用成功。這批範本從沒被人真的端到端跑過，既有測試（`test_workflow_handbook_coverage.py`）只驗證 action 覆蓋率跟 DAG 合法性，從沒檢查過 params 欄位名稱。
+
+修法：逐一修正 9 個節點的欄位名稱。新增 `test_builtin_workflow_nodes_have_required_params`（`tests/test_workflow_handbook_coverage.py`），對照一份核實過的「action → 必要欄位」表，遍歷所有內建範本的每個節點鎖住這個契約，防止未來又漂移。
+
+### 🟡 gui_handlers.py：`_pending_errors` 從沒被清除，連續兩輪執行會讓成功畫面顯示上一輪的錯誤
+
+`_show_result` 只在有錯誤時讀 `root_gui._pending_errors`，但這個狀態從沒在任何地方被重置。使用者跑第一次 PARTIAL（留下錯誤清單）、跑第二次 SUCCESS，第二次的「任務完成」對話框會錯誤地附上第一次殘留的錯誤摘要。`gui_handlers.py` 先前完全零測試覆蓋。修法：`reset_progress()`（開始新一輪執行前呼叫）跟 `_show_result()`（顯示完後）都清空 `_pending_errors`，雙重保險。新增 `tests/test_gui_handlers.py`（3 個），核心案例模擬「PARTIAL → reset_progress → SUCCESS」，驗證第二次彈窗看不到第一次的錯誤字樣。
+
+**測試統計**：`sh verify.sh` 全綠（718 tests + 3 skipped，706→718，lint/mypy 皆乾淨）。
+

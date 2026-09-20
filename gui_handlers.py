@@ -127,10 +127,16 @@ def poll_log_queue(root_gui) -> None:
 
 
 def reset_progress(root_gui) -> None:
-    """把進度條與步驟標籤歸零。清除／重新開跑時用，否則會殘留上一輪的進度。"""
+    """把進度條與步驟標籤歸零。清除／重新開跑時用，否則會殘留上一輪的進度。
+
+    2026-09-20 code review 抓到：_pending_errors 只在上一輪 PARTIAL 時被寫入，
+    從沒被清除過——連續跑兩次，第一次 PARTIAL 第二次 SUCCESS，第二次的成功
+    對話框會錯誤地附上第一次殘留的錯誤摘要。這裡一併歸零。
+    """
     root_gui._step_label.configure(text="請先選擇任務")
     root_gui._progress_bar.coords(root_gui._progress_fill, 2, 2, 2, 12)
     root_gui._step_counter.configure(text="")
+    root_gui._pending_errors = None
 
 
 def _set_step(root_gui, index: int, label: str) -> None:
@@ -176,4 +182,5 @@ def _show_result(root_gui, outcome) -> None:
     errors = getattr(root_gui, "_pending_errors", None)
     if errors:
         body = body + "\n\n" + _error_summary(errors)
+    root_gui._pending_errors = None  # 顯示過就清掉，不留到下一輪誤判
     messagebox.showinfo(msg["title"], body)
