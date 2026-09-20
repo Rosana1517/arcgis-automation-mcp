@@ -77,6 +77,29 @@ class TestJSONInjection:
         # Flask 遇到無效 JSON 時回傳 400
         assert resp.status_code == 400
 
+    def test_save_workflow_json_null_body_no_500(self, client):
+        """2026-09-20 抓到：request.json 對合法 JSON 值 null 會回傳 Python
+        None，後續 data.get(...) 對 NoneType 呼叫直接 AttributeError → 500。
+        四個端點（save/validate/run/run-node）都曾有這個洞。"""
+        resp = client.post("/api/workflow/save", data="null",
+                           content_type="application/json")
+        assert resp.status_code == 400
+
+    def test_run_workflow_json_null_body_no_500(self, client):
+        resp = client.post("/api/workflow/run", data="null",
+                           content_type="application/json")
+        assert resp.status_code == 400
+
+    def test_run_node_json_null_body_no_500(self, client):
+        resp = client.post("/api/workflow/run-node", data="null",
+                           content_type="application/json")
+        assert resp.status_code == 400
+
+    def test_validate_workflow_json_null_body_no_500(self, client):
+        resp = client.post("/api/workflow/validate", data="null",
+                           content_type="application/json")
+        assert resp.status_code == 400
+
     def test_validate_workflow_empty_body(self, client):
         resp = client.post("/api/workflow/validate", data="{}",
                            content_type="application/json")

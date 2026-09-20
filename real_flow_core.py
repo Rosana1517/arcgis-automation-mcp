@@ -28,6 +28,7 @@ from arcgis_automation.errors import (
 )
 from arcgis_automation.licensing import (
     MachineIdUnavailableError,
+    SecretUnavailableError,
     read_license_key,
     verify_license,
 )
@@ -147,6 +148,10 @@ def run_flow(
             return FlowOutcome.FAILED
         except licensing.LicenseInvalidError as exc:
             log(f"[失敗] {exc}（請向開發者重新申請授權碼）")
+            (results_callback(FlowOutcome.FAILED, collected_errors) if results_callback else None)
+            return FlowOutcome.FAILED
+        except SecretUnavailableError as exc:
+            log(f"[失敗] {exc}（部署缺少 license-secret.key，請聯絡開發者確認部署流程）")
             (results_callback(FlowOutcome.FAILED, collected_errors) if results_callback else None)
             return FlowOutcome.FAILED
         log(f"授權驗證通過：{license_path.name}")

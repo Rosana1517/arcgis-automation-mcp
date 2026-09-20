@@ -19,12 +19,22 @@ from arcgis_automation import licensing
 from arcgis_automation.licensing import (
     LicenseInvalidError,
     MachineIdUnavailableError,
+    SecretUnavailableError,
     generate_license_key,
     get_machine_id,
     get_secret,
     read_license_key,
     verify_license,
 )
+
+
+@pytest.fixture(autouse=True)
+def _test_mode_env(monkeypatch):
+    """本檔案大多數測試呼叫 generate_license_key()/get_secret() 不明確帶
+    secret，依賴 get_secret() 的 fallback 分支——2026-09-20 起這條分支只在
+    ARCGIS_TEST_MODE=1 時可用（正式模式拒絕 fallback，見 licensing.py），
+    這裡整個模組層級開 test mode，語意上完全吻合「這是測試環境」。"""
+    monkeypatch.setenv("ARCGIS_TEST_MODE", "1")
 
 
 # ── 基本授權驗證 ──────────────────────────────────────────────────────
@@ -125,14 +135,26 @@ def test_generate_license_key_with_explicit_secret(tmp_path):
 
 # ── secret 來源 ───────────────────────────────────────────────────────
 
-def test_get_secret_falls_back_to_default_hex(tmp_path, monkeypatch):
-    """沒有外部 secret 檔案、沒有環境變數時，回退到預設測試金鑰。"""
+def test_get_secret_falls_back_to_default_hex_in_test_mode(tmp_path, monkeypatch):
+    """測試模式（ARCGIS_TEST_MODE=1，由 autouse fixture 設定）下，沒有外部
+    secret 檔案、沒有環境變數時，回退到預設測試金鑰。"""
     monkeypatch.delenv("ARCgis_LICENSE_SECRET_PATH", raising=False)
     # 不建立 license-secret.key，讓 get_secret() 走預設分支
     with mock.patch.object(Path, "__truediv__", return_value=tmp_path / "nowhere.key"):
         secret = get_secret()
     assert isinstance(secret, bytes)
     assert len(secret) == 32  # 預設 hex 是 64 個字元 → 32 bytes
+
+
+def test_get_secret_raises_in_production_mode_without_any_source(tmp_path, monkeypatch):
+    """2026-09-20 抓到：正式模式（ARCGIS_TEST_MODE 未設或不是 "1"）下，
+    找不到任何外部 secret 來源時必須拒絕啟動，不能悄悄用公開的預設金鑰蓋過去
+    ——那個值寫在原始碼裡，正式環境用到它等於授權驗證形同虛設。"""
+    monkeypatch.setenv("ARCGIS_TEST_MODE", "0")  # 覆蓋 autouse fixture，模擬正式模式
+    monkeypatch.delenv("ARCgis_LICENSE_SECRET_PATH", raising=False)
+    with mock.patch.object(Path, "__truediv__", return_value=tmp_path / "nowhere.key"):
+        with pytest.raises(SecretUnavailableError):
+            get_secret()
 
 
 def test_get_secret_reads_from_env_var_path(tmp_path, monkeypatch):

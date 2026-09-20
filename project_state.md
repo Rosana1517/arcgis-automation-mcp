@@ -2059,3 +2059,26 @@ spec 12 明講 `add_feature` 的 `attributes` 是「可選，附帶屬性」（�
 
 **測試統計**：`sh verify.sh` 全綠（700 tests + 3 skipped[缺 pytest-benchmark，非問題]，比修復前多 12 個，含 lint/mypy 全部乾淨）。
 
+## 2026-09-20（同一天，續）：`_chat_json` 收斂為 Protocol 公開方法 + 深挖再抓兩個問題（一個健壯性 bug、一個授權機制設計缺陷）
+
+**`_chat_json` 收斂**：`workflow/agents.py`／`workflow/agents_workflow_validation.py` 原本繞過 `LLMClient` Protocol，直接呼叫具體實作類別的私有方法 `_chat_json`（帶 `# type: ignore`）。改法：把 `chat_json`（拿掉底線）正式收進 `llm_client.py` 的 Protocol 定義，`GISAnalystClient`／`OpenAICompatibleClient` 的 `_chat_json` 直接改名為 `chat_json`（連同三處內部呼叫），呼叫端拿掉 type: ignore。`tests/test_workflow_agents.py` 13 處 mock 屬性同步改名。
+
+使用者接著問「確定沒有其他重大漏洞及 bug」，不能只憑感覺打包票，於是針對還沒深挖的角落（token 認證覆蓋範圍、`request.json` 邊界輸入、`licensing.py` 這次改動的完整內容）再做一輪，抓到兩個新問題：
+
+### 🟡 workflow_server.py 四個端點：JSON body 是合法的 `null` 值會 500
+
+`data = request.json` 對 `Content-Type: application/json` + body `null` 這種合法 JSON 會解析成 Python `None`，後續 `data.get("workflow", {})` 對 `NoneType` 呼叫直接 `AttributeError`。**實測重現**：`POST /api/workflow/save` 帶 body `"null"` → 完整 traceback（`TESTING=True` 模式）／通用 500 頁（正式模式，不洩漏 stack trace，但仍是未處理例外）。`save_workflow`／`validate_workflow`／`run_workflow`／`run_single_node` 四個端點都有這個洞。修法：全部改成 `data = request.get_json(silent=True) or {}`，格式錯誤／內容是 null／content-type 不對，統一安全地退化成空字典，交給後面既有的 `Workflow.from_dict` 例外處理回傳語意明確的 400。`tests/test_workflow_api_security.py` 新增 4 個測試鎖住這四個端點對 `null` body 都回 400 不 500。
+
+### 🔴 licensing.py：正式模式下找不到 secret 來源會靜默退回寫在原始碼裡的公開值，授權機制形同虛設
+
+`get_secret()` 依序嘗試環境變數 → 同目錄 `license-secret.key` 檔案 → **都找不到就無條件 fallback 到 `_DEFAULT_SECRET_HEX`**（一串寫死在原始碼裡的十六進位字串）。docstring 自己承認「僅供開發/測試用，不應用於正式出貨」，但程式碼層面完全沒有任何機制強制這件事——正式模式和測試模式走同一條路徑。風險：`licensing.py` 這支檔案已經因為前面修的 `workflow_server.py` 洩漏漏洞被實測證實可完整讀取，且已經 commit 進 git 歷史；只要正式部署忘記放 `license-secret.key`（純部署疏漏，程式碼零防呆），整套離線授權機制就會退化成「金鑰公開在原始碼裡」，任何看過這支檔案的人都能對任意機器碼算出合法授權碼。這跟本專案在別處一貫的「缺配置就直接拒絕啟動」哲學（`LLMConfigMissingError`、`BridgeTimeoutConfigError`）不一致。
+
+跟使用者確認方向後，採用「正式模式拒絕 fallback」：
+
+1. 新增 `SecretUnavailableError`。`get_secret()` 找不到任何外部來源時，只有 `ARCGIS_TEST_MODE=1` 才回退到 `_DEFAULT_SECRET_HEX`；正式模式直接拋出例外，訊息說明要設定哪個環境變數或放哪個檔案。
+2. `real_flow_core.py` 的授權驗證段落新增 `except SecretUnavailableError` 分支，給出「部署缺少 license-secret.key，請聯絡開發者確認部署流程」的清楚提示，回傳 `FlowOutcome.FAILED`。
+3. `tests/test_licensing.py` 加一個 module 層級 `autouse` fixture 統一開 `ARCGIS_TEST_MODE=1`（既有測試大多不明確帶 secret，依賴 fallback，語意上這些本來就是「測試環境」）；新增 `test_get_secret_raises_in_production_mode_without_any_source` 鎖住正式模式下的拒絕行為。
+4. **不只在 licensing.py 自己的單元測試驗證，還在 `tests/test_real_flow_core.py` 新增 `test_run_flow_fails_when_license_secret_unavailable_in_production_mode`**，從 `run_flow()` 整合層級驗證這個新例外真的被接住、回傳 FAILED、不會往下跑到環境偵測——避免重蹈這次審查一路踩到的「單元測試過但整合路徑沒人測」的覆轍（發現 `run_flow` 的授權驗證段落先前完全沒有任何測試覆蓋，所有既有測試都用 `skip_license_check=True` 繞過這段）。
+
+**測試統計**：`sh verify.sh` 全綠（706 tests + 3 skipped，700→706，lint/mypy 皆乾淨）。
+

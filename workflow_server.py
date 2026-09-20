@@ -80,7 +80,7 @@ def list_workflows():
 @app.route("/api/workflow/save", methods=["POST"])
 @_token_required
 def save_workflow():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     wf_data = data.get("workflow", {})
     try:
         wf = Workflow.from_dict(wf_data)
@@ -114,7 +114,7 @@ def delete_workflow(workflow_id):
 @app.route("/api/workflow/validate", methods=["POST"])
 @_token_required
 def validate_workflow():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     try:
         wf = Workflow.from_dict(data.get("workflow", {}))
     except (KeyError, TypeError) as exc:
@@ -132,7 +132,7 @@ def validate_workflow():
 @app.route("/api/workflow/run", methods=["POST"])
 @_token_required
 def run_workflow():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     try:
         wf = Workflow.from_dict(data.get("workflow", {}))
     except (KeyError, TypeError) as exc:
@@ -176,7 +176,7 @@ def run_workflow():
 @app.route("/api/workflow/run-node", methods=["POST"])
 @_token_required
 def run_single_node():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     try:
         node = WorkflowNode.from_dict(data.get("node", {}))
     except (KeyError, TypeError) as exc:

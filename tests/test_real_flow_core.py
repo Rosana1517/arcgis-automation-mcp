@@ -17,6 +17,31 @@ from arcgis_automation.jobs_store import ADAPTER_ARCPY_LEGACY, JobsStore
 from real_flow_core import FlowOutcome, run_flow
 
 
+def test_run_flow_fails_when_license_secret_unavailable_in_production_mode(tmp_path, monkeypatch):
+    """2026-09-20 抓到：licensing.get_secret() 正式模式下找不到 secret 來源
+    要拒絕啟動（不能悄悄退回公開的預設測試金鑰）。這裡驗證 run_flow 真的
+    接住這個例外、回傳 FAILED 且不會往下跑到環境偵測那一步，而不是只在
+    licensing 模組自己的單元測試裡驗證過、run_flow 這條整合路徑卻沒人測過。
+    """
+    monkeypatch.setenv("ARCGIS_TEST_MODE", "0")  # 明確模擬正式模式
+    monkeypatch.delenv("ARCgis_LICENSE_SECRET_PATH", raising=False)
+
+    logs: list[str] = []
+    with mock.patch("real_flow_core.read_license_key", return_value="any-key-string"):
+        outcome = run_flow(
+            str(tmp_path / "proj.mxd"),
+            "測試需求",
+            None,
+            log=logs.append,
+            skip_license_check=False,
+        )
+
+    assert outcome == FlowOutcome.FAILED
+    joined = "\n".join(logs)
+    assert "[失敗]" in joined
+    assert "license-secret.key" in joined
+
+
 def _fake_env():
     env = mock.Mock()
     env.adapter_used = "arcpy_legacy"
