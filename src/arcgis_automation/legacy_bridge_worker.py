@@ -87,6 +87,21 @@ def main():
             "error_message": "結果無法序列化為 JSON: %s" % _safe_repr(exc),
         }))
     except Exception as exc:
+        import arcpy as _arcpy
+        try:
+            # arcpy.ExecuteError 是 GP 工具執行失敗的專屬例外（ERROR 000xxx），
+            # 獨立分類成 GeoprocessingError（SEV2），讓呼叫端能拿到 user_hint。
+            if isinstance(exc, _arcpy.ExecuteError):
+                msgs = "\n".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+                print(json.dumps({
+                    "ok": False,
+                    "error_type": "GeoprocessingError",
+                    "error_message": msgs,
+                    "traceback": "(arcpy ExecuteError)",
+                }))
+                return
+        except Exception:
+            pass
         try:
             tb = repr(traceback.format_exc())
         except Exception:

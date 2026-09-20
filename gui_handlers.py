@@ -7,7 +7,7 @@ import queue
 import tempfile
 
 from arcgis_automation.gui_presets import RESULT_MESSAGES, STEP_LABELS, TASKS
-from real_flow_core import FlowOutcome, run_flow
+from real_flow_core import FlowOutcome, _error_summary, run_flow
 
 
 def demo_project_path() -> str:
@@ -84,7 +84,15 @@ def build_pre_run_text(root_gui) -> tuple[str, str | None, str | None]:
 def run_background(project_path: str, text: str | None, image: str | None, log_handler, log_queue) -> None:
     outcome = FlowOutcome.FAILED
     try:
-        outcome = run_flow(project_path, text, image, log=log_handler, skip_license_check=False)
+        def _on_results(result_outcome: FlowOutcome, errors: list[dict]) -> None:
+            log_queue.put(("errors", errors))
+
+        outcome = run_flow(
+            project_path, text, image,
+            log=log_handler,
+            skip_license_check=False,
+            results_callback=_on_results,
+        )
     except Exception as exc:  # noqa: BLE001
         log_queue.put(("error_line", f"[未預期的錯誤] {exc!r}"))
     finally:
@@ -106,6 +114,9 @@ def poll_log_queue(root_gui) -> None:
                 _append_log(root_gui, value, "error")
             elif event_type == "line" and value:
                 _append_log(root_gui, value)
+            elif event_type == "errors":
+                # 結構化錯誤清單；GUI 存下來，等 done 事件觸發時一併顯示在對話框。
+                root_gui._pending_errors = value  # type: ignore[attr-defined]
             elif event_type == "done":
                 _set_running(root_gui, False)
                 _set_step(root_gui, total, STEP_LABELS[total])
@@ -153,9 +164,16 @@ def _set_running(root_gui, running: bool) -> None:
 
 
 def _show_result(root_gui, outcome) -> None:
-    """跳出結果對話框。outcome 是 FlowOutcome，其值剛好等於 RESULT_MESSAGES 的 key。"""
+    """跳出結果對話框。outcome 是 FlowOutcome，其值剛好等於 RESULT_MESSAGES 的 key。
+    PARTIAL 時附加結構化錯誤摘要，讓使用者不必翻滾 log 文字就能直覺看出哪幾步失敗。
+    """
     from tkinter import messagebox
 
     msg = RESULT_MESSAGES.get(str(getattr(outcome, "value", outcome)),
                               RESULT_MESSAGES["failed"])
-    messagebox.showinfo(msg["title"], msg["body"])
+    body = msg["body"]
+    # 讀取 poll_log_queue 暫存的結構化錯誤清單；None 表示沒有（SUCCESS 或 FAILED）
+    errors = getattr(root_gui, "_pending_errors", None)
+    if errors:
+        body = body + "\n\n" + _error_summary(errors)
+    messagebox.showinfo(msg["title"], body)

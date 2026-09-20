@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 from urllib import error, request
 
+from arcgis_automation.errors import LLMPlanningError
+
 _GIS_ANALYST_ANALYZE_PROMPT = (
     "你是 GIS Analyst——一位專業的地圖與空間數據操作員。使用者會用文字或一張範例地圖圖片，"
     "描述他們想要製作的輸出成果。你的任務是把需求轉成結構化 JSON，格式如下："
@@ -63,8 +65,12 @@ _GIS_ANALYST_PLAN_PROMPT = (
     "• set_symbology / set_label 的圖層必須已存在（來自現有狀態或更早的 add_layer/add_xy_table）\n"
     "• calibrate_raster 必須排在所有依賴該底圖的 set_symbology/set_label 之前\n"
     "• export_layout 一定是最後一步，確保匯出時所有圖層都已就緒\n"
-    "5. **不捏造路徑**：若專案狀態沒有現成的 .lyr/.lyrx 檔案，"
-    "也不要編造不存在的檔案路徑去規劃 add_layer——只規劃真正能達成且不需要捏造資料的步驟。"
+    "5. **盤面資產查閱（最重要）**：規劃 add_layer 前，必須先讀取目前專案狀態裡的"
+    "disk_available_layers 欄位（這是這台機器上實際存在的 .lyr/.lyrx/.shp 等檔案清單）；"
+    "若需求要求加入圖層，優先從 disk_available_layers 挑選相符的檔案路徑（比對檔名關鍵字與副檔名），"
+    "絕不忽略此欄位自行編造路徑。"
+    "6. **無法達成時的回應**：若 disk_available_layers 為空或裡面沒有符合需求的檔案，"
+    "回傳空 operations 陣列 []，表示此需求在本機環境下無法執行；絕對不要編造不存在的檔案路徑。"
     "\n## 回應格式\n"
     "只回傳一個 JSON 物件：{\"operations\": [...]}"
     "每個 operation 物件的欄位一律放在最外層，不要包在 params 底下。"
@@ -83,11 +89,11 @@ _GIS_ANALYST_TRANSLATE_PROMPT = (
 )
 
 
-class GISRequestError(Exception):
+class GISRequestError(LLMPlanningError):
     """GIS Analyst 模式呼叫 LLM API 失敗。"""
 
 
-class GISResponseParseError(Exception):
+class GISResponseParseError(LLMPlanningError):
     """GIS Analyst 模式 LLM 回應解析失敗。"""
 
 
@@ -116,14 +122,14 @@ class GISAnalystClient:
             content.append(
                 {"type": "image_url", "image_url": {"url": _image_data_url(reference_image_path)}}
             )
-        return self._chat_json(_GIS_ANALYST_ANALYZE_PROMPT, content)
+        return self.chat_json(_GIS_ANALYST_ANALYZE_PROMPT, content)
 
     def translate_revision(self, instruction: str, current_state: dict[str, Any]) -> dict[str, Any]:
         user_text = (
             f"目前專案狀態：\n{json.dumps(current_state, ensure_ascii=False)}\n\n"
             f"續改指令：{instruction}"
         )
-        return self._chat_json(_GIS_ANALYST_TRANSLATE_PROMPT, user_text)
+        return self.chat_json(_GIS_ANALYST_TRANSLATE_PROMPT, user_text)
 
     def plan_operations(
         self, requirement_spec: dict[str, Any], current_state: dict[str, Any]
@@ -132,7 +138,7 @@ class GISAnalystClient:
             f"需求 spec：\n{json.dumps(requirement_spec, ensure_ascii=False)}\n\n"
             f"目前專案狀態：\n{json.dumps(current_state, ensure_ascii=False)}"
         )
-        result = self._chat_json(_GIS_ANALYST_PLAN_PROMPT, user_text)
+        result = self.chat_json(_GIS_ANALYST_PLAN_PROMPT, user_text)
         operations = result.get("operations")
         if not isinstance(operations, list) or not all(isinstance(op, dict) for op in operations):
             raise GISResponseParseError(
@@ -140,7 +146,7 @@ class GISAnalystClient:
             )
         return operations
 
-    def _chat_json(
+    def chat_json(
         self, system_prompt: str, user_content: str | list[dict[str, Any]]
     ) -> dict[str, Any]:
         payload = {

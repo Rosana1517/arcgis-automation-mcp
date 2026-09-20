@@ -38,7 +38,7 @@ class FakeLLMClient:
 
 class FakeAdapter:
     def read_state(self, project_path: str) -> dict[str, Any]:
-        return {"layers": ["roads"]}
+        return {"layers": ["roads"], "disk_available_layers": []}
 
     def propose_change(self, project_path, change_spec, preview_path):  # pragma: no cover
         return {"diff_summary": ""}
@@ -91,7 +91,7 @@ def test_translate_revision_reads_state_then_asks_llm(intake):
     change_spec = ri.translate_revision(job_id, "把道路圖層改成紅色")
 
     assert change_spec == {"action": "set_symbology", "layer": "roads", "params": {}}
-    assert llm.translate_calls == [("把道路圖層改成紅色", {"layers": ["roads"]})]
+    assert llm.translate_calls == [("把道路圖層改成紅色", {"layers": ["roads"], "disk_available_layers": []})]
 
 
 def test_plan_operations_reads_state_then_asks_llm(intake):
@@ -102,4 +102,4 @@ def test_plan_operations_reads_state_then_asks_llm(intake):
     operations = ri.plan_operations(job_id, requirement_spec)
 
     assert operations == [{"action": "export_layout", "output_path": "out.pdf"}]
-    assert llm.plan_calls == [(requirement_spec, {"layers": ["roads"]})]
+    assert llm.plan_calls == [(requirement_spec, {"layers": ["roads"], "disk_available_layers": []})]

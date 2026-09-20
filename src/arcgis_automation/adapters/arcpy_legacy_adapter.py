@@ -1,25 +1,6 @@
 # -*- coding: utf-8 -*-
-"""ArcMap Legacy Adapter，實作跟 GISAdapter Protocol 相同的三個方法。
-
-spec: arcgis-automation-v1-spec.md Child Issue #5。
-
-此檔案必須是 Python 2/3 相容語法（不用型別註解、不用 f-string），因為它最終要跑在
-ArcMap 內建的 Python 2.7 環境下。開發機沒有 Python 2.7，本檔案的測試用 Python 3.9 跑
-（語法相容），驗證的是邏輯本身；真正對著 arcpy.mapping 的 Integration 測試需要
-ArcMap 10.3/10.4.1 機器。
-
-✅ 已驗證（2026-08-20）：read_state／propose_change 在真實 ArcMap 10.3 機器上端到端通
-過，跨行程橋接（legacy_bridge_worker.py）運作正常。
-
-⚠️ 已知限制：Python 2.7 沒有 os.replace()，Windows 上 os.rename() 遇已存在目標會
-拋例外，改用「先刪除目標、再 rename」——中間有極短暫的空窗。等不再需要 Python 2.7
-支援就能換回 os.replace()。
-
-✅ 已解除（2026-08-29）：add_layer 已從 .lyr-only 放寬至 .lyr/.lyrx/.shp/.kml/.kmz/.gdb/.mdb/.accdb；
-KML/KMZ 先轉成 .lyr（見 _data_sources.resolve_add_layer_source）。GDB/MDB/ACCDB
-由 arcpy.mapping.Layer() 自動解析為 feature class。
-
-geoprocessing + layout element 方法已拆出至 arcpy_legacy_geoprocessing.py。
+"""ArcMap Legacy Adapter — GISAdapter Protocol（read_state / propose_change / confirm_commit）。
+Python 2/3 相容語法；測試用 Python 3.9 跑，整合測試需 ArcMap 10.3/10.4.1 機器。
 """
 from __future__ import print_function
 from __future__ import unicode_literals
@@ -29,7 +10,7 @@ import shutil
 import tempfile
 
 from arcgis_automation.adapters import arcpy_legacy_data_sources as _data_sources
-from arcgis_automation.adapters.arcpy_adapter_utils import ensure_legacy_mxd_path
+from arcgis_automation.adapters.arcpy_adapter_utils import ensure_legacy_mxd_path, find_layer_assets
 from arcgis_automation.adapters.arcpy_legacy_data_sources import (
     SpatialReferenceRequiredError,  # noqa: F401 -- 重新匯出方便呼叫端引用
 )
@@ -41,6 +22,14 @@ from arcgis_automation.adapters.arcpy_legacy_geoprocessing import (
     _apply_layout_element,
     _apply_polygon_to_point,
 )
+from arcgis_automation.adapters.arcpy_legacy_editing import (
+    _apply_add_feature,
+    _apply_add_field,
+    _apply_calculate_field,
+    _apply_create_feature_class,
+    _apply_export_to_excel,
+    _apply_start_editing,
+)
 
 # ⚠️ 這份清單會透過 read_state() 回報給 plan_operations 的 LLM prompt，
 # 讓它只規劃本機引擎真的做得到的 action。Legacy 比 Pro 多了 arcpy.mapping
@@ -49,7 +38,9 @@ _SUPPORTED_ACTIONS = frozenset(
     ["add_layer", "add_xy_table", "set_symbology", "set_label", "export_layout",
      "calibrate_raster", "definition_query", "buffer", "clip", "intersection",
      "polygon_to_point", "kml_export",
-     "set_legend", "set_north_arrow", "set_scale_bar"]
+     "set_legend", "set_north_arrow", "set_scale_bar",
+     "create_feature_class", "start_editing", "add_feature",
+     "add_field", "calculate_field", "export_to_excel", "add_legend"]
 )
 
 _EXPORT_FUNCS_BY_EXTENSION = {
@@ -102,30 +93,18 @@ class ArcMapLegacyAdapter(object):
         default_layers = self._arcpy.mapping.ListLayers(mxd, "", default_df)
         return {
             "layers": [layer.name for layer in default_layers],
-            # 讓 plan_operations 的 LLM 知道這台機器的引擎實際支援哪些 action，
-            # 否則它會照 prompt 規劃出本機引擎沒有的步驟然後被 adapter 拒絕。
             "supported_actions": sorted(_SUPPORTED_ACTIONS),
-            "data_frames": [
-                {"name": d.name, "spatial_reference": getattr(d.spatialReference, "latestWkid", None)}
-                for d in data_frames
-            ],
+            "data_frames": [{"name": d.name, "spatial_reference": getattr(d.spatialReference, "latestWkid", None)} for d in data_frames],
             "spatial_reference": getattr(default_df.spatialReference, "latestWkid", None),
-            "layer_spatial_references": [
-                {
-                    "name": layer.name,
-                    "spatial_reference": getattr(
-                        getattr(layer, "spatialReference", None), "latestWkid", None
-                    ),
-                }
-                for layer in default_layers
-            ],
+            "layer_spatial_references": [{"name": layer.name, "spatial_reference": getattr(getattr(layer, "spatialReference", None), "latestWkid", None)} for layer in default_layers],
+            "disk_available_layers": find_layer_assets(project_path),
         }
 
     def propose_change(self, project_path, change_spec, preview_path):
         ensure_legacy_mxd_path(self._arcpy, project_path)
         mxd = self._arcpy.mapping.MapDocument(project_path)
         result = self._apply_change(mxd, change_spec)
-        if result["unsupported_options"]:
+        if isinstance(result, dict) and result.get("unsupported_options"):
             return {
                 "diff_summary": "",
                 "unsupported_options": result["unsupported_options"],
@@ -138,7 +117,7 @@ class ArcMapLegacyAdapter(object):
         ensure_legacy_mxd_path(self._arcpy, project_path)
         mxd = self._arcpy.mapping.MapDocument(project_path)
         result = self._apply_change(mxd, change_spec)
-        if result["unsupported_options"]:
+        if isinstance(result, dict) and result.get("unsupported_options"):
             del mxd
             return {"success": False, "unsupported_options": result["unsupported_options"]}
         if dry_run:
@@ -230,6 +209,27 @@ class ArcMapLegacyAdapter(object):
 
         if action == "kml_export":
             return _apply_kml_export(self, df, change_spec)
+
+        if action == "create_feature_class":
+            return _apply_create_feature_class(self, df, change_spec)
+
+        if action == "start_editing":
+            return _apply_start_editing(self, df, change_spec)
+
+        if action == "add_feature":
+            return _apply_add_feature(self, df, change_spec)
+
+        if action == "add_field":
+            return _apply_add_field(self, df, change_spec)
+
+        if action == "calculate_field":
+            return _apply_calculate_field(self, df, change_spec)
+
+        if action == "export_to_excel":
+            return _apply_export_to_excel(self, df, change_spec)
+
+        if action == "add_legend":
+            return {"summary": "", "unsupported_options": ["arcpy_mapping_no_add_legend"]}
 
         if action == "export_layout":
             output_path = change_spec["output_path"]

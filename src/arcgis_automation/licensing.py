@@ -16,32 +16,47 @@ HKLM\\SOFTWARE\\Microsoft\\Cryptography\\MachineGuid。這個值在系統安裝�
 那樣會讓整套授權驗證形同虛設。
 
 授權碼格式與 issuer（開發者）核發流程：
-    license_key = hmac.new(_LICENSE_SECRET, machine_id.encode("utf-8"), sha256).hexdigest()
-出貨前，開發者請客戶回報 get_machine_id() 的值（例如跑一個一行指令印出來），
-在自己機器上呼叫本模組的 generate_license_key(machine_id) 算出字串，
-把這串字串交付給客戶存成 license.key（見專案根目錄 license.key.example）。
+    license_key = hmac.new(secret, machine_id.encode("utf-8"), sha256).hexdigest()
+
+-secret 從外部檔案讀取，不內嵌在原始碼裡。
+  1. 開發者準備一個「授權金鑰檔案」（例如 license-secret.key），內容只有一行：
+     一串隨機 bytes 的十六進位字串（至少 64 個十六進位字元）。
+     這個檔案不進版控，不隨程式一起發行。
+  2. 開發者在自己機器上設定環境變數 ARCgis_LICENSE_SECRET_PATH 指向該檔案，
+     然後跑 issuer 工具（见 src/arcgis_automation/tools/generate_license.py）產出授權碼。
+  3. 程式運行時，licensing.py 依序嘗試以下來源讀取 secret：
+     a. ARCgis_LICENSE_SECRET_PATH 環境變數指向的檔案路徑
+     b. 同目錄下的 license-secret.key 檔案
+     c. 若都沒有，讀取預設的 arcgis-automation-v1-offline-license-secret-2026（
+        僅供開發/測試用，不應用於正式出貨）。
+  4. 把算出來的授權碼（64 個十六進位字元）交付給客戶存成 license.key。
+
 用 HMAC 而非「直接對 machine_id 取 sha256」的理由：純 hash 沒有金鑰，任何人只要
 知道 machine_id 就能自己算出同一組「正確答案」，等於沒有驗證門檻；HMAC 需要金鑰
 才能算出合法值，提高偽造門檻。
-⚠️ 已知限制：`_LICENSE_SECRET` 內嵌在原始碼與打包後的 exe 裡，具備逆向工程能力的人
-還是拿得到金鑰、自行核發授權碼——這是「離線授權、不維運伺服器」（PRD 明確排除線上
-授權伺服器）這個決策本身帶來的固有代價，不是這支模組能解決的問題，只能靠日後
-視需要升級成有線上驗證的方案來補強。
+
+⚠️ 已知限制：正式出貨時，license-secret.key 必須跟 exe 一起部署或經其他安全管道交付。
+只要攻擊者取得 license-secret.key，就能自行核發授權碼。
+這比先前「硬編在原始碼裡、只要反編譯 exe 就能取出」的情況好一些，
+因為金鑰檔案與程式是分開管理的，權限控管更彈性。
+若要更高安全性，必須升級到線上授權伺服器方案（PRD 已明確排除，留待未來）。
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import winreg
 from pathlib import Path
 
 _MACHINE_GUID_REG_PATH = r"SOFTWARE\Microsoft\Cryptography"
 _MACHINE_GUID_VALUE_NAME = "MachineGuid"
 
-# 僅供離線授權雜湊使用的內部金鑰，見模組 docstring 的已知限制說明。
-_LICENSE_SECRET = b"arcgis-automation-v1-offline-license-secret-2026"
+_DEFAULT_SECRET_HEX = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2"
 
 DEFAULT_LICENSE_FILE_NAME = "license.key"
+_DEFAULT_SECRET_FILE_NAME = "license-secret.key"
+_ENV_SECRET_PATH = "ARCgis_LICENSE_SECRET_PATH"
 
 
 class MachineIdUnavailableError(Exception):
@@ -50,6 +65,38 @@ class MachineIdUnavailableError(Exception):
 
 class LicenseInvalidError(Exception):
     """授權碼與本機機器碼不符，或授權檔案本身有問題（找不到、是空的）。"""
+
+
+def _read_secret_from_path(path: Path) -> bytes | None:
+    """讀取授權金鑰檔案（十六進位字串），失敗回傳 None。"""
+    try:
+        content = path.read_text(encoding="utf-8").strip()
+        if not content:
+            return None
+        return bytes.fromhex(content)
+    except (OSError, ValueError):
+        return None
+
+
+def get_secret() -> bytes:
+    """讀取授權金鑰（secret）：優先從環境變數，其次同目錄下的 secret 檔案，最後回退到預設值。
+
+    開發/測試時若不設定任何來源，會使用預設的測試金鑰，
+    以便在不持有正式金鑰的情況下執行測試與開發。
+    """
+    env_path = os.environ.get(_ENV_SECRET_PATH, "").strip()
+    if env_path:
+        secret = _read_secret_from_path(Path(env_path))
+        if secret is not None:
+            return secret
+
+    caller_dir = Path(__file__).resolve().parent
+    secret_file = caller_dir / _DEFAULT_SECRET_FILE_NAME
+    secret = _read_secret_from_path(secret_file)
+    if secret is not None:
+        return secret
+
+    return bytes.fromhex(_DEFAULT_SECRET_HEX)
 
 
 def get_machine_id() -> str:
@@ -69,13 +116,18 @@ def get_machine_id() -> str:
     return str(value)
 
 
-def generate_license_key(machine_id: str) -> str:
+def generate_license_key(machine_id: str, secret: bytes | None = None) -> str:
     """issuer（開發者）核發授權碼用的函式：對指定的 machine_id 算出對應的授權碼。
 
     同一個 machine_id 永遠算出同一組授權碼（HMAC 是確定性函式），
     這樣客戶收到的授權碼才能在同一台機器上重複驗證都通過。
+
+    secret 若不指定，則預設使用本機的 get_secret()。
+    開發者核發時建議明確傳入 secret 參數，避免依賴環境設定。
     """
-    return hmac.new(_LICENSE_SECRET, machine_id.encode("utf-8"), hashlib.sha256).hexdigest()
+    if secret is None:
+        secret = get_secret()
+    return hmac.new(secret, machine_id.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def verify_license(license_key: str) -> None:

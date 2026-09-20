@@ -122,6 +122,49 @@ def ensure_legacy_mxd_path(arcpy_module, project_path):
     shutil.copy2(seed_path, project_path)
 
 
+def find_layer_assets(project_path):
+    """掃描 project_path 目錄及其直接子目錄，回傳所有 .lyr/.lyrx 檔案的絕對路徑列表。
+
+    ⚠️ Python 2/3 相容（不用 pathlib、f-string、型別註解）。
+
+    project_path 若不存在或不是目錄，回傳空列表而不報錯。
+    只掃一層子目錄（不遞迴），因為 .lyr/.lyrx 通常放在專案同目錄或 data/、layers/
+    這類直接子資料夾裡，深度再深容易掃到使用者不希望被碰的目錄。
+    """
+    if not os.path.isdir(project_path):
+        return []
+    result = []
+    seen = set()
+    _extensions = (".lyr", ".lyrx")
+    dirs_to_scan = [project_path]
+    try:
+        entries = os.listdir(project_path)
+    except OSError:
+        return []
+    for entry in entries:
+        full = os.path.join(project_path, entry)
+        if os.path.isfile(full):
+            ext = os.path.splitext(entry)[1].lower()
+            if ext in _extensions and full not in seen:
+                seen.add(full)
+                result.append(full)
+        elif os.path.isdir(full):
+            dirs_to_scan.append(full)
+    for d in dirs_to_scan[1:]:
+        try:
+            sub_entries = os.listdir(d)
+        except OSError:
+            continue
+        for entry in sub_entries:
+            full = os.path.join(d, entry)
+            if os.path.isfile(full):
+                ext = os.path.splitext(entry)[1].lower()
+                if ext in _extensions and full not in seen:
+                    seen.add(full)
+                    result.append(full)
+    return result
+
+
 def ensure_pro_aprx_path(arcpy_module, project_path):
     """專案 .aprx 不存在時自動建空白：使用者沒起手專案就能直接跑。
 
@@ -142,3 +185,88 @@ def ensure_pro_aprx_path(arcpy_module, project_path):
     project = arcpy_module.mp.ArcGISProject("NEW")
     project.saveACopy(project_path)
     del project
+
+
+# ---- 圖形與座標工具（Legacy / Pro 共用） ----
+
+_GEOM_COORD_RE = __import__("re")
+
+
+def _normalize_coordinates(points, geometry_type):
+    """Normalize coordinates to [(x,y),...] or (x,y). Handles [x,y], [[x,y]], [[[x,y],...]]."""
+    if not isinstance(points, (list, tuple)):
+        return points
+    if len(points) == 0:
+        return []
+    first = points[0]
+    if isinstance(first, (list, tuple)):
+        if geometry_type == "POINT":
+            return (float(first[0]), float(first[1]))
+        if len(first) == 2 and all(isinstance(v, (int, float)) for v in first):
+            return [(float(x), float(y)) for x, y in points]
+        normalized = [_normalize_coordinates(segment, geometry_type) for segment in points]
+        flat = []
+        for seg in normalized:
+            flat.extend(seg)
+        return flat
+    if geometry_type == "POINT":
+        return (float(points[0]), float(points[1]))
+    return [(float(points[0]), float(points[1]))]
+
+
+def _make_geometry(coords, geometry_type, arcpy_module):
+    """從座標陣列建立 arcpy geometry 物件。polygon 會自動補回起點使多邊形閉合。"""
+    if geometry_type == "POINT":
+        if not (-1e9 <= coords[0] <= 1e9 and -1e9 <= coords[1] <= 1e9):
+            raise ValueError("coordinate out of bounds")
+    elif geometry_type in ("POLYGON", "POLYLINE"):
+        for x, y in coords:
+            if not (-1e9 <= x <= 1e9 and -1e9 <= y <= 1e9):
+                raise ValueError("coordinate out of bounds")
+    if geometry_type == "POLYGON":
+        if len(coords) > 0 and coords[0] != coords[-1]:
+            coords = coords + [coords[0]]
+        return arcpy_module.Polygon(
+            arcpy_module.Array([arcpy_module.Point(float(x), float(y)) for x, y in coords])
+        )
+    if geometry_type == "POINT":
+        return arcpy_module.Point(float(coords[0]), float(coords[1]))
+    raise ValueError("不支持的 geometry_type：%s" % geometry_type)
+
+
+# ---- 安全性驗證工具 ----
+
+
+def _validate_calc_expression(expr):
+    """Reject Python code-injection patterns in CalculateField expression."""
+    if _GEOM_COORD_RE.search(r'__import__|exec\s*\(|eval\s*\(|open\s*\(|\bimport\b', str(expr)):
+        raise ValueError("calculate_field expression contains disallowed Python pattern")
+
+
+def _validate_where_clause(clause):
+    """Reject SQL injection patterns in where_clause / definitionQuery.
+
+    Accepts ordinary SQL fragments (field comparisons, string literals, etc.)
+    but rejects dangerous DDL/DML keywords that would indicate injection.
+    """
+    if clause is None:
+        return
+    s = str(clause).upper()
+    # Block common SQL injection / destructive DDL & DML keywords
+    if _GEOM_COORD_RE.search(
+        r'\b(DROP\s+TABLE|DELETE\s+FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|'
+        r'ALTER\s+TABLE|CREATE\s+TABLE|TRUNCATE\s+TABLE|EXEC\s+\w+\s*\(|'
+        r'EXEC\s*\(|EXECUTE\s|\bGO\b|\bUNION\s+ALL?\s)'
+        , s
+    ):
+        raise ValueError("where_clause contains disallowed SQL pattern")
+
+
+def _ensure_output_dir(output_path):
+    """arcpy 對不存在的輸出目錄只會丟語意不明的錯，先自己建好。"""
+    parent = os.path.dirname(output_path)
+    if parent and not os.path.exists(parent):
+        os.makedirs(parent)
+
+
+_require_output_dir = _ensure_output_dir

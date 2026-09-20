@@ -14,12 +14,21 @@ from __future__ import unicode_literals
 import os
 import re
 
+from arcgis_automation.adapters.arcpy_adapter_utils import _validate_where_clause
+
 # add_layer 接受的格式，2026-08-29 從 .lyr-only 放寬——根查發現當初卡死是這台
 # 開發機的授權子系統壞死，不是原始資料集本身有問題，已在授權正常的 ArcMap
 # 10.4.1 機器上真機驗證過 .shp 直接呼叫安全（見 arcpy_legacy_adapter.py 模組
 # 說明跟 project_state.md 2026-08-29 紀錄）。2026-08-29 補充 .gdb/.mdb/.accdb：
 # ArcMap 的 arcpy.mapping.Layer() 接受地理資料庫路徑（folder-style，如
 # C:\data\foo.gdb\roads），arcpy 會自動解析為 feature class，不需要特別轉換。
+#
+# 副檔名契約（add_layer）：
+#   .lyr、.lyrx  → 直接 Layer()
+#   .shp         → 直接 Layer()（ArcMap 原生支援）
+#   .kml、.kmz   → KMLToLayer_conversion → .lyr
+#   .gdb、.mdb、.accdb → 直接 Layer()（folder-style 自動解析為 FC）
+#   其餘         → 拋 IOError，訊息包含完整支援清單
 _DIRECT_LAYER_EXTENSIONS = (".lyr", ".lyrx")
 _RAW_VECTOR_EXTENSIONS = (".shp",)
 _KML_EXTENSIONS = (".kml", ".kmz")
@@ -74,11 +83,14 @@ def xy_table_workbook_path(data_path):
 def resolve_add_layer_source(arcpy_module, data_path):
     """把 add_layer 的 data_path 轉成 arcpy.mapping.Layer() 吃得下的路徑。
 
-    .lyr/.lyrx/.shp 已經是 Layer() 直接支援的格式，原樣回傳；.kml/.kmz 要先
-    用 KMLToLayer_conversion 轉成 .lyr（KML 本身帶的樣式會被保留下來，不是
-    觸發自動產生預設符號那條路），轉出的中繼檔案固定放在來源檔案旁邊的
-    `_kml_converted` 子目錄，用來源檔名當識別（同名 KML 重跑會覆蓋，不會
-    在磁碟上無限累積）。.gdb/.mdb/.accdb 地理資料庫路徑也直接原樣回傳，
+    支援的路徑格式：
+      .lyr / .lyrx    → 直接 Layer()
+      .shp            → 直接 Layer()（ArcMap 原生支援）
+      .kml / .kmz     → KMLToLayer_conversion → .lyr
+      .gdb / .mdb / .accdb 根目錄 → 直接 Layer()
+      .gdb\\roads     → folder-style FC 路徑，原樣回傳（arcpy 自動解析）
+
+    .gdb/.mdb/.accdb 地理資料庫路徑也直接原樣回傳，
     arcpy.mapping.Layer() 在 ArcMap 10.x 會自動解析 folder-style 路徑。
     """
     if not os.path.exists(data_path):
@@ -182,6 +194,7 @@ def apply_definition_query(layer, change_spec):
     where_clause = change_spec.get("where_clause")
     if not where_clause:
         return {"summary": "", "unsupported_options": ["missing_where_clause"]}
+    _validate_where_clause(where_clause)
     layer.definitionQuery = where_clause
     return {
         "summary": "definition_query on %s: %s" % (change_spec["layer"], where_clause),

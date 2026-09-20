@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -22,15 +23,14 @@ from typing import Any
 
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
 from arcgis_automation.adapters.arcpy_legacy_adapter import (  # noqa: F401 -- 業務邏輯錯誤需原樣傳遞，不被 BridgeError 包覆
+    CommitWriteError,
     LayerNotFoundError,
     RasterCalibrateError,
     SpatialReferenceRequiredError,
     UnsupportedActionError,
 )
-from arcgis_automation.adapters.arcpy_legacy_license_fallback import (
-    find_license_file,
-    write_schema_ini,
-)
+from arcgis_automation.adapters.arcpy_legacy_license_fallback import find_license_file, write_schema_ini
+from arcgis_automation.errors import AdapterError, GeoprocessingError, ProjectNotFoundError
 
 try:
     import openpyxl
@@ -42,8 +42,21 @@ _SRC_DIR = Path(__file__).resolve().parent.parent.parent
 
 DEFAULT_TIMEOUT_SECONDS = 60
 
+# 已知業務邏輯錯誤：worker 回傳的 error_type 字串對照回原始例外型別。
+# IOError 是 Python 2/3 裡「檔案不存在」的通用基底類別（arcpy_legacy_data_sources 用它報資料找不到），分類成 ProjectNotFoundError（SEV4）不被 BridgeError（SEV3）吞掉。
+# arcpy.ExecuteError 是 GP 工具執行失敗時的專屬例外（ERROR 000xxx），分類成 GeoprocessingError（SEV2）。
+KNOWN_ERRORS: dict[str, type] = {
+    "SpatialReferenceRequiredError": SpatialReferenceRequiredError,
+    "LayerNotFoundError": LayerNotFoundError,
+    "UnsupportedActionError": UnsupportedActionError,
+    "RasterCalibrateError": RasterCalibrateError,
+    "IOError": ProjectNotFoundError,
+    "CommitWriteError": ProjectNotFoundError,
+    "GeoprocessingError": GeoprocessingError,
+}
 
-class BridgeTimeoutError(Exception):
+
+class BridgeTimeoutError(AdapterError):
     """Python 2.7 worker 逾時未回應。
 
     不代表 arcpy 動作失敗，但也不能假設它成功——呼叫端必須視為不確定狀態，
@@ -51,7 +64,7 @@ class BridgeTimeoutError(Exception):
     """
 
 
-class BridgeError(Exception):
+class BridgeError(AdapterError):
     """Python 2.7 worker 端拋出的例外，已轉換成這邊的例外重新拋出。"""
 
 
@@ -147,25 +160,14 @@ class ArcMapLegacyBridgeAdapter:
         except (json.JSONDecodeError, IndexError):
             raise BridgeError(
                 f"Legacy worker 回傳非 JSON 格式輸出（method={method}）。"
-                f"stdout: {output!r}。stderr: {completed.stderr.decode('utf-8', errors='replace') if completed.stderr else ''}"
+                f"stderr: {stderr_text[:200]}"
             )
         if not response["ok"]:
-            # 已知業務邏輯錯誤（MissingSeedProjectError / SpatialReferenceRequiredError
-            # / LayerNotFoundError / UnsupportedActionError / RasterCalibrateError）不該
-            # 被 BridgeError 包覆——呼叫端依賴這些型別做分派，包一層就再也認不出來。
-            # MissingSeedProjectError 因為要帶 seed_path 元資料，已在前一行處理；
-            # 其餘的從 worker 回傳的 error_type 字串對照回原始例外型別，直接重拋。
-            KNOWN_ERRORS: dict[str, type] = {
-                "SpatialReferenceRequiredError": SpatialReferenceRequiredError,
-                "LayerNotFoundError": LayerNotFoundError,
-                "UnsupportedActionError": UnsupportedActionError,
-                "RasterCalibrateError": RasterCalibrateError,
-            }
+            if response["error_type"] == "MissingSeedProjectError":
+                raise MissingSeedProjectError(response["seed_path"])
             if response["error_type"] in KNOWN_ERRORS:
                 exc_cls = KNOWN_ERRORS[response["error_type"]]
                 raise exc_cls(response["error_message"])
-            if response["error_type"] == "MissingSeedProjectError":
-                raise MissingSeedProjectError(response["seed_path"])
             raise BridgeError(f"{response['error_type']}: {response['error_message']}")
         result: dict[str, Any] = response["result"]
         return result
@@ -231,44 +233,39 @@ class ArcMapLegacyBridgeAdapter:
         # 避免與先前測試殘留的 _xy_converted/、schema.ini 等 ArcGIS scratch 檔衝突——
         # 那些舊檔會干擾 ACE/Jet ODBC 引擎對 CSV 的解讀，導致 ERROR 000212。
         csv_dir = tempfile.mkdtemp(prefix="arcgis_xypoint_")
-
-        # 檔名：取原始 Excel 檔名去掉 non-ASCII 字元，副檔名改成 .csv
-        basename = os.path.basename(workbook_path)
-        clean_name = "".join(
-            c if (ord(c) < 128 or c in ".\\/") else "_" for c in basename
-        )
-        csv_name = os.path.splitext(clean_name)[0] + ".csv"
-        csv_path = os.path.join(csv_dir, csv_name)
-
-        # 讀 openpyxl：read_only=True 效能較好，data_only=True 拿算好的值（不是公式）
-        wb = openpyxl.load_workbook(workbook_path, read_only=True, data_only=True)
-        if sheet_name is None:
-            sheet_name = wb.sheetnames[0]
-        if sheet_name not in wb.sheetnames:
-            wb.close()
-            raise BridgeError(
-                "add_xy_table 的 Excel 找不到分頁「%s」（可用分頁：%s）"
-                % (sheet_name, wb.sheetnames)
-            )
-
-        ws = wb[sheet_name]
         try:
-            with open(csv_path, "w", newline="", encoding="utf-8") as f:
-                writer = csv.writer(f)
-                for row in ws.iter_rows(values_only=True):
-                    writer.writerow([cell if cell is not None else "" for cell in row])
-        finally:
-            wb.close()
+            # 檔名：取原始 Excel 檔名去掉 non-ASCII 字元，副檔名改成 .csv
+            basename = os.path.basename(workbook_path)
+            clean_name = "".join(
+                c if (ord(c) < 128 or c in ".\\/") else "_" for c in basename
+            )
+            csv_name = os.path.splitext(clean_name)[0] + ".csv"
+            csv_path = os.path.join(csv_dir, csv_name)
 
-        # 立即寫入 schema.ini，告訴 ArcPy ODBC 文字驅動程式哪些欄位是 Double。
-        # 若不寫入，ODBC 會根據前 N 筆資料自動偵測型別；當資料值看起來像整數
-        # （例如 121、25）或包含純數字字串時，ODBC 可能把經緯度欄位標為 Text，
-        # 導致 MakeXYEventLayer 報 ERROR 000212「Cannot create XY event source」。
-        # 這裡主動宣告 X/Y 欄位為 Double，確保座標值一律被當成數值處理。
-        write_schema_ini(
-            csv_path, change_spec.get("x_field", ""), change_spec.get("y_field", "")
-        )
-        change_spec["data_path"] = csv_path
+            # 讀 openpyxl：read_only=True 效能較好，data_only=True 拿算好的值（不是公式）
+            wb = openpyxl.load_workbook(workbook_path, read_only=True, data_only=True)
+            if sheet_name is None:
+                sheet_name = wb.sheetnames[0]
+            if sheet_name not in wb.sheetnames:
+                wb.close()
+                raise BridgeError("add_xy_table 的 Excel 找不到分頁「%s」（可用：%s）" % (sheet_name, wb.sheetnames))
+
+            ws = wb[sheet_name]
+            try:
+                with open(csv_path, "w", newline="", encoding="utf-8") as f:
+                    writer = csv.writer(f)
+                    for row in ws.iter_rows(values_only=True):
+                        writer.writerow([cell if cell is not None else "" for cell in row])
+            finally:
+                wb.close()
+
+            # 寫入 schema.ini，讓 ArcPy ODBC 把 X/Y 欄位當 Double 讀（否則 ODBC 自動偵測可能標為 Text，報 ERROR 000212）。
+            write_schema_ini(
+                csv_path, change_spec.get("x_field", ""), change_spec.get("y_field", "")
+            )
+            change_spec["data_path"] = csv_path
+        finally:
+            shutil.rmtree(csv_dir, ignore_errors=True)
         return change_spec
     @staticmethod
     def _worker_env() -> dict[str, str]:

@@ -18,6 +18,7 @@ from arcgis_automation.adapters.arcpy_legacy_bridge_adapter import (
     BridgeError,
     BridgeTimeoutError,
 )
+from arcgis_automation.errors import GeoprocessingError, ProjectNotFoundError
 
 
 def _fake_completed(stdout: bytes, stderr: bytes = b"") -> subprocess.CompletedProcess:
@@ -58,7 +59,11 @@ def test_propose_change_sends_all_params_and_uses_configured_timeout():
     assert run.call_args.kwargs["timeout"] == 15
 
 
-def test_worker_error_response_raises_bridge_error_with_original_type_and_message():
+def test_worker_ioerror_response_raises_project_not_found_not_bridge_error():
+    """2026-09-18 已知問題 #6 修複：legacy worker 回傳 IOError 應被分類成
+    ProjectNotFoundError（SEV4，檔案不存在），不是被 BridgeError（SEV3）吞掉。
+    同時保留 isinstance(e, IOError) 的舊契約，因為 ProjectNotFoundError 繼承
+    builtins.FileNotFoundError（= OSError），而 IOError 是 OSError 的別名。"""
     error_response = json.dumps(
         {
             "ok": False,
@@ -72,8 +77,37 @@ def test_worker_error_response_raises_bridge_error_with_original_type_and_messag
         return_value=_fake_completed(error_response),
     ):
         adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
-        with pytest.raises(BridgeError, match="IOError"):
+        with pytest.raises(ProjectNotFoundError) as exc_info:
             adapter.confirm_commit("C:\\proj\\a.mxd", {"action": "add_layer"})
+    exc = exc_info.value
+    assert isinstance(exc, IOError)   # 舊契約：isinstance 仍然成立
+    assert isinstance(exc, ProjectNotFoundError)
+    assert exc.severity == "SEV4"
+    assert exc.user_hint
+
+
+def test_worker_gp_error_response_raises_geoprocessing_error_not_bridge_error():
+    """2026-09-18 已知問題：legacy worker 回傳 GeoprocessingError（arcpy.ExecuteError）
+    應被分類成 GeoprocessingError（SEV2），不是被 BridgeError（SEV3）吞掉。"""
+    error_response = json.dumps(
+        {
+            "ok": False,
+            "error_type": "GeoprocessingError",
+            "error_message": "ERROR 000840: 工具無法執行。",
+            "traceback": "...",
+        }
+    ).encode("utf-8")
+    with mock.patch(
+        "arcgis_automation.adapters.arcpy_legacy_bridge_adapter.subprocess.run",
+        return_value=_fake_completed(error_response),
+    ):
+        adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
+        with pytest.raises(GeoprocessingError) as exc_info:
+            adapter.confirm_commit("C:\\proj\\a.mxd", {"action": "add_layer"})
+    exc = exc_info.value
+    assert isinstance(exc, GeoprocessingError)
+    assert exc.severity == "SEV2"
+    assert exc.user_hint
 
 
 def test_subprocess_timeout_raises_bridge_timeout_error_not_a_silent_failure():

@@ -20,14 +20,19 @@ from typing import Optional
 def find_license_file() -> Optional[str]:
     """尋找 ArcGIS Desktop 本機授權的 service.txt。
 
-    常見路徑（依優先順序）：
-      1. ARCGIS_HOME10.3\\..\\License10.3\\bin\\service.txt
-      2. C:\\Program Files (x86)\\ArcGIS\\License*\\bin\\service.txt
-      3. C:\\Program Files\\ArcGIS\\License*\\bin\\service.txt
+    搜尋路徑（依優先順序）：
+      1. %ARCGIS_HOME10.3%\\..\\License10.3\\bin\\service.txt          【已驗證】
+      2. %ARCGIS_HOME10.3%\\..\\License*\\bin\\service.txt (glob)      【已驗證】
+      3. C:\\Program Files (x86)\\ArcGIS\\License10.3\\bin\\service.txt  【未驗證】
+         僅推測適用於 10.4 機器，實際測試前不保證找到。
+      4. C:\\Program Files (x86)\\ArcGIS\\License10.4\\bin\\service.txt  【未驗證】
+         同上。
+      5. C:\\Program Files (x86)\\ArcGIS\\License*\\bin\\service.txt (glob) 【已驗證】
+      6. C:\\Program Files\\ArcGIS\\License*\\bin\\service.txt (glob)     【已驗證】
 
-    在授權正常的 ArcMap 10.x 機器上，找到的路徑會被 _worker_env() 設入
-    LM_LICENSE_FILE 傳給 Python 2.7 子行程，子行程第一次呼叫 GP 工具即可
-    正常 checkout license 而不卡死。
+    【已驗證】路徑 1/2/5/6：在授權正常的 ArcMap 10.4.1 機器上實測可找到 service.txt。
+    【未驗證】路徑 3/4（寫死的 License10.3 / License10.4 直徑）：僅推測適用，
+               未被任何真機測試覆蓋；若 glob 版本（路徑 5/6）已找到則無影響。
     """
     candidates: list[str] = []
     home = os.environ.get("ARCGIS_HOME10.3", "").strip()

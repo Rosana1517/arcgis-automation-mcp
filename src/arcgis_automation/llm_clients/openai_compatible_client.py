@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from urllib import error, request
 
+from arcgis_automation.errors import LLMPlanningError
+
 _ANALYZE_SYSTEM_PROMPT = (
     "你是 GIS 專案需求分析助手。使用者會用文字描述、或提供一張範例地圖圖片，"
     "說明想要製作的地圖。請把需求轉成結構化 JSON，至少包含 layers_needed"
@@ -96,6 +98,21 @@ _PLAN_SYSTEM_PROMPT = (
     "可選 element_name（字串，要調整的元素名稱）——指北針與比例尺在 ArcMap 裡"
     "同屬 MAPSURROUND_ELEMENT，版面若有多個就要靠名稱指定，沒給的話會用關鍵字猜。"
     "若版面裡沒有對應元素，該步驟會回報 unsupported 而不是自動建立。"
+    "create_feature_class 用於從零建立一個新的 shapefile 圖層，需要 output_path（.shp 路徑）、"
+    "geometry_type（POINT/POLYLINE/POLYGON/LINE，預設 POLYGON）；"
+    "spatial_reference（WKID 整數，可選）；"
+    "fields（欄位陣列，每筆含 name 與 type，type 為 TEXT/DOUBLE/LONG/SHORT，可選）；"
+    "建立後會自動加入地圖；"
+    "start_editing 用於開啟現有圖層的編輯模式，需要 layer（已在地圖中的圖層名稱）；"
+    "add_feature 用於向圖層加入新要素（需先 start_editing，但本系統會自動管理編輯會話）；"
+    "需要 layer（圖層名稱）、points（座標陣列：Point=[x,y]、Polygon=[[x,y],...]）、"
+    "geometry_type（POINT/POLYGON，預設 POLYGON）、可選 attributes（屬性字典）；"
+    "add_field 用於在既有圖層上新增欄位，需要 layer（圖層名稱）跟 fields（陣列，每筆含 name/type，type 為 TEXT/DOUBLE/LONG/SHORT）；"
+    "calculate_field 用於計算欄位值，需要 layer（圖層名稱）、field（欄位名）、expression（arcpy 表達式字串，如 !SHAPE.area!）、可選 expression_type（預設 PYTHON_9.3）；"
+    "export_to_excel 用於把圖層匯出成 Excel，需要 layer（圖層名稱）、output_path（.xlsx/.xls 路徑）、可選 fields（欄位清單，預設全部）、可選 where_clause（SQL WHERE 條件）；"
+    "add_legend 目前兩個引擎都不支援（arpy.mapping 無 AddLegend API），"
+    '規劃此 action 時會回報 unsupported_options：["arpy_mapping_no_add_legend"]，'
+    "使用者需手動在 ArcMap/ArcGIS Pro 裡插入圖例。"
     "步驟順序規則（依賴關係，違反會讓整條流程失敗）："
     "對某個圖層做 set_symbology 或 set_label 之前，那個圖層名稱必須已經存在於目前專案狀態的"
     "圖層清單裡，或是規劃序列中更早的一個 add_layer/add_xy_table 步驟已經加進去；"
@@ -115,18 +132,21 @@ _PLAN_SYSTEM_PROMPT = (
     '{"action": "set_label", "layer": "roads", "params": {}}, '
     '{"action": "export_layout", "output_path": "C:\\\\output\\\\map.pdf"}'
     "]}\n"
-    "如果目前專案狀態沒有現成的 .lyr/.lyrx 檔案可用、需求也沒指定，"
-    "不要編造不存在的檔案路徑去規劃 add_layer 步驟——只規劃真正能達成需求且不需要"
-    "捏造資料的步驟（例如純粹匯出目前畫面就用 export_layout）。"
-    '只回傳一個 JSON 物件，格式為 {"operations": [...]}，不要任何其他文字或 markdown 標記。'
+    "規劃 add_layer 時的資產查閱規則："
+    "請先看目前專案狀態裡的 disk_available_layers 欄位（裡面是這台機器上實際存在的 .lyr/.lyrx 路徑）；"
+    "若需求要求加入某個圖層，優先從 disk_available_layers 挑選相符的檔案路徑（比對副檔名與檔名關鍵字），"
+    "不要忽略這個欄位直接編造路徑。"
+    "若 disk_available_layers 為空或找不到符合需求的檔案，才回傳空 operations 陣列「[]」表示無法執行，"
+    "不要自行編造不存在的路徑。"
+    "只回傳一個 JSON 物件，格式為 {operations 陣列放在最外層}，不要任何其他文字或 markdown 標記。"
 )
 
 
-class LLMRequestError(Exception):
+class LLMRequestError(LLMPlanningError):
     """呼叫 LLM API 失敗（網路錯誤、非 2xx 回應、回應格式不是 chat/completions 形狀）。"""
 
 
-class LLMResponseParseError(Exception):
+class LLMResponseParseError(LLMPlanningError):
     """LLM 回應內容不是預期的合法 JSON 物件，帶上原始內容方便除錯。"""
 
 
@@ -154,14 +174,14 @@ class OpenAICompatibleClient:
                 {"type": "image_url", "image_url": {"url": _image_data_url(reference_image_path)}}
             )
 
-        return self._chat_json(_ANALYZE_SYSTEM_PROMPT, content)
+        return self.chat_json(_ANALYZE_SYSTEM_PROMPT, content)
 
     def translate_revision(self, instruction: str, current_state: dict[str, Any]) -> dict[str, Any]:
         user_text = (
             f"目前專案狀態：\n{json.dumps(current_state, ensure_ascii=False)}\n\n"
             f"續改指令：{instruction}"
         )
-        return self._chat_json(_TRANSLATE_SYSTEM_PROMPT, user_text)
+        return self.chat_json(_TRANSLATE_SYSTEM_PROMPT, user_text)
 
     def plan_operations(
         self, requirement_spec: dict[str, Any], current_state: dict[str, Any]
@@ -170,7 +190,7 @@ class OpenAICompatibleClient:
             f"需求 spec：\n{json.dumps(requirement_spec, ensure_ascii=False)}\n\n"
             f"目前專案狀態：\n{json.dumps(current_state, ensure_ascii=False)}"
         )
-        result = self._chat_json(_PLAN_SYSTEM_PROMPT, user_text)
+        result = self.chat_json(_PLAN_SYSTEM_PROMPT, user_text)
         operations = result.get("operations")
         if not isinstance(operations, list) or not all(isinstance(op, dict) for op in operations):
             raise LLMResponseParseError(
@@ -178,7 +198,7 @@ class OpenAICompatibleClient:
             )
         return operations
 
-    def _chat_json(
+    def chat_json(
         self, system_prompt: str, user_content: str | list[dict[str, Any]]
     ) -> dict[str, Any]:
         payload = {

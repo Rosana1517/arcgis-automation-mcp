@@ -19,19 +19,68 @@ from pathlib import Path
 # 的 pythonpath 設定自動處理，這裡補上根目錄的入口就夠了。
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from real_flow_core import run_flow
+from real_flow_core import FlowOutcome, _error_summary, run_flow
+from arcgis_automation.structured_logger import StructuredLogger
+
+
+def _validate_project(args: argparse.Namespace) -> None:
+    """前置驗證 --project 路徑，失敗時 exit 1。"""
+    project_path = Path(args.project_path)
+    if not project_path.exists():
+        print(
+            f"[錯誤] 找不到專案檔案：{project_path}\n"
+            "請確認路徑正確，或先建立空白 .mxd / .aprx 專案。\n"
+            "可透過 ARCGIS_BLANK_MXD_SEED / ARCGIS_BLANK_APRX_SEED 指定種子檔案。",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    suffix = project_path.suffix.lower()
+    if suffix not in {".mxd", ".aprx"}:
+        print(
+            f"[警告] 副檔名 {suffix!r} 非標準 .mxd / .aprx，"
+            "流程可能無法正常處理，請確認檔案格式。",
+            file=sys.stderr,
+        )
+
+
+def _on_results(outcome: FlowOutcome, errors: list) -> None:
+    """CLI 端接收 run_flow 回傳的結構化錯誤，印出 severity 排序摘要。
+
+    agency-agents SRE 可觀測性模式：錯誤收集 + 結構化事後摘要，
+    讓終端使用者能直覺看出哪幾個步驟失敗（按嚴重性由重到輕排序）。
+    """
+    if outcome == FlowOutcome.SUCCESS:
+        return
+    summary = _error_summary(errors)
+    if summary:
+        print("\n" + summary, file=sys.stderr)
+    if outcome == FlowOutcome.PARTIAL:
+        print("[警告] 部分步驟失敗，請檢視上方錯誤摘要", file=sys.stderr)
+    else:
+        print("[錯誤] 流程完全失敗，未產生任何輸出", file=sys.stderr)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="ArcGIS 自動化核心流程冒煙測試（不走 MCP，直接呼叫組裝根）")
     parser.add_argument("project_path", help="目標 .mxd / .aprx 路徑")
     parser.add_argument("--text", help="需求描述文字，會真的送去 LLM API 分析")
-    parser.add_argument("--image", help="範例圖面路徑（可跟 --text 一起給，也可單獨給）")
+    parser.add_argument("--image", help="範例圖面路徑（可跟 --text 一起給，也可單獨給")
     args = parser.parse_args()
     if not args.text and not args.image:
         parser.error("--text 與 --image 至少要給一個")
+    _validate_project(args)
 
-    success = run_flow(args.project_path, args.text, args.image, log=print)
+    logger = StructuredLogger(print)
+    try:
+        success = run_flow(
+            args.project_path,
+            args.text,
+            args.image,
+            log=logger,
+            results_callback=_on_results,
+        )
+    finally:
+        logger.close()
     return 0 if success else 1
 
 

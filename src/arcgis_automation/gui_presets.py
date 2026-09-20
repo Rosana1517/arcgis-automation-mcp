@@ -167,6 +167,39 @@ TASKS = [
         "example_image": "",
         "example_text": "請把 sites.shp 中的點位圖層座標系統轉為 WGS84（WKID 4326），並匯出為 KML 檔儲存至 C:\\temp\\sites_export.kml。",
     },
+    {
+        "id": "create_feature_class",
+        "label": "新建矢量圖層（數化建圖）",
+        "icon": "◇",
+        "desc": "從零建立一個新的點、線或面圖層，並可立即加入座標資料",
+        "needs_project": True,
+        "needs_image": False,
+        "needs_sources": False,
+        "example_image": "",
+        "example_text": "請建立一個新的多邊形圖層叫 zones.shp，放在 C:\\temp\\zones.shp，使用 TWD97（WKID 3826）座標系統，欄位包含 zone_name（TEXT）和 area_sqm（DOUBLE）。",
+    },
+    {
+        "id": "add_field_calc",
+        "label": "新增欄位與計算屬性",
+        "icon": "▤",
+        "desc": "在既有圖層上增加新欄位（如面積、長度），並填入由幾何計算產生的值",
+        "needs_project": True,
+        "needs_image": False,
+        "needs_sources": False,
+        "example_image": "",
+        "example_text": "請在 districts 圖層上新增 area_sqm 欄位（DOUBLE 型別），然後用 !SHAPE.area! 計算每個區塊的面積填入該欄位；再新增 center_x 欄位（DOUBLE），用 !CENTROID.X! 填入質心 X 座標。",
+    },
+    {
+        "id": "export_excel",
+        "label": "匯出圖層資料到 Excel",
+        "icon": "⊞",
+        "desc": "把圖層的所有（或指定）屬性欄位匯出成 Excel 檔案",
+        "needs_project": True,
+        "needs_image": False,
+        "needs_sources": False,
+        "example_image": "",
+        "example_text": "請把 districts 圖層的全部屬性欄位匯出成 Excel 檔案，儲存到 C:\\temp\\districts_export.xlsx。",
+    },
 ]
 
 TASK_FIELDS = {
@@ -184,6 +217,9 @@ TASK_FIELDS = {
     "polygon_to_point":                ["project", "image", "output", "description"],
     "kml_export":                      ["project", "image", "sources", "output", "description"],
     "demo":                            ["project", "image", "output", "description"],
+    "create_feature_class":            ["project", "image", "output", "description"],
+    "add_field_calc":                  ["project", "image", "output", "description"],
+    "export_excel":                    ["project", "image", "output", "description"],
 }
 
 HELP_TEXTS = {

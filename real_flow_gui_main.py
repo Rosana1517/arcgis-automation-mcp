@@ -21,6 +21,7 @@ from gui_layout import attach_layout_methods
 from gui_widgets import _StructuredLog, refresh_sources_display
 from arcgis_automation.gui_presets import HELP_TEXTS, STEP_MARKERS, TASK_FIELDS, TASKS
 from arcgis_automation.llm_clients.agent_registry import LLMAgent
+from arcgis_automation.structured_logger import StructuredLogger
 
 
 class SmokeTestGUI:
@@ -58,7 +59,10 @@ class SmokeTestGUI:
         self._build_buttons()
 
         self._total_steps = len(STEP_MARKERS)
-        self._log_handler = _StructuredLog(lambda et, v: self._log_queue.put((et, v)))
+        self._structured_log = StructuredLogger(
+            _StructuredLog(lambda et, v: self._log_queue.put((et, v))),
+        )
+        self._log_handler = self._structured_log
         # 首次開啟就顯示完整輸入表單，使用者不必先猜要點哪裡才能開始。
         self._select_task(TASKS[0]["id"])
         poll_log_queue(self)

@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import os
 from unittest import mock
 
 import pytest
@@ -15,6 +16,7 @@ from arcgis_automation.adapters.arcpy_adapter_utils import (
     MissingSeedProjectError,
     ensure_legacy_mxd_path,
     ensure_pro_aprx_path,
+    find_layer_assets,
 )
 
 # tests/conftest.py 的 autouse fixture 已經把 ARCGIS_BLANK_MXD_SEED 指到一份
@@ -104,3 +106,71 @@ def test_pro_creates_missing_parent_directory_before_save(tmp_path):
     assert target.parent.is_dir()
     fake_arcpy.mp.ArcGISProject.assert_called_once_with("NEW")
     fake_arcpy.mp.ArcGISProject.return_value.saveACopy.assert_called_once_with(str(target))
+
+
+# ── find_layer_assets ──────────────────────────────────────────────────────────
+
+
+def test_find_layer_assets_returns_absolute_paths(tmp_path):
+    (tmp_path / "a.lyr").write_bytes(b"")
+    (tmp_path / "b.lyrx").write_bytes(b"")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "c.lyr").write_bytes(b"")
+
+    result = find_layer_assets(str(tmp_path))
+
+    assert len(result) == 3
+    assert all(os.path.isabs(p) for p in result)
+    assert {os.path.basename(p) for p in result} == {"a.lyr", "b.lyrx", "c.lyr"}
+
+
+def test_find_layer_assets_ignores_non_lyr_files(tmp_path):
+    (tmp_path / "a.lyr").write_bytes(b"")
+    (tmp_path / "b.shp").write_bytes(b"")
+    (tmp_path / "c.txt").write_bytes(b"")
+    (tmp_path / "d.lyrx").write_bytes(b"")
+
+    result = find_layer_assets(str(tmp_path))
+
+    basenames = [os.path.basename(p) for p in result]
+    assert "a.lyr" in basenames
+    assert "d.lyrx" in basenames
+    assert "b.shp" not in basenames
+    assert "c.txt" not in basenames
+
+
+def test_find_layer_assets_returns_empty_list_for_missing_dir():
+    result = find_layer_assets("/nonexistent/path/that/does/not/exist")
+    assert result == []
+
+
+def test_find_layer_assets_returns_empty_list_for_file_not_dir(tmp_path):
+    f = tmp_path / "not_a_dir.lyr"
+    f.write_bytes(b"")
+    result = find_layer_assets(str(f))
+    assert result == []
+
+
+def test_find_layer_assets_no_duplicates(tmp_path):
+    (tmp_path / "a.lyr").write_bytes(b"")
+
+    result = find_layer_assets(str(tmp_path))
+
+    assert result.count(result[0]) == 1
+
+
+def test_find_layer_assets_does_not_recursive_into_deep_subdirs(tmp_path):
+    top = tmp_path / "a.lyr"
+    top.write_bytes(b"")
+    sub = tmp_path / "data"
+    sub.mkdir()
+    deep = sub / "nested"
+    deep.mkdir()
+    (deep / "b.lyr").write_bytes(b"")
+
+    result = find_layer_assets(str(tmp_path))
+
+    basenames = [os.path.basename(p) for p in result]
+    assert "a.lyr" in basenames
+    assert "b.lyr" not in basenames  # nested 二層深，不應該掃到

@@ -129,3 +129,20 @@ def test_plan_operations_system_prompt_contains_colorbrewer_rule(client):
     system_content = captured_messages["messages"][0]["content"]
     assert "ColorBrewer" in system_content
     assert "colorblind-safe" in system_content
+
+
+def test_plan_operations_system_prompt_contains_disk_asset_rule(client):
+    """驗證 plan_operations 的 system prompt 包含 disk_available_layers 資產查閱規則。"""
+    captured_messages = {}
+
+    def fake_urlopen(req, timeout):
+        body = json.loads(req.data.decode("utf-8"))
+        captured_messages["messages"] = body["messages"]
+        return _fake_response(json.dumps({"operations": []}))
+
+    with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        client.plan_operations({}, {})
+
+    system_content = captured_messages["messages"][0]["content"]
+    assert "disk_available_layers" in system_content
+    assert "盤面資產查閱" in system_content or "資產查閱" in system_content

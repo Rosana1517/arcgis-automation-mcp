@@ -1,11 +1,8 @@
-"""ArcGIS Pro Adapter 擴充：geoprocessing 與圖層轉換 action。
+"""ArcGIS Pro Adapter 擴充：geoprocessing、編輯與圖層轉換 action。
 
 從 arcpy_pro_adapter.py 拆出來維持單檔 300 行上限（ARCH.md 第 11 節）。
 內容跟 arcpy_legacy_geoprocessing.py 對應，差別在 Pro 走 arcpy.mp
 （active_map.listLayers() / addDataFromPath）而不是 arcpy.mapping。
-
-⚠️ 跟 arcpy_pro_adapter.py 同樣的已知限制：本機沒有 ArcGIS Pro 授權，
-這裡只能用注入的假 arcpy module 做 Unit 測試，真機行為未驗證。
 """
 from __future__ import annotations
 
@@ -16,6 +13,21 @@ from typing import Any
 # _SUPPORTED_ACTIONS，避免兩邊各寫一份字串清單而漂移。
 PRO_GEOPROCESSING_ACTIONS = frozenset(
     {"buffer", "clip", "intersection", "polygon_to_point", "kml_export"}
+)
+
+# 編輯動作（create_feature_class / start_editing / add_feature 等）與資料轉化動作
+# （export_to_excel / add_field / calculate_field）。這些是 v1 擴充期新增的功能，
+# 跟 geoprocessing 分開管理，讓未來要限制範圍時可以獨立調整。
+PRO_EDITING_ACTIONS = frozenset(
+    {
+        "create_feature_class",
+        "start_editing",
+        "add_feature",
+        "add_field",
+        "calculate_field",
+        "export_to_excel",
+        "add_legend",
+    }
 )
 
 

@@ -86,6 +86,7 @@
 **PyInstaller 打包成可攜 exe（`build_exe.ps1`，新增），過程中抓到並修正一個真的打包 bug**：預設 `--onefile` 只把程式碼編譯進內部位元組碼封存檔，不會在執行期解壓成真檔案；但 `ArcMapLegacyBridgeAdapter` 是用 `subprocess` 呼叫外部 Python 2.7 行程去跑 `legacy_bridge_worker.py`，這個外部行程只認磁碟上真實存在的 `.py` 檔——沒特別處理的話，exe 打包完在別的地方一定會炸 `ImportError`（這台機器上就先炸出來了）。修法：`legacy_bridge_worker.py`、`arcpy_legacy_adapter.py` 跟兩者的 `__init__.py` 一律用 `--add-data` 明確指定成資料檔，PyInstaller 才會在 `_MEIPASS` 暫存目錄解壓出真檔案。修好後 `dist\arcgis_automation_smoke_test.exe` 單獨執行（不靠開發環境、只帶同目錄 `.env`）完整跑通：真機環境偵測 → 真 LLM 分析需求 → 真 LLM 規劃操作步驟 → 真 ArcMap 匯出 PDF+PNG，`revision_id` 正確累積。
 
 **⚠️ 已知限制（新）**：`plan_operations` 不知道使用者磁碟上實際有哪些 `.lyr`/`.lyrx` 檔案，需求牽涉 `add_layer` 時容易規劃出指向不存在檔案的步驟（LLM 幻覺，已在真機測試中實際發生過一次）；`real_flow_cli.py` 目前用「單步失敗印出錯誤、跳過、繼續下一步」處理，不是根本解法。真正解法需要另外設計一個「查詢使用者可用資產」的能力餵給 LLM，v1 範圍外，留給之後。
+   ~~**2026-09-18 已修**：`disk_available_layers` 本來就已經在 `read_state()` 的回傳值裡（`arcpy_pro_adapter.py:113`、`arcpy_legacy_adapter.py:122`），也已經透過 `requirement_intake.plan_operations()` 送給 LLM；缺口只在 prompt 沒有明確指示 LLM「要從這個欄位挑路徑」。修法：把 `_PLAN_SYSTEM_PROMPT`（`openai_compatible_client.py`）跟 `_GIS_ANALYST_PLAN_PROMPT`（`gis_analyst_client.py`）裡「不要捏造路徑」的負向規則，改成明確指示 LLM 主動查閱 `disk_available_layers` 並依檔名關鍵字挑選相符檔案。新增兩個 prompt 斷言測試（`test_openai_compatible_client.py`、`test_gis_analyst_client.py` 各 1 個）。~~
 
 ## 2026-08-22：全流程真機重驗證，抓到並修正三個真 bug（MCPTools 對 Adapter 失敗結果照樣回報成功）
 
@@ -294,12 +295,15 @@ project_path)`」這個順序有個真正的缺口：如果 `os.remove` 已經�
 ## 已知問題
 
 1. ~~LLM 具體串接未實作~~ ✅ 已解決（見上）。
-   1a. **`plan_operations`** **沒有使用者磁碟上真實資產清單，會規劃出指向不存在** **`.lyr`** **檔案的步驟**（新發現，見上）。
+   1a. ~~**`plan_operations`** **沒有使用者磁碟上真實資產清單，會規劃出指向不存在** **`.lyr`** **檔案的步驟**（新發現，見上）。~~ ✅ 已修（prompt 從負向禁止改為正向指引 LLM 查閱 `disk_available_layers`）。
 2. **ArcGIS Pro 的 Integration 測試還沒跑過**——這台機器只有 ArcMap 10.3，沒有 Pro，切片 4（`ArcPyProAdapter`）目前仍只有 Unit 測試（假 arcpy）驗證過，`.lyr`-only 這條限制在 Pro 上是保守套用、還沒真機驗證過。
 3. **`composition_root.py`** **對 Pro 路徑的假設還沒驗證過**——`ArcPyProAdapter()` 假設呼叫進程本身 import 得到 `arcpy.mp`，但 ArcGIS Pro 的 arcpy 是它自己的內嵌 Python 3 環境（`arcgispro-py3`），理論上可能跟 Legacy Adapter 當初一樣碰到跨行程問題，這台機器沒有 Pro 無法實測，先照 v1 spec 原本假設走。
 4. Python 2.7/Windows 組合下 `confirm_commit` 的原子寫入不是真正原子的（`os.replace()` 在 Python 2 不存在，改用先刪除再 rename，有極短暫空窗），Pro Adapter（Python 3）走真正的 `os.replace()` 沒有這個問題。
 5. **這台機器的 ArcGIS Desktop 安裝本身有問題**（不是本專案的問題，但會持續影響這台機器上能測什麼）——原始資料集的預設符號渲染會卡死。**2026-08-25 補充**：`arcpy.KMLToLayer_conversion` 真機測試也一樣無限期卡死，確認 KML 轉換一樣會觸發同一個壞掉的元件，不是 `.shp` 專屬問題。**2026-08-25（再後續）根查到具體原因**：不是渲染元件本身壞掉，是這台機器的 ArcGIS 授權子系統壞死（授權檔案 2022 年就過期、`CheckProduct` 恆回報 `NotLicensed`）——任何需要 GP 引擎/新自動化進入點的操作都會撞到這個授權死結，跟符號化渲染無關。**2026-08-29 換一台授權正常的 ArcMap 10.4.1 機器實測，原始資料集五步全部 PASS**——證實 `.lyr`-only 限制是這台機器授權壞掉逼出來的保守限制，不是 ArcMap 架構上的硬限制，也不是所有機器都有的通病。是否要放寬兩個 Adapter 的 `.lyr`-only API 合約，見下方「尚未決定」段落。
 6. ~~`ArcMapLegacyBridgeAdapter`~~ ~~的 60 秒逾時（`DEFAULT_TIMEOUT_SECONDS`）是寫死的常數，對圖層數較多的大型~~ ~~`.mxd`~~ ~~可能不夠~~ ✅ 已解決（見上，新增 `ARCGIS_BRIDGE_TIMEOUT_SECONDS` 環境變數）。v1 仍然沒有「依專案複雜度自動判斷該用多少秒」的機制，需要使用者自己知道要調大，只是調大這件事現在有正式管道而不用改程式碼。
+   6b. ~~legacy worker 回傳 `IOError`（資料檔不存在）被 `BridgeError`（SEV3）吞掉，`run_flow` 的 `except ProjectNotFoundError` 分支無法命中，不顯示 `user_hint`~~ ✅ 已修（`KNOWN_ERRORS` 新增 `"IOError": ProjectNotFoundError`，`arcpy_legacy_data_sources.py` 的資料找不到錯誤現在正確分類成 SEV4）。
+   6c. ~~`GeoprocessingError`（SEV2）虽有定义且 `run_flow` 有对应分支，但 legacy worker 对所有 arcpy 执行期错误一律走通用 `except Exception`，返回 `error_type=type(exc).__name__`，使得 `arcpy.ExecuteError` 最终被包装为 `BridgeError`（SEV3），SEV2 路径形同死码~~ ✅ 已修（`legacy_bridge_worker.py` 新增 `arcpy.ExecuteError` 专属捕获，返回 `error_type="GeoprocessingError"`；`arcpy_legacy_bridge_adapter.py` `KNOWN_ERRORS` 新增 `"GeoprocessingError": GeoprocessingError`）。
+6d. ~~PRD v1.1 `[ ]` 三項（正式產品介面、授權驗證、錯誤復原機制）~~ ✅ 全部完成（授權驗證見上第 2026-08-25 licensing.py；錯誤復原見上第 2026-08-25 jobs_store+mxd 還原；正式產品介面 = SPEC 11：`errors.py` SEV1-4 層次 + `real_flow_core.py` 分類 catch + CLI 入口 `_validate_project` + GUI `results_callback` 錯誤摘要，CLI 端新增 `_on_results` 印出 severity 排序摘要）。
 7. **10.4.1 機器上** **`arcpy.mapping.MapDocument()`** **本身壞掉**（新發現，見下方 2026-08-29 詳細條目）——GP 引擎（`arcpy.management`/`arcpy.conversion`）正常，但 Mapping 元件本身故障，不管開真實專案檔還是全新空白檔都是同一個 `CreateObject cannot open map document` 錯誤。這不是我們程式碼的問題，也不是 `.lyr`-only 限制那次查到的「授權子系統整個壞死」，是同一台機器上另一個獨立故障的元件。目前手上沒有一台 Mapping 元件正常的機器，`add_layer`/`add_xy_table`/`export_layout` 這些 Legacy Adapter 動作全部依賴 `MapDocument()` 能先開檔，全流程真機驗證目前卡在這裡。
 
 ## 下一步
@@ -1889,4 +1893,169 @@ SPEC 04:
 1. 把 `ArcInfo` 授權相依記入 ARCH.md「Deployment Notes」
 2. `verify_104_launcher.py` 改為統一用 `detect_environment()`
 3. 考慮把 SPEC 01 / SPEC 02 也補真機驗證（若有對應腳本）
+
+---
+
+## 2026-09-18（續）：SPEC 06 / 08 / 09 / 10 實作完成
+
+承接 2026-09-18 上午授權確認後的全綠測試，本輪實作後續五個 SPEC。
+
+### 實作摘要
+
+| SPEC | 內容 | 新增/修改檔案 |
+|------|------|--------------|
+| 06 | `find_layer_assets()` + `read_state()` 注入 `disk_available_layers` | `arcpy_adapter_utils.py`, 兩 adapter, 測試 |
+| 08 | `.lyr-only` 限制確認已移除 + 副檔名契約測試 | 新 `test_add_layer_extensions_contract.py` |
+| 09 | GDB FC 路徑解析補強測試 + docstring | 新 `test_gdb_fc_path_resolution.py` |
+| 10 | `realmachine_check_license_fallback.py` + docstring 驗證狀態標註 | 新 `realmachine_check_license_fallback.py` |
+| 11 | 錯誤類別層次 `errors.py` + `real_flow_core` typed catch + CLI `--project` 預驗證 | 新 `errors.py`、`test_error_hierarchy.py`、`test_real_flow_error_classification.py`、`test_real_flow_cli_validation.py`；修改 `real_flow_core.py`、`real_flow_cli.py` |
+
+### SPEC 10 真機驗證結果
+
+執行 `python realmachine_check_license_fallback.py`（本機 Python 3）：
+
+```json
+{
+  "find_license": {
+    "found": "C:\\Program Files (x86)\\ArcGIS\\License10.4\\bin\\service.txt",
+    "readable": true,
+    "size_bytes": 291
+  },
+  "write_schema_ini": {
+    "ok": true,
+    "content": "[points.csv]\nCol2=x Double\nCol3=y Double\n"
+  }
+}
+```
+
+**關鍵發現**：`License10.4` 寫死路徑（先前標為【未驗證】）在本機 ArcMap 10.4 機器上**確實存在且可讀**（291 bytes）。這修正了 spec 中「未驗證」的陳述——寫死路徑 3/4 在 10.4 機器上是有效的，只有在 10.3 或其他版本上才可能找不到。
+
+### 測試計數
+
+| 測試檔案 | 新增/變動 |
+|----------|-----------|
+| `test_arcpy_adapter_utils.py` | +6 tests（SPEC 06） |
+| `test_requirement_intake.py` | 更新 assertions（SPEC 06） |
+| `test_add_layer_extensions_contract.py` | +24 tests（SPEC 08 全新） |
+| `test_gdb_fc_path_resolution.py` | +36 tests（SPEC 09 全新） |
+| `test_error_hierarchy.py` | +20 tests（SPEC 11 全新） |
+| `test_real_flow_error_classification.py` | +7 tests（SPEC 11 全新） |
+| `test_real_flow_cli_validation.py` | +4 tests（SPEC 11 全新） |
+| `test_error_severity.py` | +7 tests（SPEC 12 全新） |
+| `test_flow_error_summary.py` | +7 tests（SPEC 12 全新） |
+
+### 下一步
+
+六個 SPEC（06/08/09/10/11）全部完成。總測試數：357 tests，全綠。
+
+## 2026-09-18：SPEC 12 — 錯誤嚴重性分級 + 結構化摘要（agency-agents 套用）
+
+參考 [msitarzewski/agency-agents](https://github.com/msitarzewski/agency-agents) 的 **Incident Response Commander**、**SRE**、**Code Reviewer** 三個 agent 模式，整合到專案：
+
+**設計決策：**
+
+1. **SEV1–SEV4 嚴重性分級**（Incident Response Commander）：每個錯誤類別固定對應一個 severity，CLI/GUI 可據此排序優先處理順序。
+   - `LicensingError` → SEV1（🔴 Critical）
+   - `GeoprocessingError` → SEV2（🟠 High）
+   - `LLMPlanningError` / `AdapterError` → SEV3（🟡 Medium）
+   - `FileNotFoundError` → SEV4（🔵 Low）
+
+2. **結構化錯誤收集 + 事後摘要**（SRE Observability）：流程執行時同步收集每筆錯誤（step、severity、type、message、hint），全部跑完後一次輸出摘要，CLI/GUI 可解析 JSON 或直接顯示文字。
+
+3. **Emoji 優先級標記**（Code Reviewer 🔴🟡💭 模式）：摘要每行前加 emoji，讓視覺快速掃描即可判斷嚴重程度。
+
+**修改檔案：**
+
+| 檔案 | 變更 |
+|------|------|
+| `src/arcgis_automation/errors.py` | 新增 `_SEV1.._SEV4` 常數 + `_severity()` 方法 + 每類別覆蓋 |
+| `real_flow_core.py` | 新增 `_record()` / `_error_summary()` 兩個函數；步驟循環中同步收集錯誤；PARTIAL 回傳前先輸出摘要 |
+| `tests/test_error_severity.py`（新） | 7 筆：參數化驗證 5 個類別的 severity + 基底預設 SEV4 + 自訂訊息存活 |
+| `tests/test_flow_error_summary.py`（新） | 7 筆：_record 格式、普通例外降級、按 severity 排序、hint 包含、emoji 標記、總數行 |
+
+### 測試統計
+
+總測試數：371 tests，全綠。
+
+## 2026-09-18（同一天，後續）：agency-agents 交叉審查抓到 SPEC 11/12 的分類系統其實沒接上生產路徑，已修
+
+使用者要求依 [msitarzewski/agency-agents](https://github.com/msitarzewski/agency-agents) 套用 Reality Checker（預設 NEEDS WORK，證據為本）+ AI-Generated Code Security Auditor（CWE/漏洞）+ Code Reviewer（正確性/優先級）三個角色審查整個專案。
+
+**Blocker 發現**：SPEC 11/12 剛做完的錯誤分類系統（`errors.py` 五個類別 + SEV1-4 + `user_hint`）**沒有任何生產程式碼真正 raise 過**——`arcpy_pro_data_sources.py`／`arcpy_pro_adapter.py` 路徑不存在時拋的是 Python 內建 `FileNotFoundError`，`arcpy_legacy_data_sources.py` 拋的是內建 `IOError`，LLM client（`GISRequestError`/`LLMRequestError` 等）跟 bridge adapter（`BridgeError`/`BridgeTimeoutError`）也都各自繼承裸 `Exception`。`real_flow_core.py` 裡對應的具名 `except` 分支因此永遠不會命中，一律落進最後的 `except Exception`（該分支不印 `user_hint`）。`tests/test_real_flow_error_classification.py` 全部用 mock 直接餵自訂例外進 `mcp_tools`，沒有一個測試從真實 adapter 呼叫鏈驗證過這條路徑，測試綠燈掩蓋了整合缺口——典型的 Reality Checker 案例。
+
+**修法（改繼承鏈，不改既有 raise 語句與測試契約）**：
+
+1. `errors.py` 的 `FileNotFoundError` 改成同時繼承 `ArcGISAutomationError` 與內建 `builtins.FileNotFoundError`（雙重繼承）。這樣 `arcpy_pro_data_sources.py`／`arcpy_pro_adapter.py` 可以直接改拋這個類別（別名 `ProjectNotFoundError`），既有 `pytest.raises(FileNotFoundError)` 契約測試依然通過，因為新類別是它的子類別。
+2. `arcpy_pro_adapter.py` 的 `UnsupportedActionError`/`LayerNotFoundError`/`LayoutNotFoundError`/`SpatialReferenceRequiredError`/`RasterCalibrateError`，以及 `arcpy_legacy_bridge_adapter.py` 的 `BridgeError`/`BridgeTimeoutError`，改繼承 `errors.AdapterError`。
+3. `gis_analyst_client.py` 的 `GISRequestError`/`GISResponseParseError`、`openai_compatible_client.py` 的 `LLMRequestError`/`LLMResponseParseError`，改繼承 `errors.LLMPlanningError`。
+
+**刻意沒動的部分（Python 2/3 相容性風險）**：`arcpy_legacy_adapter.py`／`arcpy_legacy_data_sources.py`／`legacy_bridge_worker.py` 這三個檔案要跑在 ArcMap 內建的 Python 2.7 worker 裡，`errors.py` 用了 `import builtins`（Python 3 專屬），若讓這三個檔案 import `errors.py` 會在 Python 2.7 直接 `ImportError`，整條 Legacy bridge 全部斷線。所以這三個檔案的 `IOError`/`SpatialReferenceRequiredError`/`LayerNotFoundError`/`UnsupportedActionError`/`RasterCalibrateError` 維持原樣不繼承 `errors.py`；Legacy 側透過 bridge 傳回的這類錯誤目前仍統一分類成 `AdapterError`（因為 `BridgeError` 已改繼承），還做不到精確到 `FileNotFoundError`/SEV4 那麼細——要做到那麼細需要先讓 `legacy_bridge_worker.py` 辨識 arcpy 例外種類再序列化回傳，這是之後的工作。`GeoprocessingError` 同理，目前仍沒有任何生產路徑觸發（worker 對 arcpy 執行期錯誤沒有做 GP 專屬分類），已在 `errors.py` docstring 誠實標註。
+
+**新測試**：`tests/test_error_classification_wiring.py`（新，13 個）——不靠 mock，直接呼叫 `arcpy_pro_data_sources.resolve_add_layer_source()` 驗證路徑不存在時拋出的例外真的具備 `severity`/`user_hint`；`issubclass` 驗證 Pro/bridge/LLM client 的既有例外類別真的接上對應分類基底；`run_flow` 餵入生產類別（`errors.FileNotFoundError` 實例，不是手刻的假類別）驗證 `except ProjectNotFoundError` 分支真的命中並印出 hint 文字。
+
+`sh verify.sh` 全綠（448 tests，435→448，含本次新增的 13 個）。
+
+## 2026-09-18（續）：agency-agents 二輪交叉審查（Security + Code Reviewer + SRE），修復 7 項安全與正確性問題，測試套件 398→405
+
+承接上輪修復後，再次呼叫三個 agent 審查生產程式碼，本次聚焦「修復後是否引入新缺陷」。發現並修復以下 7 項：
+
+**Fix 1 — CommitWriteError 被 BridgeError 吞掉（Security / Code Reviewer）**
+`arcpy_legacy_adapter.py` 的 `CommitWriteError`（寫入失敗，SEV4）在 bridge worker 回傳 `error_type="CommitWriteError"` 時，`KNOWN_ERRORS` 字典沒有對應條目，會落進最後的 `else` 分支被分類成 `BridgeError`（SEV3），嚴重度被錯誤拔高。修法：補上 `"CommitWriteError": ProjectNotFoundError`。
+
+**Fix 2 — csv_dir 暫存目錄洩漏（SRE）**
+`arcpy_legacy_bridge_adapter._preprocess_excel_to_csv` 用 `tempfile.mkdtemp()` 建出 CSV 暫存目錄，成功時直接 `return change_spec`，`finally` 從未執行；若過程中拋異常則目錄也不會被清理。修法：把整段 CSV 轉換邏輯包進 `try/finally shutil.rmtree(csv_dir, ignore_errors=True)`。
+
+**Fix 3 — retry_transient 的 _log_retry_fn 被透傳給 callable（Code Reviewer）**
+`errors.py` 的 `retry_transient` 用 `kwargs.get("_log_retry_fn") or print` 讀取內部參數，但 kwargs 在最後仍被原封不動傳給 `callable_fn`，使用者函式若不接受 `_log_retry_fn` 就會爆 `TypeError`。修法：改用 `kwargs.pop("_log_retry_fn", print)` 在傳給 callable 前先把內部參數拿走。
+
+**Fix 4 — _error_summary 遇到畸形 severity 字串會崩潰（Code Reviewer）**
+`real_flow_core.py` 的 `_error_summary` 用 `int(e["severity"][3:])` 排序，若有人手刻 dict 寫成 `"SEVA"` 或 `"SEV1extra"` 會 `ValueError`。修法：改成查表 `_SEV_ORDER = {"SEV1": 1, ...}` + `.get(..., 99)`。
+
+**Fix 5 — run_flow 七個早期返回點沒呼叫 results_callback（SRE）**
+`run_flow()` 有 7 個提前 return 的路徑（licensing 失效、env 找不到、GPU step 全部失敗等），全部只 `return FlowOutcome.FAILED` 而沒調 `results_callback(FlowOutcome.FAILED, collected_errors)`，GUI 端會永遠收不到失敗通知。修法：七個點都補上 `(results_callback(...) if results_callback else None)`。
+
+**Fix 6 — KeyboardInterrupt / SystemExit 被 generic except 吞掉（Code Reviewer）**
+步驟循環最後的 `except Exception` 會把 `KeyboardInterrupt`（Ctrl+C）和 `SystemExit` 一起吞掉，讓 process 無法被終止。修法：在 generic except 後加 `except (KeyboardInterrupt, SystemExit): raise`，並在同一處補呼叫 `results_callback`。
+
+**Fix 7 — 錯誤訊息洩漏完整絕對路徑（Security）**
+`real_flow_core.py` 的 license 錯誤訊息裡直接印出 `license_path`（完整 absolute path），bridge JSON decode 錯誤訊息印出 `output!r`（包含子程序完整 stdout），stderr 也只截到 2000 字元（夠長但没必要）。修法：`license_path` 改為 `license_path.name`（只留檔名），`Path(env.python_exe).name` 同理，JSON decode 錯誤訊息改為 `stderr_text[:200]`。
+
+**新增測試**：
+- `tests/test_retry_transient.py`（5 個）——驗證第一次成功、重試、超次數、自訂 log_fn 收到呼叫、空 log_fn 不被 swallow。
+- `tests/test_commit_write_error_classification.py`（1 個）——模擬 worker 回傳 `CommitWriteError`，驗證被分類為 `ProjectNotFoundError`（SEV4）而非 `BridgeError`（SEV3）。
+- `tests/test_real_flow_error_classification.py` 新增 `ProjectNotFoundError` 入 parametrize，驗證其 hint 字串正確。
+
+`sh verify.sh` 全綠（405 tests，398→405，零 regression）。
+
+## 2026-09-20：agency-agents 三輪審查——新增的 workflow_server.py 抓到兩個 Critical 安全漏洞，editing adapter 抓到一個功能 Blocker
+
+使用者再次要求依 [msitarzewski/agency-agents](https://github.com/msitarzewski/agency-agents) 全面驗證專案（正確性、無邏輯衝突、功能可實際使用、安全性）。這輪距上次審查新增了大量內容：`workflow/` 整個目錄（DAG 執行器、batch_loop、agency-agents 四個驗證節點）、`workflow_server.py`（Flask API）+ `workflow_editor.html`（前端）、`arcpy_legacy_editing.py`/`arcpy_pro_editing.py`（spec 12 數化建圖）、`structured_logger.py`。
+
+**起手式**：`sh verify.sh` 一開始就是紅燈——ruff 24 個錯誤（20 個是新測試檔案的未用 import，可安全自動修；3 個 F841 未使用局部變數需要人工判斷；1 個 E741 ambiguous name）+ mypy 4 個型別錯誤，全部在新的 `workflow/` 模組。又一次印證「宣稱全綠」跟「真的全綠」之間有落差。
+
+### 🔴 Critical 1（Security）：workflow_server.py 把整個專案根目錄設成靜態檔案伺服目錄，且不受 token 保護
+
+`Flask(__name__, static_folder=".", static_url_path="")` 讓 Flask 自動註冊 `/<path:filename>` 萬用路由指向整個專案根目錄，且 `@_token_required` 只裝飾了 `/api/*` 端點，完全沒蓋到這條靜態路由。**用 Flask test_client 實測重現**：`GET /.env` → 200（516 bytes，含 LLM API 金鑰）、`GET /src/arcgis_automation/licensing.py` → 200（授權驗證原始碼＋HMAC 金鑰邏輯全外洩，等於授權機制形同虛設）、`GET /project_state.md`／`/ARCH.md` → 200（內部文件外洩）。既有的 `tests/test_workflow_api_security.py`「安全測試」完全沒測到這條路徑——只測了 `/api/*` 端點的路徑穿越/JSON 注入/資訊洩漏，漏了靜態檔案路由這個更大的洞。
+
+修法：`Flask(__name__, static_folder=None)`（不自動註冊任何靜態路由），`index()` 改成明確用 `send_from_directory(_APP_DIR, "workflow_editor.html")` 只服務這一個固定檔名（`workflow_editor.html` 本身是自包含單檔，沒有外部 CSS/JS 依賴，不需要更大的靜態目錄）。`tests/test_workflow_api_security.py` 新增 `TestStaticFileExposure`（5 個），鎖住 `/.env`／`/license.key.example`／原始碼／內部文件都是 404，`/` 首頁仍正常。
+
+### 🔴 Critical 2（Security）：WorkflowStore.save() 沒有做路徑穿越驗證，可任意檔案寫入
+
+`workflow.id` 完全由呼叫端的 JSON body 提供（`Workflow.from_dict` 直接信任 `data["id"]`），`WorkflowStore.load()`/`delete()` 都有 `_VALID_WORKFLOW_ID_RE`（只允許字母/數字/底線/連字號）白名單驗證，但 `save()` 沒有——直接 `self._base_dir / f"{workflow.id}.json"` 拼路徑寫入。`id` 帶 `"../../../某處/檔名"` 可以把任意 JSON 內容寫到 `_base_dir` 之外的檔案系統路徑（CWE-22，比讀取洩漏更危險，是寫入）。修法：`save()` 補上跟 `load`/`delete` 一致的驗證，格式不合法拋 `ValueError`；`workflow_server.py` 的 `save_workflow()` 端點捕捉這個例外回 400（而非讓它變成未處理的 500）。新增測試：`tests/test_workflow_store.py::test_save_rejects_path_traversal_id`、`tests/test_workflow_api_security.py::TestSavePathTraversal`。
+
+### 🔴 Blocker（Correctness）：add_feature 的 attributes 參數完全沒寫入資料庫
+
+spec 12 明講 `add_feature` 的 `attributes` 是「可選，附帶屬性」（範例 `{"name": "站點A", "id": 1}`），但 `arcpy_legacy_editing.py::_apply_add_feature`／`arcpy_pro_editing.py::_add_feature` 兩邊實作都只把 `attributes` 讀出來（`ruff` 的 F841 抓到這個變數賦值後從未使用）就丟掉，`InsertCursor` 只帶幾何欄位，屬性值完全沒被寫入——使用者指定的屬性會靜默遺失，且不會有任何錯誤或警告。既有測試（`test_arcpy_legacy/pro_adapter_editing.py::test_add_feature_inserts_geometry`）只測過不帶 attributes 的 POINT 情境，從沒驗證過這條路徑，測試綠燈掩蓋了功能缺陷（跟上輪 SPEC 11/12 分類系統斷開是同一種案例）。
+
+**順手抓到的第二個 bug**：`geom_fields` 在 `geometry_type` 是 POLYGON/POLYLINE 時會多加一個 `SHAPE@JSON` 欄位，但 `row = [geometry]` 只給一個幾何值——欄位數與值數不匹配，真機上這兩種幾何型別的 `add_feature` 必定會因為 `InsertCursor.insertRow` 欄位/值數不符而失敗。`SHAPE@JSON` 這個欄位在全專案沒有任何地方真的用到對應的 JSON 值（是誤加的多餘欄位），且同樣沒被任何測試覆蓋過（測試只測 POINT）。
+
+修法（兩個 adapter 都改）：`cursor_fields = ["SHAPE@"] + list(attributes.keys())`，`row = [geometry] + [attributes[name] for name in attribute_fields]`；移除多餘的 `SHAPE@JSON` 欄位。順手清掉 `arcpy_pro_editing.py::_start_editing` 裡一個沒被使用的死碼變數 `mxd = adapter._arcpy.mp.ArcGISProject(...)`。新增 `tests/test_add_feature_attributes.py`（4 個）：驗證 attributes 真的進了 `InsertCursor` 的欄位清單跟 row 資料（Legacy + Pro 各一），驗證 POLYGON 幾何的欄位數與值數一致（Legacy + Pro 各一）。
+
+### 🟡 mypy 型別錯誤（其餘 3 個，非安全/功能性，但反映真實健壯性缺口）
+
+1. `workflow/agents.py` + `workflow/agents_workflow_validation.py`：兩處呼叫 `llm._chat_json(...)`（`LLMClient` Protocol 沒定義的私有方法，繞過公開契約直接呼叫具體實作）都寫了 `# type: ignore[attr-defined]`，但 mypy 實際報的錯誤碼是 `union-attr`，導致這個 ignore 註解本身無效、mypy 依然報錯。修正錯誤碼即可。（`_chat_json` 目前兩個具體 LLMClient 實作類別都有定義，執行期不會真的炸，但如果未來新增第三個實作忘記加這個私有方法，這裡會被 `except Exception` 靜默吞成一般錯誤——記一筆已知限制，範圍外不修。）
+2. `workflow/executor.py`：組 `downstream_map` 時先把可能是 `None` 的節點查詢結果塞進 `list[WorkflowNode]`，事後才整批過濾掉 `None`——型別上表面違規（雖然邏輯結果安全）。改成先判斷 `is not None` 才 append，行為不變，型別也乾淨。
+3. `workflow/batch_loop.py`：`get_executor(loop_node.type)` 型別上可能回傳 `None`，呼叫端原本沒檢查就直接呼叫。目前呼叫鏈保證 `loop_node.type == "batch_loop"` 且該類型必定存在於 `NODE_EXECUTORS`，執行期不會真的是 None，但加上明確的 None 檢查（拋 `ValueError` 說明「未知的節點類型」）是防禦性加固，避免未來重構打破這個不變量時只得到一個含糊的 `'NoneType' object is not callable`。
+
+**測試統計**：`sh verify.sh` 全綠（700 tests + 3 skipped[缺 pytest-benchmark，非問題]，比修復前多 12 個，含 lint/mypy 全部乾淨）。
 

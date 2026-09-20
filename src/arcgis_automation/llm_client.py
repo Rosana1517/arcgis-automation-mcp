@@ -25,3 +25,18 @@ class LLMClient(Protocol):
     ) -> list[dict[str, Any]]:
         """依 requirement_spec（analyze_requirement 的結果）+ 目前專案狀態，
         規劃出一串依序可執行的 change_spec，每個都能直接餵給 propose_change。"""
+
+    def chat_json(
+        self, system_prompt: str, user_content: str | list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """直接對話並要求 LLM 回傳 JSON，不透過上面三個領域特定方法。
+
+        2026-09-20 code review 抓到：workflow/agents.py 的 agency-agents
+        驗證節點（code_review／security_audit／data_quality_check／
+        workflow_validation）原本繞過 Protocol，直接呼叫具體實作類別的私有
+        方法 `_chat_json`（帶 `# type: ignore[union-attr]`），因為它們的需求
+        跟 analyze_requirement/translate_revision/plan_operations 都不同——
+        單純把一段任意 system prompt + 任意內容丟給 LLM，取回結構化 JSON，
+        沒有既有方法對應這個用途。這裡把它正式收斂成 Protocol 的公開契約，
+        兩個具體實作（GISAnalystClient／OpenAICompatibleClient）都提供這個
+        方法，換掉繞過型別系統的私有存取。"""

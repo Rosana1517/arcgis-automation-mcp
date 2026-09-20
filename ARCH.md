@@ -158,7 +158,6 @@ Job 狀態全部落在 SQLite（`jobs`、`revisions`、`pending_changes`），�
 | 環境 | Python 2.7 路徑 | 授權狀態 | 驗證日期 |
 |------|----------------|----------|----------|
 | ArcMap 10.4（正式授權） | `C:\Python27\ArcGIS10.4\python.exe` | ✅ Available（ArcInfo） | 2026-09-18 |
-| ArcMap 10.3（開發機） | `C:\Python27\ArcGIS10.3\python.exe` | ⚠️ 破解版（unlicensed） | 2026-09-16 |
 
 `engine_router.detect_environment()` 會自動偵測可用的 Python 2.7 路徑，優先選 10.4（授權正常）。
 
@@ -167,3 +166,20 @@ Job 狀態全部落在 SQLite（`jobs`、`revisions`、`pending_changes`），�
 - Worker 端：**Python 2.7**（ArcMap 自帶，`C:\Python27\ArcGIS*\python.exe`）
 - 控制端：**Python 3.9+**（本機開發環境）
 - Bridge adapter 負責兩者之間的 JSON 序列化通訊（UTF-8 編碼）
+
+### Python 2.7 EOL 風險與遷移方案
+
+> **警告**：Python 2.7 已於 2020 年 1 月 1 日結束官方支援（EOL）。
+> ArcMap 10.x 綁定 Python 2.7，未來 Esri 若停止維護 ArcMap 或升級依賴，
+> 此路徑將斷裂，無替代方案。
+
+**現有緩解措施**：
+- `arcpy_adapter_utils.py` 保持 Python 2/3 雙相容（無 f-string、用 `%` 格式化）。
+- Bridge adapter 以 subprocess 隔離，不混用 Python 2/3 程式碼。
+- 測試涵蓋 Python 2 語法檢查（`.py` 檔案不含 `f"` / `f'`）。
+
+**遷移路徑（v2 規劃）**：
+1. 目標平台：ArcGIS Pro（Python 3.8+），放棄 ArcMap。
+2. 逐步取代 `_LEGACY_PYTHON_GLOBS` 中的 Python 2.7 路徑，改用 Pro 的 `arcgispro-py3` 環境。
+3. 刪除 `arcpy_legacy_*` 相關 adapter 與 bridge worker，所有 arcpy 呼叫改走 Pro adapter。
+4. 時間表：待 ArcMap 授權伺服器正式停服或 Esri 公告停止支援後啟動，預估 v2.0。

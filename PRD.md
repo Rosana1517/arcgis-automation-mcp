@@ -92,14 +92,31 @@
 
 ## 8.5 設計決策記錄：UNLICENSED 處理方式
 
-**問題**：破解版 ArcMap 的 `arcpy.ProductInfo()` 回傳 `"NotLicensed"`，但 arcpy 本身仍可正常 import 與執行工具。原版設計對 UNLICENSED 直接拋 `AdapterNotFoundError`，會在這種機器上阻擋所有操作。
+**問題**：部分 ArcMap 安裝（未授權或試用版本）的 `arcpy.ProductInfo()` 回傳 `"NotLicensed"`，但 arcpy 本身仍可正常 import 與執行工具。原版設計對 UNLICENSED 直接拋 `AdapterNotFoundError`，會在這種機器上阻擋所有操作。
 
-**決策**（2026-08-29，基於真機驗證）：
-- **預設行為**：UNLICENSED → 視為 LEGACY 繼續運作（已在 ArcMap 10.3 破解版機器上實測通過）。
-- **可選嚴格模式**：設定環境變數 `ARCGIS_ALLOW_UNLICENSED=0` 時恢復原版行為，明確拋 `AdapterNotFoundError`，讓正版授權過期的使用者看到清楚訊息。
-- **不做的事**：不因 ProductInfo() 回傳 NotLicensed 就假設整台機器無法使用 arcpy；也不向破解使用者隱藏這個事實（error message 會提示可設 env var）。
+**決策**（基於真機驗證）：
+- **預設行為**：UNLICENSED → 視為 LEGACY 繼續運作。
+- **可選嚴格模式**：設定環境變數 `ARCGIS_ALLOW_UNLICENSED=0` 時恢復原版行為，明確拋 `AdapterNotFoundError`，讓授權過期的使用者看到清楚訊息。
+- **不做的事**：不因 ProductInfo() 回傳 NotLicensed 就假設整台機器無法使用 arcpy；也不向使用者隱藏這個事實（error message 會提示可設 env var）。
 
 **原因**：授權驗證（`licensing.py`）走的是另一套離線 HMAC 機綁定機制，跟 `arcpy.ProductInfo()` 無關。兩者同時存在時，`ProductInfo()` 不具決定性；若它返回 NotLicensed 但 arcpy 實際上能正常執行，強行拒絕只會制造假陽性錯誤。
+
+## 8.6 Python 2.7 EOL 風險與遷移方案
+
+> **警告**：Python 2.7 已於 2020 年 1 月 1 日結束官方支援（EOL）。
+> ArcMap 10.x 綁定 Python 2.7，未來 Esri 若停止維護 ArcMap 或升級依賴，
+> 此路徑將斷裂，無替代方案。
+
+**現有緩解措施**：
+- `arcpy_adapter_utils.py` 保持 Python 2/3 雙相容（無 f-string、用 `%` 格式化）。
+- Bridge adapter 以 subprocess 隔離，不混用 Python 2/3 程式碼。
+- 測試涵蓋 Python 2 語法檢查（`.py` 檔案不含 `f"` / `f'`）。
+
+**遷移路徑（v2 規劃）**：
+1. 目標平台：ArcGIS Pro（Python 3.8+），放棄 ArcMap。
+2. 逐步取代 `_LEGACY_PYTHON_GLOBS` 中的 Python 2.7 路徑，改用 Pro 的 `arcgispro-py3` 環境。
+3. 刪除 `arcpy_legacy_*` 相關 adapter 與 bridge worker，所有 arcpy 呼叫改走 Pro adapter。
+4. 時間表：待 ArcMap 授權伺服器正式停服或 Esri 公告停止支援後啟動，預估 v2.0。
 
 ## 9. 驗收清單
 

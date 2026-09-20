@@ -12,7 +12,7 @@ Python 3 天生 import 不到 ArcMap 的 arcpy，不管機器上到底有沒有�
 實際跑在兩台不同安裝配置的機器上都找不到直譯器。改為：
   1. Pro 端補上版本化的 envs 子目錄（arcgispro-py3-clone、arcgispro-py3-* 等）。
   2. Legacy 端不只有 Python 2.7 路徑，也掃描 ArcGIS Desktop\\bin\\Python\\envs\\*，
-     因為部分新版本 ArcMap（含破解版）已改用 Python 3。
+     因為部分新版本 ArcMap 已改用 Python 3。
   3. 加上 Windows 登錄檔搜尋作為保底：HKLM\\SOFTWARE\\ESRI 下的 ArcGIS 版本清單，
      從中推導出 ArcMap/Pro 的常見安裝根目錄再 glob 出 python.exe。
 """
@@ -44,7 +44,8 @@ _PRO_PYTHON_GLOBS = [
 ]
 
 # ── Legacy：ArcMap 自帶的 Python（舊版 2.7、新版可能 3.x）──
-# 破解版與正版共享同一個目錄結構，這裡用萬用字元涵蓋不同版本號。
+# Legacy：ArcMap 自帶的 Python（舊版 2.7、新版可能 3.x）。
+# 正版與未授權版本共享同一個目錄結構，這裡用萬用字元涵蓋不同版本號。
 _LEGACY_PYTHON_GLOBS = [
     # 經典 Python 2.7 路徑（ArcMap 10.x 早期版本）
     r"C:\Python27\ArcGIS*\python.exe",
@@ -179,10 +180,10 @@ def detect_environment(python_candidates: Iterable[str] | None = None) -> Detect
 
     若所有候選都回報 UNLICENSED（ProductInfo() 回傳 NotLicensed）：
     預設行為是繼續把這台機器當作 LEGACY（ArcMap）使用——我們在真機上證實
-    ProductInfo() 回傳 NotLicensed 的 ArcMap（常見於破解版）仍然能正常
-    import arcpy 與執行 geoprocessing 工具，拒絕它反而会阻礙正常使用。
+    ProductInfo() 回傳 NotLicensed 的 ArcMap 仍然能正常 import arcpy 與執行
+    geoprocessing 工具，拒絕它反而会阻礙正常使用。
 
-    若希望保留原版行為（UNLICENSED → AdapterNotFoundError，明确告知使用者
+    若希望保留原版行為（UNLICENSED → AdapterNotFoundError，明確告知使用者
     授權有問題），可設定環境變數 ARCGIS_ALLOW_UNLICENSED=0，會改拋例外而不
     是靜默繼續。
     """
@@ -203,7 +204,7 @@ def detect_environment(python_candidates: Iterable[str] | None = None) -> Detect
         if not allow_unlicensed:
             raise AdapterNotFoundError(
                 "此機器偵測到 ArcGIS 安裝，但 ProductInfo() 回傳 NotLicensed（授權狀態異常）。"
-                "若已知授權狀態不影響使用（例如破解版），可設定環境變數 ARCGIS_ALLOW_UNLICENSED=1。"
+                "若已知授權狀態不影響使用，可設定環境變數 ARCGIS_ALLOW_UNLICENSED=1。"
             )
         return DetectedEnvironment(ADAPTER_ARCPY_LEGACY, last_unlicensed_exe)
 

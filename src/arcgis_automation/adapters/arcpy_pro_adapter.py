@@ -14,16 +14,21 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from arcgis_automation.adapters.arcpy_adapter_utils import ensure_pro_aprx_path
+from arcgis_automation.adapters.arcpy_adapter_utils import (
+    ensure_pro_aprx_path, find_layer_assets, _validate_where_clause,
+)
 from arcgis_automation.adapters.arcpy_pro_data_sources import (
     _gdb_dir_name,  # noqa: F401 -- 重新匯出方便呼叫端引用
     _resolve_gdb_fc_path,  # noqa: F401 -- 重新匯出方便呼叫端引用
     resolve_add_layer_source,
 )
 from arcgis_automation.adapters.arcpy_pro_geoprocessing import (
+    PRO_EDITING_ACTIONS,
     PRO_GEOPROCESSING_ACTIONS,
     apply_geoprocessing,
 )
+from arcgis_automation.adapters.arcpy_pro_editing import apply_editing
+from arcgis_automation.errors import AdapterError, ProjectNotFoundError
 
 # ⚠️ 這份清單會透過 read_state() 回報給 plan_operations 的 LLM prompt，
 # 讓它只規劃本機引擎真的做得到的 action——Pro 沒有 arcpy.mapping 的版面元素
@@ -31,7 +36,7 @@ from arcgis_automation.adapters.arcpy_pro_geoprocessing import (
 _SUPPORTED_ACTIONS = frozenset(
     {"add_layer", "add_xy_table", "set_symbology", "set_label", "export_layout",
      "calibrate_raster", "definition_query"}
-) | PRO_GEOPROCESSING_ACTIONS
+) | PRO_GEOPROCESSING_ACTIONS | PRO_EDITING_ACTIONS
 
 _EXPORT_METHODS_BY_EXTENSION = {
     ".pdf": "exportToPDF",
@@ -57,30 +62,25 @@ def _import_arcpy() -> Any:
     return arcpy
 
 
-class UnsupportedActionError(Exception):
+class UnsupportedActionError(AdapterError):
     """change_spec 的 action 不在 v1 支援範圍內。"""
 
 
-class LayerNotFoundError(Exception):
-    """change_spec 指定的 layer 名稱在目前地圖裡找不到。
-
-    2026-08-22 code review 抓到：原本用 next(... ) 找不到會丟沒有任何訊息的
-    StopIteration，看不出是哪個圖層名稱找錯——跟 arcpy_legacy_adapter.py 的
-    LayerNotFoundError 是同一類問題，這裡是 Pro 這條路徑的對應修正。
-    """
+class LayerNotFoundError(AdapterError):
+    """change_spec 指定的 layer 名稱在目前地圖裡找不到。"""
 
 
-class LayoutNotFoundError(Exception):
+class LayoutNotFoundError(AdapterError):
     """change_spec 指定的 layout 名稱在目前專案裡找不到。"""
 
 
-class SpatialReferenceRequiredError(Exception):
+class SpatialReferenceRequiredError(AdapterError):
     """add_xy_table 沒有指定 spatial_reference（座標系統），同步
     arcpy_legacy_adapter.py 的說明：座標系統不能用猜的，猜錯會讓每個點位都
     偏移到錯的地方，且技術上匯入不會報錯，比不匯入更危險。"""
 
 
-class RasterCalibrateError(Exception):
+class RasterCalibrateError(AdapterError):
     """calibrate_raster 執行失敗（找不到圖層、座標系統無法取得等）。"""
 
 
@@ -109,6 +109,7 @@ class ArcPyProAdapter:
                 }
                 for layer in active_map.listLayers()
             ],
+            "disk_available_layers": find_layer_assets(project_path),
         }
 
     def propose_change(
@@ -117,6 +118,9 @@ class ArcPyProAdapter:
         ensure_pro_aprx_path(self._arcpy, project_path)
         project = self._arcpy.mp.ArcGISProject(project_path)
         summary = self._apply_change(project, change_spec)
+        if summary.startswith("UNSUPPORTED:"):
+            options = summary[len("UNSUPPORTED:"):]
+            return {"diff_summary": "", "unsupported_options": options.split(","), "success": False}
         layout = project.listLayouts()[0]
         layout.exportToPNG(preview_path)
         # 2026-08-22 code review 抓到：這裡原本只回傳 diff_summary，跟
@@ -157,6 +161,15 @@ class ArcPyProAdapter:
 
         if action in PRO_GEOPROCESSING_ACTIONS:
             return apply_geoprocessing(self, active_map, change_spec)
+
+        if action in PRO_EDITING_ACTIONS:
+            result = apply_editing(self, active_map, change_spec)
+            if not isinstance(result, str):
+                # editing actions return dict; wrap into str summary for uniform downstream
+                if result.get("unsupported_options"):
+                    return "UNSUPPORTED:%s" % ",".join(result["unsupported_options"])
+                return result["summary"]
+            return result
 
         if action == "export_layout":
             # plan_operations 的 LLM prompt 明講 export_layout 只需要 output_path，
@@ -215,6 +228,7 @@ class ArcPyProAdapter:
                 raise ValueError(
                     "definition_query 必須提供 where_clause（SQL WHERE 條件字串，例如 \"area > 1000\"）"
                 )
+            _validate_where_clause(where_clause)
             layer.definitionQuery = where_clause
             return f"definition_query on {change_spec['layer']}: {where_clause}"
 
@@ -244,7 +258,7 @@ class ArcPyProAdapter:
                 f"add_xy_table 的 data_path 副檔名不支援（只接受 .xlsx/.xls/.csv）：{data_path}"
             )
         if not os.path.exists(table_path):
-            raise FileNotFoundError(f"add_xy_table 的 data_path 不存在：{data_path}")
+            raise ProjectNotFoundError(f"add_xy_table 的 data_path 不存在：{data_path}")
 
         spatial_reference = change_spec.get("spatial_reference")
         if not spatial_reference:

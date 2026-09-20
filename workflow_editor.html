@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ArcGIS 工作流編輯器</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: "Microsoft JhengHei", "Segoe UI", sans-serif; background: #1a1a2e; color: #e0e0e0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+
+/* ── 頂部工具列 ── */
+.toolbar { background: #16213e; padding: 8px 16px; display: flex; gap: 10px; align-items: center; border-bottom: 1px solid #0f3460; flex-shrink: 0; }
+.toolbar h1 { font-size: 16px; color: #e94560; margin-right: 20px; }
+.btn { padding: 6px 14px; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; font-family: inherit; transition: background 0.2s; }
+.btn-primary { background: #e94560; color: #fff; }
+.btn-primary:hover { background: #c73652; }
+.btn-secondary { background: #0f3460; color: #e0e0e0; }
+.btn-secondary:hover { background: #1a4a8a; }
+.btn-success { background: #2ecc71; color: #fff; }
+.btn-success:hover { background: #27ae60; }
+.btn-run { background: #f39c12; color: #fff; }
+.btn-run:hover { background: #e67e22; }
+.btn-delete { background: #e74c3c; color: #fff; }
+.btn-delete:hover { background: #c0392b; }
+.divider { width: 1px; height: 28px; background: #0f3460; margin: 0 4px; }
+.workflow-name-input { background: #16213e; border: 1px solid #0f3460; color: #e0e0e0; padding: 5px 10px; border-radius: 4px; font-size: 13px; width: 200px; }
+.status-badge { padding: 3px 10px; border-radius: 10px; font-size: 12px; font-weight: bold; }
+.status-ok { background: #2ecc71; color: #fff; }
+.status-err { background: #e74c3c; color: #fff; }
+.status-idle { background: #555; color: #ccc; }
+
+/* ── 主區域 ── */
+.main { display: flex; flex: 1; overflow: hidden; }
+
+/* ── 左側節點面板 ── */
+.palette { width: 200px; background: #16213e; border-right: 1px solid #0f3460; overflow-y: auto; flex-shrink: 0; padding: 10px; }
+.palette h3 { font-size: 12px; color: #888; margin: 10px 0 6px; text-transform: uppercase; letter-spacing: 1px; }
+.node-item { background: #1a1a2e; border: 1px solid #0f3460; border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; cursor: grab; font-size: 12px; transition: border-color 0.2s; }
+.node-item:hover { border-color: #e94560; }
+.node-item .node-type { font-weight: bold; color: #e94560; }
+.node-item .node-desc { color: #888; font-size: 11px; margin-top: 2px; }
+.node-item.cat-llm { border-left: 3px solid #9b59b6; }
+.node-item.cat-data_input { border-left: 3px solid #3498db; }
+.node-item.cat-geoprocessing { border-left: 3px solid #e67e22; }
+.node-item.cat-editing { border-left: 3px solid #2ecc71; }
+.node-item.cat-display { border-left: 3px solid #f1c40f; }
+.node-item.cat-layout { border-left: 3px solid #e94560; }
+.node-item.cat-utility { border-left: 3px solid #95a5a6; }
+
+/* ── 中間畫布 ── */
+.canvas-container { flex: 1; position: relative; overflow: hidden; background: #12122a; }
+.canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+#svg-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+#svg-layer path { pointer-events: stroke; cursor: pointer; }
+
+/* ── 工作流節點 ── */
+.workflow-node {
+  position: absolute; width: 160px;
+  background: #1e2a4a; border: 2px solid #0f3460;
+  border-radius: 8px; padding: 0; cursor: move;
+  user-select: none; transition: border-color 0.2s, box-shadow 0.2s;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+}
+.workflow-node:hover { border-color: #e94560; box-shadow: 0 4px 16px rgba(233,69,96,0.2); }
+.workflow-node.selected { border-color: #e94560; box-shadow: 0 0 0 3px rgba(233,69,96,0.3); }
+.workflow-node.running { border-color: #f39c12; animation: pulse 1s infinite; }
+.workflow-node.success { border-color: #2ecc71; }
+.workflow-node.error { border-color: #e74c3c; }
+.workflow-node.skipped { opacity: 0.5; }
+
+@keyframes pulse { 0%,100% { box-shadow: 0 4px 16px rgba(243,156,18,0.2); } 50% { box-shadow: 0 4px 24px rgba(243,156,18,0.5); } }
+
+.node-header { padding: 8px 10px; border-radius: 6px 6px 0 0; font-size: 12px; font-weight: bold; display: flex; align-items: center; gap: 6px; }
+.node-header .node-cat-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.node-body { padding: 6px 10px; font-size: 11px; color: #aaa; max-height: 80px; overflow: hidden; }
+.node-footer { padding: 4px 10px; font-size: 10px; border-top: 1px solid #0f3460; display: flex; justify-content: space-between; align-items: center; }
+.node-status-icon { font-size: 12px; }
+
+.port { position: absolute; width: 12px; height: 12px; background: #0f3460; border: 2px solid #e94560; border-radius: 50%; cursor: crosshair; z-index: 10; }
+.port:hover { background: #e94560; }
+.port-out { bottom: -6px; left: 50%; transform: translateX(-50%); }
+.port-in { top: -6px; left: 50%; transform: translateX(-50%); }
+
+/* ── 右側面板 ── */
+.side-panel { width: 280px; background: #16213e; border-left: 1px solid #0f3460; overflow-y: auto; flex-shrink: 0; padding: 12px; }
+.side-panel h3 { font-size: 13px; color: #e94560; margin-bottom: 10px; }
+.prop-row { margin-bottom: 8px; }
+.prop-row label { font-size: 11px; color: #888; display: block; margin-bottom: 2px; }
+.prop-row input, .prop-row select, .prop-row textarea {
+  width: 100%; background: #1a1a2e; border: 1px solid #0f3460;
+  color: #e0e0e0; padding: 5px 8px; border-radius: 4px; font-size: 12px; font-family: inherit;
+}
+.prop-row textarea { resize: vertical; min-height: 60px; }
+.prop-row input:focus, .prop-row select:focus, .prop-row textarea:focus { border-color: #e94560; outline: none; }
+
+/* ── 執行紀錄 ── */
+.log-panel { background: #0d0d1a; border-top: 1px solid #0f3460; padding: 8px 16px; max-height: 160px; overflow-y: auto; flex-shrink: 0; font-family: "Consolas", monospace; font-size: 12px; }
+.log-entry { padding: 2px 0; }
+.log-entry.ok { color: #2ecc71; }
+.log-entry.err { color: #e74c3c; }
+.log-entry.info { color: #3498db; }
+.log-entry.warn { color: #f39c12; }
+
+/* ── 儲存/載入工作流下拉 ── */
+.workflow-list { position: absolute; top: 48px; left: 220px; background: #16213e; border: 1px solid #0f3460; border-radius: 6px; padding: 6px; z-index: 100; min-width: 200px; display: none; }
+.workflow-list.show { display: block; }
+.wf-list-item { padding: 6px 10px; font-size: 12px; cursor: pointer; border-radius: 4px; }
+.wf-list-item:hover { background: #0f3460; }
+
+/* ── 提示工具列 ── */
+.hint-bar { background: #0f3460; padding: 4px 16px; font-size: 11px; color: #888; display: flex; gap: 20px; flex-shrink: 0; }
+.hint-bar kbd { background: #1a1a2e; padding: 1px 5px; border-radius: 3px; font-size: 10px; }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <h1>⬡ ArcGIS 工作流編輯器</h1>
+  <input class="workflow-name-input" id="wf-name" placeholder="工作流名稱" value="新建工作流">
+  <div class="divider"></div>
+  <button class="btn btn-secondary" onclick="saveWorkflow()">💾 儲存</button>
+  <button class="btn btn-secondary" onclick="loadWorkflowList()">📂 載入</button>
+  <button class="btn btn-delete" onclick="deleteCurrentWorkflow()">🗑 刪除</button>
+  <div class="divider"></div>
+  <button class="btn btn-run" onclick="runCurrentWorkflow()">▶ 執行</button>
+  <button class="btn btn-success" onclick="validateCurrentWorkflow()">✓ 驗證</button>
+  <div class="divider"></div>
+  <span id="status-badge" class="status-badge status-idle">就緒</span>
+  <span id="node-count" style="font-size:11px;color:#888;margin-left:8px;"></span>
+</div>
+
+<div class="hint-bar">
+  <span>🖱 拖曳左側節點到畫布</span>
+  <span>🔗 從輸出端口拖到輸入端口連接</span>
+  <span>⌨ Delete 刪除選中節點/連線</span>
+  <span>🖱 滾輪縮放畫布</span>
+</div>
+
+<div class="main">
+  <!-- 左側節點面板 -->
+  <div class="palette" id="palette"></div>
+
+  <!-- 中間畫布 -->
+  <div class="canvas-container" id="canvas-container">
+    <svg id="svg-layer"></svg>
+    <div id="canvas-nodes"></div>
+    <div class="workflow-list" id="workflow-list"></div>
+  </div>
+
+  <!-- 右側屬性面板 -->
+  <div class="side-panel" id="side-panel">
+    <h3>屬性</h3>
+    <div id="props-content">
+      <p style="font-size:12px;color:#555;">選取節點以編輯屬性</p>
+    </div>
+  </div>
+</div>
+
+<div class="log-panel" id="log-panel">
+  <div class="log-entry info">[就緒] 選取左側節點拖曳至畫布，或載入既有工作流開始編輯。</div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════
+//  工作流資料結構
+// ═══════════════════════════════════════════════════════════
+let workflow = { id: "", name: "新建工作流", nodes: [], edges: [], metadata: {}, version: 1, created_at: "", updated_at: "" };
+let selectedNodeId = null;
+let selectedEdgeId = null;
+let nextNodeId = 1;
+let nextEdgeId = 1;
+let isDragging = false;
+let dragNode = null;
+let dragOffset = { x: 0, y: 0 };
+let isConnecting = false;
+let connectSource = null;
+let connectStartPos = null;
+let panOffset = { x: 0, y: 0 };
+let zoomLevel = 1;
+
+const CAT_COLORS = {
+  llm: "#9b59b6", data_input: "#3498db", geoprocessing: "#e67e22",
+  editing: "#2ecc71", display: "#f1c40f", layout: "#e94560", utility: "#95a5a6"
+};
+
+// ═══════════════════════════════════════════════════════════
+//  初始化節點面板
+// ═══════════════════════════════════════════════════════════
+const NODE_DEFS = [
+  { type: "plan_operations", label: "AI 規劃操作", cat: "llm", desc: "LLM 將需求轉成操作步驟" },
+  { type: "read_state", label: "讀取狀態", cat: "utility", desc: "取得目前地圖狀態" },
+  { type: "add_layer", label: "匯入圖層", cat: "data_input", desc: "匯入 .shp/.lyr/.kml" },
+  { type: "add_xy_table", label: "座標表格點位化", cat: "data_input", desc: "Excel/CSV 轉點位圖層" },
+  { type: "buffer", label: "緩衝區分析", cat: "geoprocessing", desc: "建立緩衝區" },
+  { type: "clip", label: "裁切分析", cat: "geoprocessing", desc: "以範圍裁切" },
+  { type: "intersection", label: "交集分析", cat: "geoprocessing", desc: "求兩圖層交集" },
+  { type: "polygon_to_point", label: "面轉點", cat: "geoprocessing", desc: "面要素轉質心點" },
+  { type: "kml_export", label: "KML 匯出", cat: "geoprocessing", desc: "點位轉 KML" },
+  { type: "create_feature_class", label: "新建圖層", cat: "editing", desc: "從零建立矢量圖層" },
+  { type: "start_editing", label: "啟動編輯", cat: "editing", desc: "開啟編輯工作階段" },
+  { type: "add_feature", label: "新增要素", cat: "editing", desc: "新增一個要素" },
+  { type: "add_field", label: "新增欄位", cat: "editing", desc: "增加新欄位" },
+  { type: "calculate_field", label: "計算欄位", cat: "editing", desc: "用表達式計算欄位值" },
+  { type: "export_to_excel", label: "匯出到 Excel", cat: "editing", desc: "屬性匯出成 Excel" },
+  { type: "set_symbology", label: "符號化設定", cat: "display", desc: "調整顏色/大小/分類" },
+  { type: "set_label", label: "標籤設定", cat: "display", desc: "加上文字標籤" },
+  { type: "definition_query", label: "定義查詢", cat: "display", desc: "SQL 篩選顯示範圍" },
+  { type: "calibrate_raster", label: "影像定位校準", cat: "display", desc: "補上投影定義" },
+  { type: "export_layout", label: "匯出版面", cat: "layout", desc: "匯出 PDF/PNG/JPG" },
+  { type: "set_legend", label: "圖例位置", cat: "layout", desc: "調整版面圖例" },
+  { type: "set_north_arrow", label: "指北針位置", cat: "layout", desc: "調整版面指北針" },
+  { type: "set_scale_bar", label: "比例尺位置", cat: "layout", desc: "調整版面比例尺" },
+];
+
+function buildPalette() {
+  const palette = document.getElementById("palette");
+  const categories = {
+    llm: "AI 規劃", data_input: "資料匯入", geoprocessing: "地理處理",
+    editing: "編輯操作", display: "圖層顯示", layout: "版面輸出", utility: "工具節點"
+  };
+  let html = "";
+  for (const [cat, catName] of Object.entries(categories)) {
+    const items = NODE_DEFS.filter(n => n.cat === cat);
+    if (!items.length) continue;
+    html += `<h3>${catName}</h3>`;
+    for (const item of items) {
+      html += `<div class="node-item cat-${item.cat}" draggable="true"
+        ondragstart="onPaletteDragStart(event,'${item.type}')"
+        title="${item.desc}">
+        <div class="node-type">${item.label}</div>
+        <div class="node-desc">${item.desc}</div>
+      </div>`;
+    }
+  }
+  palette.innerHTML = html;
+}
+
+function onPaletteDragStart(e, type) {
+  e.dataTransfer.setData("nodeType", type);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  畫布操作
+// ═══════════════════════════════════════════════════════════
+const canvasContainer = document.getElementById("canvas-container");
+const canvasNodes = document.getElementById("canvas-nodes");
+const svgLayer = document.getElementById("svg-layer");
+
+canvasContainer.addEventListener("dragover", e => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+canvasContainer.addEventListener("drop", e => {
+  e.preventDefault();
+  const type = e.dataTransfer.getData("nodeType");
+  if (!type) return;
+  const rect = canvasContainer.getBoundingClientRect();
+  const x = (e.clientX - rect.left - panOffset.x) / zoomLevel;
+  const y = (e.clientY - rect.top - panOffset.y) / zoomLevel;
+  addNode(type, x, y);
+});
+
+// 滾輪縮放
+canvasContainer.addEventListener("wheel", e => {
+  e.preventDefault();
+  const delta = e.deltaY > 0 ? 0.9 : 1.1;
+  zoomLevel = Math.max(0.3, Math.min(3, zoomLevel * delta));
+  render();
+}, { passive: false });
+
+// 平移（按住 Space + 拖曳）
+let isPanning = false, panStart = { x: 0, y: 0 };
+canvasContainer.addEventListener("mousedown", e => {
+  if (e.code === "Space" || (e.button === 1)) {
+    isPanning = true;
+    panStart = { x: e.clientX - panOffset.x, y: e.clientY - panOffset.y };
+    e.preventDefault();
+  }
+});
+window.addEventListener("mousemove", e => {
+  if (isPanning) {
+    panOffset.x = e.clientX - panStart.x;
+    panOffset.y = e.clientY - panStart.y;
+    render();
+  }
+  if (isDragging && dragNode) {
+    const rect = canvasContainer.getBoundingClientRect();
+    dragNode.position.x = (e.clientX - rect.left - panOffset.x) / zoomLevel - dragOffset.x;
+    dragNode.position.y = (e.clientY - rect.top - panOffset.y) / zoomLevel - dragOffset.y;
+    render();
+  }
+  if (isConnecting && connectSource) {
+    updateTempEdge(e);
+  }
+});
+window.addEventListener("mouseup", e => {
+  if (isPanning) { isPanning = false; return; }
+  if (isDragging) { isDragging = false; dragNode = null; }
+  if (isConnecting) { finishConnection(e); }
+});
+
+// 鍵盤Delete刪除
+window.addEventListener("keydown", e => {
+  if (e.key === "Delete" || e.key === "Backspace") {
+    if (selectedNodeId) { removeNode(selectedNodeId); selectedNodeId = null; }
+    else if (selectedEdgeId) { removeEdge(selectedEdgeId); selectedEdgeId = null; }
+    render();
+  }
+});
+
+// ═══════════════════════════════════════════════════════════
+//  節點 CRUD
+// ═══════════════════════════════════════════════════════════
+function addNode(type, x, y) {
+  const def = NODE_DEFS.find(d => d.type === type);
+  if (!def) return;
+  const node = {
+    id: "n" + (nextNodeId++),
+    type: type,
+    label: def.label,
+    params: {},
+    position: { x, y },
+    enabled: true,
+    description: def.desc,
+    _execStatus: null,
+  };
+  workflow.nodes.push(node);
+  log(`[新增] ${def.label} (${type})`, "info");
+  selectNode(node.id);
+  render();
+  updateNodeCount();
+}
+
+function removeNode(nodeId) {
+  workflow.nodes = workflow.nodes.filter(n => n.id !== nodeId);
+  workflow.edges = workflow.edges.filter(e => e.source !== nodeId && e.target !== nodeId);
+  if (selectedNodeId === nodeId) { selectedNodeId = null; showProps(null); }
+  log(`[刪除] 節點 ${nodeId}`, "warn");
+  render();
+  updateNodeCount();
+}
+
+function getNodeById(nodeId) {
+  return workflow.nodes.find(n => n.id === nodeId);
+}
+
+function selectNode(nodeId) {
+  selectedNodeId = nodeId;
+  selectedEdgeId = null;
+  render();
+  showProps(getNodeById(nodeId));
+}
+
+function showProps(node) {
+  const el = document.getElementById("props-content");
+  if (!node) { el.innerHTML = '<p style="font-size:12px;color:#555;">選取節點以編輯屬性</p>'; return; }
+  const def = NODE_DEFS.find(d => d.type === node.type);
+  const paramsHtml = Object.entries(node.params).map(([k, v]) =>
+    `<div class="prop-row"><label>${k}</label><input value="${String(v)}" onchange="updateParam('${node.id}','${k}',this.value)"></div>`
+  ).join("");
+  const requiredParams = (def && def.params_schema) ? def.params_schema.join(", ") : "";
+  el.innerHTML = `
+    <div class="prop-row"><label>類型</label><div style="font-size:11px;color:#e94560;">${node.type}</div></div>
+    <div class="prop-row"><label>標籤</label><input value="${node.label}" onchange="updateLabel('${node.id}',this.value)"></div>
+    <div class="prop-row"><label>描述</label><textarea onchange="updateDesc('${node.id}',this.value)">${node.description}</textarea></div>
+    <div class="prop-row"><label>必要參數</label><div style="font-size:11px;color:#888;">${requiredParams || "無"}</div></div>
+    <div class="prop-row"><label>參數</label></div>
+    ${paramsHtml || '<div style="font-size:11px;color:#555;">此節點無需額外參數</div>'}
+    <div style="margin-top:10px;display:flex;gap:6px;">
+      <button class="btn btn-delete" style="flex:1;font-size:11px;" onclick="removeNode('${node.id}')">刪除節點</button>
+      <button class="btn btn-run" style="flex:1;font-size:11px;" onclick="runSingleNode('${node.id}')">單獨執行</button>
+    </div>
+  `;
+}
+
+function updateLabel(nodeId, val) {
+  const n = getNodeById(nodeId); if (n) n.label = val;
+}
+function updateDesc(nodeId, val) {
+  const n = getNodeById(nodeId); if (n) n.description = val;
+}
+function updateParam(nodeId, key, val) {
+  const n = getNodeById(nodeId); if (!n) return;
+  // 嘗試轉數字
+  const num = Number(val);
+  n.params[key] = (val !== "" && !isNaN(num) && isFinite(num)) ? num : val;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  連線操作
+// ═══════════════════════════════════════════════════════════
+function startConnection(nodeId, e) {
+  e.stopPropagation();
+  isConnecting = true;
+  connectSource = nodeId;
+  const rect = canvasContainer.getBoundingClientRect();
+  connectStartPos = {
+    x: (e.clientX - rect.left - panOffset.x) / zoomLevel,
+    y: (e.clientY - rect.top - panOffset.y) / zoomLevel,
+  };
+}
+
+function updateTempEdge(e) {
+  const rect = canvasContainer.getBoundingClientRect();
+  const endX = (e.clientX - rect.left - panOffset.x) / zoomLevel;
+  const endY = (e.clientY - rect.top - panOffset.y) / zoomLevel;
+  svgLayer.innerHTML = buildEdgePath(connectStartPos.x, connectStartPos.y, endX, endY, "#e94560", true);
+}
+
+function finishConnection(e) {
+  isConnecting = false;
+  const rect = canvasContainer.getBoundingClientRect();
+  const x = (e.clientX - rect.left - panOffset.x) / zoomLevel;
+  const y = (e.clientY - rect.top - panOffset.y) / zoomLevel;
+  // 檢查是否落在某個節點的輸入端口上
+  const targetNode = getNodeAtPosition(x, y);
+  if (targetNode && targetNode.id !== connectSource) {
+    const exists = workflow.edges.some(ed => ed.source === connectSource && ed.target === targetNode.id);
+    if (!exists) {
+      workflow.edges.push({ id: "e" + (nextEdgeId++), source: connectSource, target: targetNode.id });
+      log(`[連線] ${connectSource} → ${targetNode.id}`, "info");
+    }
+  }
+  connectSource = null;
+  connectStartPos = null;
+  render();
+}
+
+function getNodeAtPosition(x, y) {
+  for (const n of workflow.nodes) {
+    const dx = x - n.position.x;
+    const dy = y - n.position.y;
+    if (Math.abs(dx) < 80 && Math.abs(dy) < 30) return n;
+  }
+  return null;
+}
+
+function removeEdge(edgeId) {
+  workflow.edges = workflow.edges.filter(e => e.id !== edgeId);
+  log(`[刪除] 連線 ${edgeId}`, "warn");
+  render();
+}
+
+function buildEdgePath(x1, y1, x2, y2, color, dashed) {
+  const dx = Math.abs(x2 - x1) * 0.5;
+  const c1x = x1 + dx, c1y = y1;
+  const c2x = x2 - dx, c2y = y2;
+  const d = `M${x1},${y1} C${c1x},${c1y} ${c2x},${c2y} ${x2},${y2}`;
+  const style = dashed ? `stroke-dasharray="6,4"` : "";
+  return `<path d="${d}" stroke="${color}" stroke-width="2" fill="none" ${style} class="edge-path" data-edge-id="${edgeId || ''}"/>`;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  渲染
+// ═══════════════════════════════════════════════════════════
+function render() {
+  // SVG 邊緣
+  let edgesHtml = "";
+  for (const edge of workflow.edges) {
+    const src = getNodeById(edge.source);
+    const tgt = getNodeById(edge.target);
+    if (!src || !tgt) continue;
+    const sx = src.position.x + 80;
+    const sy = src.position.y + 40;
+    const tx = tgt.position.x + 80;
+    const ty = tgt.position.y;
+    const selected = selectedEdgeId === edge.id;
+    edgesHtml += buildEdgePath(sx, sy, tx, ty, selected ? "#fff" : "#0f3460", false);
+  }
+  svgLayer.innerHTML = edgesHtml;
+
+  // 節點
+  let html = "";
+  for (const node of workflow.nodes) {
+    const catColor = CAT_COLORS[node.type] || "#888";
+    const isSelected = selectedNodeId === node.id;
+    const statusClass = node._execStatus || "";
+    const statusIcon = node._execStatus === "success" ? "✅" :
+                       node._execStatus === "error" ? "❌" :
+                       node._execStatus === "running" ? "⏳" : "";
+    html += `
+      <div class="workflow-node ${statusClass} ${isSelected ? 'selected' : ''}"
+        id="node-${node.id}"
+        style="left:${node.position.x}px;top:${node.position.y}px;"
+        onmousedown="onNodeMouseDown(event,'${node.id}')"
+        onclick="event.stopPropagation();selectNode('${node.id}')">
+        <div class="node-header" style="background:${catColor}22;">
+          <span class="node-cat-dot" style="background:${catColor};"></span>
+          <span>${node.label}</span>
+        </div>
+        <div class="node-body">${node.description || node.type}</div>
+        <div class="node-footer">
+          <span style="color:#555;">${node.type}</span>
+          <span class="node-status-icon">${statusIcon}</span>
+        </div>
+        <div class="port port-in" onmousedown="event.stopPropagation();" title="輸入"></div>
+        <div class="port port-out" onmousedown="startConnection('${node.id}',event)" title="拖曳到此處開始連線"></div>
+      </div>`;
+  }
+  canvasNodes.innerHTML = html;
+
+  // 視窗變換
+  canvasNodes.style.transform = `translate(${panOffset.x}px,${panOffset.y}px) scale(${zoomLevel})`;
+  canvasNodes.style.transformOrigin = "0 0";
+  svgLayer.style.transform = `translate(${panOffset.x}px,${panOffset.y}px) scale(${zoomLevel})`;
+  svgLayer.style.transformOrigin = "0 0";
+}
+
+function onNodeMouseDown(e, nodeId) {
+  if (e.target.classList.contains("port")) return;
+  e.preventDefault();
+  const node = getNodeById(nodeId);
+  if (!node) return;
+  selectedNodeId = nodeId;
+  isDragging = true;
+  dragNode = node;
+  const rect = canvasContainer.getBoundingClientRect();
+  dragOffset.x = (e.clientX - rect.left - panOffset.x) / zoomLevel - node.position.x;
+  dragOffset.y = (e.clientY - rect.top - panOffset.y) / zoomLevel - node.position.y;
+  render();
+  showProps(node);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  執行工作流
+// ═══════════════════════════════════════════════════════════
+async function runCurrentWorkflow() {
+  if (!workflow.nodes.length) { log("[執行] 工作流為空，請先加入節點。", "warn"); return; }
+  const projPath = prompt("請輸入 .mxd 或 .aprx 專案路徑：", "C:\\temp\\project.mxd");
+  if (!projPath) return;
+
+  setRunning(true);
+  clearExecStatuses();
+
+  try {
+    const resp = await fetch("/api/workflow/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workflow: workflow, project_path: projPath }),
+    });
+    const result = await resp.json();
+    if (result.ok) {
+      for (const step of result.steps || []) {
+        const node = workflow.nodes.find(n => n.id === step.node_id);
+        if (node) node._execStatus = step.success ? "success" : "error";
+        log(`[${step.success ? "✓" : "✗"}] ${step.label || step.type}`, step.success ? "ok" : "err");
+      }
+      setStatus("執行完成", result.ok ? "ok" : "err");
+    } else {
+      log(`[錯誤] ${result.error}`, "err");
+      setStatus("執行失敗", "err");
+    }
+  } catch (err) {
+    log(`[連線錯誤] ${err.message}`, "err");
+    setStatus("連線錯誤", "err");
+  }
+
+  setRunning(false);
+  render();
+}
+
+async function runSingleNode(nodeId) {
+  const node = getNodeById(nodeId);
+  if (!node) return;
+  const projPath = prompt("請輸入 .mxd 或 .aprx 專案路徑：", "C:\\temp\\project.mxd");
+  if (!projPath) return;
+
+  node._execStatus = "running";
+  render();
+  log(`[執行] ${node.label}...`, "info");
+
+  try {
+    const resp = await fetch("/api/workflow/run-node", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ node: node, project_path: projPath }),
+    });
+    const result = await resp.json();
+    if (result.ok) {
+      node._execStatus = "success";
+      log(`[✓] ${node.label} 完成`, "ok");
+    } else {
+      node._execStatus = "error";
+      log(`[✗] ${node.label}: ${result.error}`, "err");
+    }
+  } catch (err) {
+    node._execStatus = "error";
+    log(`[連線錯誤] ${err.message}`, "err");
+  }
+  render();
+  showProps(node);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  儲存 / 載入 / 驗證
+// ═══════════════════════════════════════════════════════════
+async function saveWorkflow() {
+  workflow.name = document.getElementById("wf-name").value || "未命名工作流";
+  workflow.updated_at = new Date().toISOString();
+  try {
+    const resp = await fetch("/api/workflow/save", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workflow }),
+    });
+    const result = await resp.json();
+    if (result.ok) {
+      workflow.id = result.id;
+      log(`[儲存] ${workflow.name} (ID: ${result.id})`, "ok");
+      setStatus("已儲存", "ok");
+    } else {
+      log(`[儲存失敗] ${result.error}`, "err");
+    }
+  } catch (err) { log(`[儲存失敗] ${err.message}`, "err"); }
+}
+
+async function loadWorkflowList() {
+  const listEl = document.getElementById("workflow-list");
+  if (listEl.classList.contains("show")) { listEl.classList.remove("show"); return; }
+  try {
+    const resp = await fetch("/api/workflow/list");
+    const result = await resp.json();
+    if (!result.ok) { listEl.innerHTML = "<div style='padding:8px;font-size:12px;color:#e74c3c;'>無法載入</div>"; }
+    else if (!result.workflows.length) { listEl.innerHTML = "<div style='padding:8px;font-size:12px;color:#888;'>尚無已儲存的工作流</div>"; }
+    else {
+      listEl.innerHTML = result.workflows.map(w =>
+        `<div class="wf-list-item" onclick="loadWorkflow('${w.id}')">${w.name}</div>`
+      ).join("");
+    }
+    listEl.classList.add("show");
+  } catch (err) {
+    listEl.innerHTML = `<div style='padding:8px;font-size:12px;color:#e74c3c;'>${err.message}</div>`;
+    listEl.classList.add("show");
+  }
+}
+
+async function loadWorkflow(workflowId) {
+  document.getElementById("workflow-list").classList.remove("show");
+  try {
+    const resp = await fetch(`/api/workflow/load/${encodeURIComponent(workflowId)}`);
+    const result = await resp.json();
+    if (!result.ok) { log(`[載入失敗] ${result.error}`, "err"); return; }
+    workflow = result.workflow;
+    nextNodeId = Math.max(...workflow.nodes.map(n => parseInt(n.id.slice(1)) || 0), 0) + 1;
+    nextEdgeId = Math.max(...workflow.edges.map(e => parseInt(e.id.slice(1)) || 0), 0) + 1;
+    document.getElementById("wf-name").value = workflow.name;
+    clearExecStatuses();
+    log(`[載入] ${workflow.name}`, "ok");
+    render();
+    updateNodeCount();
+  } catch (err) { log(`[載入失敗] ${err.message}`, "err"); }
+}
+
+async function deleteCurrentWorkflow() {
+  if (!workflow.id) { log("[刪除] 目前工作流尚未儲存，無法刪除。", "warn"); return; }
+  if (!confirm(`確定要刪除「${workflow.name}」？`)) return;
+  try {
+    const resp = await fetch(`/api/workflow/delete/${encodeURIComponent(workflow.id)}`, { method: "DELETE" });
+    const result = await resp.json();
+    if (result.ok) {
+      workflow.id = "";
+      workflow.name = "新建工作流";
+      document.getElementById("wf-name").value = "新建工作流";
+      log(`[刪除] ${result.name}`, "warn");
+      setStatus("已刪除", "idle");
+    } else {
+      log(`[刪除失敗] ${result.error}`, "err");
+    }
+  } catch (err) { log(`[刪除失敗] ${err.message}`, "err"); }
+}
+
+async function validateCurrentWorkflow() {
+  if (!workflow.nodes.length) { log("[驗證] 工作流為空。", "warn"); return; }
+  log("[驗證] 檢查拓撲結構...", "info");
+  try {
+    const resp = await fetch("/api/workflow/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workflow }),
+    });
+    const result = await resp.json();
+    if (result.ok) {
+      if (result.has_cycle) {
+        log(`[驗證失敗] 發現環路：${result.cycle}`, "err");
+      } else {
+        log(`[驗證通過] ${workflow.nodes.length} 個節點、${workflow.edges.length} 條連線，無環路`, "ok");
+      }
+    } else {
+      log(`[驗證錯誤] ${result.error}`, "err");
+    }
+  } catch (err) { log(`[驗證失敗] ${err.message}`, "err"); }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  工具函數
+// ═══════════════════════════════════════════════════════════
+function clearExecStatuses() {
+  for (const n of workflow.nodes) n._execStatus = null;
+}
+function setRunning(v) {
+  document.getElementById("status-badge").textContent = v ? "執行中…" : "就緒";
+  document.getElementById("status-badge").className = "status-badge " + (v ? "status-err" : "status-idle");
+}
+function setStatus(text, type) {
+  const badge = document.getElementById("status-badge");
+  badge.textContent = text;
+  badge.className = "status-badge status-" + type;
+}
+function log(msg, type) {
+  const panel = document.getElementById("log-panel");
+  const time = new Date().toLocaleTimeString("zh-TW");
+  panel.insertAdjacentHTML("beforeend", `<div class="log-entry ${type}">[${time}] ${msg}</div>`);
+  panel.scrollTop = panel.scrollHeight;
+}
+function updateNodeCount() {
+  document.getElementById("node-count").textContent = `${workflow.nodes.length} 節點 / ${workflow.edges.length} 連線`;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  啟動
+// ═══════════════════════════════════════════════════════════
+buildPalette();
+render();
+updateNodeCount();
+</script>
+</body>
+</html>
