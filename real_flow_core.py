@@ -13,7 +13,7 @@ import os
 import sys
 from enum import Enum
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from arcgis_automation import composition_root, gp_health_check, jobs_store, licensing
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
@@ -21,6 +21,7 @@ from arcgis_automation.errors import (
     AdapterError,
     ArcGISAutomationError,
     GeoprocessingError,
+    ImageReadError,
     LicensingError,
     LLMPlanningError,
     ProjectNotFoundError,
@@ -41,13 +42,7 @@ def _record(collected: list, step: int, exc: Exception) -> None:
     severity = getattr(exc, "severity", "SEV4")
     error_type = getattr(exc, "message_key", type(exc).__name__)
     hint = getattr(exc, "user_hint", "")
-    collected.append({
-        "step": step,
-        "severity": severity,
-        "error_type": error_type,
-        "message": str(exc),
-        "hint": hint,
-    })
+    collected.append({"step": step, "severity": severity, "error_type": error_type, "message": str(exc), "hint": hint})
 
 
 def _error_summary(errors: list) -> str:
@@ -71,12 +66,8 @@ def _error_summary(errors: list) -> str:
 
 
 class FlowOutcome(str, Enum):
-    """run_flow 的三種結果。
-
-    原本回傳 bool，「全部成功」以外的兩種情況（開頭就失敗 vs. 步驟跑完但有幾步
-    失敗）都變成 False，GUI 只能一律顯示「執行失敗」，使用者分不出到底是完全沒
-    跑還是大部分做完了。繼承 str 讓既有的 log/序列化用法不受影響，同時覆寫
-    __bool__ 保留 `if success:` / `0 if success else 1` 這類舊寫法的語意。
+    """run_flow 的三種結果：SUCCESS / PARTIAL（有步驟失敗）/ FAILED（開頭就掛）。
+    繼承 str 讓既有的 log/序列化不受影響；覆寫 __bool__ 讓 `if success:` 仍算 True 只對 SUCCESS。
     """
 
     SUCCESS = "success"
@@ -89,6 +80,20 @@ class FlowOutcome(str, Enum):
 
 # 在 FlowOutcome 定義之後才宣告，避免前向參考錯誤。
 ResultsCallback = Callable[[FlowOutcome, list[dict]], None]
+
+
+def _fail(log: LogFn, results_callback: "ResultsCallback | None", collected: list, msg: str) -> FlowOutcome:
+    """記一筆失敗 log、觸發 callback、回傳 FAILED——收斂 run_flow 前段多處重複的早退樣板。"""
+    log(msg)
+    if results_callback is not None:
+        results_callback(FlowOutcome.FAILED, collected)
+    return FlowOutcome.FAILED
+
+
+def _llm_error_msg(exc: Exception) -> str:
+    """把 LLM 連線/額度/金鑰類錯誤轉成新手看得懂的指引，而不是丟原始 stack trace。"""
+    return (f"[失敗] AI 服務呼叫失敗：{exc}\n  → 請確認 .env 的 LLM_API_KEY 是否正確、"
+            "額度是否用完（HTTP 429 代表額度或頻率限制）、網路能否連到 LLM_BASE_URL。")
 
 
 def load_dotenv(env_path: Path) -> None:
@@ -111,6 +116,27 @@ def executable_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
+def _analyze_with_image_fallback(
+    intake: object, text: str | None, image: str | None, log: LogFn
+) -> dict[str, Any]:
+    """呼叫 analyze_requirement，圖片讀取失敗時優雅降級為純文字分析。"""
+    try:
+        return retry_transient(
+            intake.analyze_requirement,
+            text_input=text,
+            reference_image_path=image,
+            _log_retry_fn=log,
+        )
+    except ImageReadError as exc:
+        log(f"[下降級] 圖片分析跳過（{exc}），改用純文字模式。")
+        return retry_transient(
+            intake.analyze_requirement,
+            text_input=text,
+            reference_image_path=None,
+            _log_retry_fn=log,
+        )
+
+
 def run_flow(
     project_path: str,
     text: str | None,
@@ -127,9 +153,12 @@ def run_flow(
     """
     load_dotenv(executable_dir() / ".env")
 
+    # 結構化錯誤清單：在函式開頭初始化。早期的失敗回傳（授權／環境／健康檢查／
+    # 種子）都會透過 results_callback 讀取它；若在執行步驟那一段才宣告，前面
+    # 任何一步一失敗就會拋 UnboundLocalError（2026-09-21 種子缺失時重現）。
+    collected_errors: list[dict] = []
+
     # ── 步驟 0：授權驗證（PRD 用戶流程第 0 步）──
-    # 不靠環境變數，直接看同目錄下有沒有 license.key——有就驗證，沒有就直接失敗，
-    # 讓客戶明確知道要去找開發者申請，而不是等到後面才莫名其妙卡住。
     # skip_license_check 參數只供測試用，正式入口不傳這參數。
     test_mode = os.environ.get("ARCGIS_TEST_MODE", "").strip() == "1"
     if not skip_license_check and not test_mode:
@@ -137,23 +166,15 @@ def run_flow(
         try:
             key = read_license_key(license_path)
         except licensing.LicenseInvalidError as exc:
-            log(f"[失敗] {exc}")
-            (results_callback(FlowOutcome.FAILED, collected_errors) if results_callback else None)
-            return FlowOutcome.FAILED
+            return _fail(log, results_callback, collected_errors, f"[失敗] {exc}")
         try:
             verify_license(key)
         except MachineIdUnavailableError as exc:
-            log(f"[失敗] {exc}（請向開發者回報此機器的機器碼）")
-            (results_callback(FlowOutcome.FAILED, collected_errors) if results_callback else None)
-            return FlowOutcome.FAILED
+            return _fail(log, results_callback, collected_errors, f"[失敗] {exc}（請向開發者回報此機器的機器碼）")
         except licensing.LicenseInvalidError as exc:
-            log(f"[失敗] {exc}（請向開發者重新申請授權碼）")
-            (results_callback(FlowOutcome.FAILED, collected_errors) if results_callback else None)
-            return FlowOutcome.FAILED
+            return _fail(log, results_callback, collected_errors, f"[失敗] {exc}（請向開發者重新申請授權碼）")
         except SecretUnavailableError as exc:
-            log(f"[失敗] {exc}（部署缺少 license-secret.key，請聯絡開發者確認部署流程）")
-            (results_callback(FlowOutcome.FAILED, collected_errors) if results_callback else None)
-            return FlowOutcome.FAILED
+            return _fail(log, results_callback, collected_errors, f"[失敗] {exc}（部署缺少 license-secret.key，請聯絡開發者確認部署流程）")
         log(f"授權驗證通過：{license_path.name}")
     elif test_mode:
         # 開頭要有 "授權驗證" 這四個字，GUI 才認得出這是第 0 步
@@ -164,9 +185,7 @@ def run_flow(
     try:
         env = composition_root.engine_router.detect_environment()
     except composition_root.engine_router.AdapterNotFoundError as exc:
-        log(f"[失敗] {exc}")
-        (results_callback(FlowOutcome.FAILED, collected_errors) if results_callback else None)
-        return FlowOutcome.FAILED
+        return _fail(log, results_callback, collected_errors, f"[失敗] {exc}")
     log(f"adapter_used={env.adapter_used}, python_exe={Path(env.python_exe).name}")
 
     log("\n=== 1. GP 引擎健康檢查 ===")
@@ -174,36 +193,25 @@ def run_flow(
         try:
             gp_health_check.probe_gp_health(env.python_exe)
         except gp_health_check.GPHealthCheckError as exc:
-            log(f"[失敗] {exc}")
-            (results_callback(FlowOutcome.FAILED, collected_errors) if results_callback else None)
-            return FlowOutcome.FAILED
+            return _fail(log, results_callback, collected_errors, f"[失敗] {exc}")
     else:
         log("Pro adapter：不走 bridge，跳過 GP 健康檢查")
     log("GP 健康檢查通過")
-
-    # jobs.db 若損毀，先嘗試從 .bak 自動還原；備份也壞掉（不可回復）就明確中止，
-    # 不靜默用空白 db 蓋過去讓使用者以為資料還在（PRD 錯誤復原機制）。
     try:
         store = jobs_store.open_or_restore(log=log)
     except jobs_store.JobsStoreCorruptionError as exc:
-        log(f"[失敗] {exc}")
-        (results_callback(FlowOutcome.FAILED, collected_errors) if results_callback else None)
-        return FlowOutcome.FAILED
+        return _fail(log, results_callback, collected_errors, f"[失敗] {exc}")
     try:
         intake = composition_root.build_requirement_intake(store=store, detect_environment=lambda: env)
     except composition_root.LLMConfigMissingError as exc:
-        log(f"[失敗] {exc}（檢查 exe 同目錄下的 .env）")
-        (results_callback(FlowOutcome.FAILED, collected_errors) if results_callback else None)
-        return FlowOutcome.FAILED
+        return _fail(log, results_callback, collected_errors, f"[失敗] {exc}（檢查 exe 同目錄下的 .env）")
     mcp_tools = composition_root.build_mcp_tools(store=store, detect_environment=lambda: env)
 
     log("\n=== 1. LLM 分析需求 ===")
-    spec = retry_transient(
-        intake.analyze_requirement,
-        text_input=text,
-        reference_image_path=image,
-        _log_retry_fn=log,
-    )
+    try:
+        spec = _analyze_with_image_fallback(intake, text, image, log)
+    except LLMPlanningError as exc:
+        return _fail(log, results_callback, collected_errors, _llm_error_msg(exc))
     log(f"spec: {spec}")
 
     log("\n=== 2. 建立 job ===")
@@ -214,33 +222,22 @@ def run_flow(
     try:
         log(str(mcp_tools.read_state(job_id)))
     except MissingSeedProjectError as exc:
-        # 指定的 .mxd 專案檔不存在，而且沒有種子檔案可以自動建立一份。這裡的
-        # 訊息本身就是完整的操作指引（見 arcpy_adapter_utils.py 的
-        # build_missing_seed_message），不能被步驟 5 那種通用的
-        # "[步驟 N 失敗，跳過]" 包裝蓋掉——那個包裝只印一行摘要，這個訊息是
-        # 三行分步驟指引，混在別的 log 裡使用者容易漏看。
-        log(f"[失敗] {exc}")
-        (results_callback(FlowOutcome.FAILED, collected_errors) if results_callback else None)
-        return FlowOutcome.FAILED
+        # 訊息含完整操作指引（見 arcpy_adapter_utils.build_missing_seed_message），
+        # 不能用通用的 "[步驟 N 失敗，跳過]" 包裝蓋掉——那是三行指引，混在 log 裡易漏看。
+        return _fail(log, results_callback, collected_errors, f"[失敗] {exc}")
 
     log("\n=== 4. LLM 依需求規劃操作步驟（plan_operations）===")
-    operations = retry_transient(
-        intake.plan_operations,
-        job_id,
-        spec,
-        _log_retry_fn=log,
-    )
+    try:
+        operations = retry_transient(intake.plan_operations, job_id, spec, _log_retry_fn=log)
+    except LLMPlanningError as exc:
+        return _fail(log, results_callback, collected_errors, _llm_error_msg(exc))
     log(f"規劃出 {len(operations)} 個步驟：{operations}")
 
     log("\n=== 5. 依序執行每個步驟（propose_change → confirm_commit）===")
-    # ⚠️ 已知限制：plan_operations 不知道使用者磁碟上實際有哪些 .lyr/.lyrx 檔案，
-    # 可能規劃出指向不存在檔案的 add_layer 步驟（LLM 幻覺）。單一步驟失敗不該讓
-    # 整條冒煙測試中止看不到後面步驟的結果，這裡印出錯誤、跳過該步驟、繼續跑下一步。
-    #
-    # 同步收集結構化錯誤清單（Incident Response Commander 事後報告模式）：
-    # 每個錯誤記下 step / severity / type / message / hint，流程結束後一次輸出摘要，
-    # 讓 CLI/GUI 能解析並按嚴重性排序優先處理。
-    collected_errors: list[dict] = []
+    # 依序執行每個步驟（propose_change → confirm_commit）。collected_errors 已在
+    # 函式開頭初始化（見上），這裡只標記「有無步驟失敗」；單一步驟失敗不該中止整條
+    # 流程，同步收集結構化錯誤（step/severity/type/message/hint），事後一次輸出
+    # 按 severity 排序的摘要，CLI/GUI 可優先處理嚴重錯誤。
     any_step_failed = False
     for i, change_spec in enumerate(operations, start=1):
         log(f"-- 步驟 {i}/{len(operations)}：{change_spec} --")

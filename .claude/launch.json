@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "workflow-editor",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["workflow_server.py"],
+      "port": 5555
+    }
+  ]
+}

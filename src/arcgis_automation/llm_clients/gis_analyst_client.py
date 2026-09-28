@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib import error, request
 
-from arcgis_automation.errors import LLMPlanningError
+from arcgis_automation.errors import ImageReadError, LLMPlanningError
 
 _GIS_ANALYST_ANALYZE_PROMPT = (
     "你是 GIS Analyst——一位專業的地圖與空間數據操作員。使用者會用文字或一張範例地圖圖片，"
@@ -119,9 +119,14 @@ class GISAnalystClient:
         if text_input is not None:
             content.append({"type": "text", "text": text_input})
         if reference_image_path is not None:
-            content.append(
-                {"type": "image_url", "image_url": {"url": _image_data_url(reference_image_path)}}
-            )
+            try:
+                content.append(
+                    {"type": "image_url", "image_url": {"url": _image_data_url(reference_image_path)}}
+                )
+            except ImageReadError:
+                # 圖片讀取失敗（PermissionError / FileNotFoundError / …）時退回純文字分析，
+                # 讓流程不因此中斷。呼叫端會在 log 看到下降級訊息。
+                pass
         return self.chat_json(_GIS_ANALYST_ANALYZE_PROMPT, content)
 
     def translate_revision(self, instruction: str, current_state: dict[str, Any]) -> dict[str, Any]:
@@ -189,9 +194,12 @@ class GISAnalystClient:
 
 def _image_data_url(image_path: str) -> str:
     path = Path(image_path)
-    mime_type, _ = mimetypes.guess_type(path.name)
-    mime_type = mime_type or "image/png"
-    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    try:
+        mime_type, _ = mimetypes.guess_type(path.name)
+        mime_type = mime_type or "image/png"
+        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    except OSError as exc:  # FileNotFoundError / PermissionError / IsADirectoryError …
+        raise ImageReadError(f"無法讀取參考圖面檔案 {image_path!r}：{exc}") from exc
     return f"data:{mime_type};base64,{encoded}"
 
 

@@ -49,3 +49,7 @@ src/arcgis_automation/adapters/assets/
 # 同上，種子檔案也可能被放在 ARCGIS_BLANK_MXD_SEED 指到的自訂位置——
 # 2026-09-03 實際用法是直接放在專案根目錄，一併排除。
 /blank_seed.mxd
+
+# 每次執行產生的暫時性 log，不進版控
+src/arcgis_automation/logs/
+logs/*.log.*

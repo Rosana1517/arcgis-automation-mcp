@@ -113,7 +113,7 @@ TASKS = [
         "id": "demo",
         "label": "先看範例運作",
         "icon": "▸",
-        "desc": "不需要任何檔案，一键跑一次示範流程讓你熟悉整個作業",
+        "desc": "跑一次範例需求熟悉「輸入→AI 分析→執行」流程（會呼叫 AI 分析、需要地圖種子檔；想完全離線試跑請用上方「工作流」分頁）",
         "needs_project": False,
         "needs_image": False,
         "needs_sources": False,

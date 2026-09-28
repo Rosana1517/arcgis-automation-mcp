@@ -47,7 +47,7 @@ def _apply_export_to_excel(self, df, change_spec):
     try:
         self._arcpy.TableToExcel_conversion(fc, output_path, field_map, out_format)
     except Exception as exc:
-        raise GeoprocessingError("export_to_excel 失敗：%s" % exc) from exc
+        raise GeoprocessingError("export_to_excel 失敗：%s" % exc)
 
     row_count = None
     try:
@@ -88,7 +88,7 @@ def _apply_add_field(self, df, change_spec):
         except Exception as exc:
             raise GeoprocessingError(
                 "add_field 新增欄位 '%s' 失敗：%s" % (name, exc)
-            ) from exc
+            )
         if alias is not None:
             try:
                 self._arcpy.ChangeFieldAlias_management(fc, name, alias)
@@ -161,7 +161,7 @@ def _apply_create_feature_class(self, df, change_spec):
     try:
         self._arcpy.CreateFeatureclass_management(out_workspace, fc_name, geometry_type)
     except Exception as exc:
-        raise GeoprocessingError("create_feature_class 失敗：%s" % exc) from exc
+        raise GeoprocessingError("create_feature_class 失敗：%s" % exc)
 
     for field in fields:
         name = field["name"]
@@ -173,7 +173,7 @@ def _apply_create_feature_class(self, df, change_spec):
         try:
             self._arcpy.AddField_management(output_path, name, ftype)
         except Exception as exc:
-            raise GeoprocessingError("add_field '%s' 失敗：%s" % (name, exc)) from exc
+            raise GeoprocessingError("add_field '%s' 失敗：%s" % (name, exc))
 
     new_layer = self._arcpy.mapping.Layer(output_path)
     self._arcpy.mapping.AddLayer(df, new_layer)
@@ -196,7 +196,7 @@ def _apply_start_editing(self, df, change_spec):
         editor.startEditing(fc, False)
         editor.startOperation()
     except Exception as exc:
-        raise GeoprocessingError("start_editing 失敗：%s" % exc) from exc
+        raise GeoprocessingError("start_editing 失敗：%s" % exc)
 
     return {"summary": "start_editing %s" % layer_name, "unsupported_options": []}
 
@@ -233,7 +233,7 @@ def _apply_add_feature(self, df, change_spec):
             cursor.insertRow(row)
             inserted_count += 1
     except Exception as exc:
-        raise GeoprocessingError("add_feature 失敗：%s" % exc) from exc
+        raise GeoprocessingError("add_feature 失敗：%s" % exc)
     finally:
         if cursor is not None:
             del cursor

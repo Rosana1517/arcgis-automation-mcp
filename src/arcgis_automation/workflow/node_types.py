@@ -208,6 +208,13 @@ NODE_TYPE_INFO: dict[str, dict[str, Any]] = {
         "params_schema": ["workflow_json"],
         "outputs": ["findings", "critical_count", "is_pass"],
     },
+    "test_generation": {
+        "category": "agent",
+        "label": "測試情境生成",
+        "description": "用 QA Testing Engineer 專家人格從工作流產生可執行測試情境與覆蓋缺口",
+        "params_schema": ["workflow_json"],
+        "outputs": ["test_cases", "coverage_gaps", "case_count"],
+    },
     "batch_loop": {
         "category": "utility",
         "label": "批次循環",

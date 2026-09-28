@@ -30,31 +30,36 @@ def demo_project_path() -> str:
 
 
 def validate_inputs(root_gui) -> str | None:
+    selected_tab = getattr(root_gui, "_current_tab", "task")
     project_path = root_gui._project_path_var.get().strip()
     image = root_gui._image_var.get().strip() or None
     output_dir = root_gui._output_var.get().strip() or None
     data_sources = root_gui._data_sources
     text = root_gui._desc_box.get("1.0", "end").strip() or None
-    if not root_gui._selected_task_id:
-        return "請先在上方選擇一個任務。"
-    task = next(t for t in TASKS if t["id"] == root_gui._selected_task_id)
-    if task["needs_project"] and not project_path:
-        return "請填寫「專案地圖檔案」路徑。"
-    if task["needs_project"] and project_path and not project_path.lower().endswith((".mxd", ".aprx")):
-        return f"專案路徑必須是 .mxd 或 .aprx 檔案：{project_path}"
-    if task["needs_image"] and not image:
-        return "此任務需要「參考圖面影像」，請填寫或上傳一張圖片。"
-    if image and not os.path.isfile(image):
-        return f"找不到範例圖面檔案：{image}"
-    if task["needs_sources"] and not data_sources:
-        return "此任務需要至少一個「資料來源檔案」。"
-    for src in data_sources:
-        if not os.path.exists(src):
-            return f"找不到資料來源：{src}"
+    if selected_tab == "task":
+        if not root_gui._selected_task_id:
+            return "請先在上方選擇一個任務。"
+        task = next(t for t in TASKS if t["id"] == root_gui._selected_task_id)
+        if task["needs_project"] and not project_path:
+            return "請填寫「專案地圖檔案」路徑。"
+        if task["needs_project"] and project_path and not project_path.lower().endswith((".mxd", ".aprx")):
+            return f"專案路徑必須是 .mxd 或 .aprx 檔案：{project_path}"
+        if task["needs_image"] and not image:
+            return "此任務需要「參考圖面影像」，請填寫或上傳一張圖片。"
+        if image and not os.path.isfile(image):
+            return f"找不到範例圖面檔案：{image}"
+        if task["needs_sources"] and not data_sources:
+            return "此任務需要至少一個「資料來源檔案」。"
+        for src in data_sources:
+            if not os.path.exists(src):
+                return f"找不到資料來源：{src}"
+        if not text and not data_sources:
+            return "請填寫需求描述，或加入資料來源檔案（至少給一個）。"
+    elif selected_tab == "handbook":
+        if not getattr(root_gui, "_selected_workflow_id", None):
+            return "請先在工作流卡片中選一個工作流。"
     if output_dir and not os.path.isdir(output_dir):
         return f"找不到輸出資料夾：{output_dir}"
-    if not text and not data_sources:
-        return "請填寫需求描述，或加入資料來源檔案（至少給一個）。"
     return None
 
 
@@ -93,6 +98,44 @@ def run_background(project_path: str, text: str | None, image: str | None, log_h
             skip_license_check=False,
             results_callback=_on_results,
         )
+    except Exception as exc:  # noqa: BLE001
+        log_queue.put(("error_line", f"[未預期的錯誤] {exc!r}"))
+    finally:
+        log_queue.put(("line", ""))
+        log_queue.put(("done", outcome))
+
+
+def run_demo_background(project_path: str, text: str | None, image: str | None, log_handler, log_queue) -> None:
+    """離線示範：把 run_flow 的外部依賴（環境偵測 / jobs store / LLM intake / MCP）
+    全換成 mock，真正跑一遍流程碼但不碰 ArcGIS、不呼叫 LLM、不消耗 API token。
+    讓沒有 ArcGIS 或還沒設好金鑰的新手，也能看到「輸入→分析→規劃→執行」每一步。"""
+    from unittest import mock
+    from arcgis_automation import composition_root, jobs_store
+
+    outcome = FlowOutcome.FAILED
+    try:
+        env = mock.Mock()
+        env.adapter_used = "demo_offline"  # 非 legacy → run_flow 跳過 GP bridge 健康檢查
+        env.python_exe = "python"
+        intake = mock.Mock()
+        intake.analyze_requirement.return_value = {"layers_needed": ["demo_layer"], "scale": "1:10000"}
+        intake.start_new_job.return_value = "demo-job"
+        intake.plan_operations.return_value = [{"action": "add_layer", "layer": "demo_layer"}]
+        mcp = mock.Mock()
+        mcp.read_state.return_value = {"layers": [], "supported_actions": ["add_layer"]}
+        mcp.propose_change.return_value = {"change_token": "demo", "preview_path": None, "diff_summary": "demo"}
+        mcp.confirm_commit.return_value = {"success": True, "revision_id": 1}
+
+        def _on_results(result_outcome: FlowOutcome, errors: list[dict]) -> None:
+            log_queue.put(("errors", errors))
+
+        log_handler("（離線示範模式：以下步驟全部使用測試資料，不會操作真實地圖、不消耗 API）")
+        with mock.patch.object(composition_root.engine_router, "detect_environment", return_value=env), \
+                mock.patch.object(jobs_store, "open_or_restore", return_value=mock.Mock()), \
+                mock.patch.object(composition_root, "build_requirement_intake", return_value=intake), \
+                mock.patch.object(composition_root, "build_mcp_tools", return_value=mcp):
+            outcome = run_flow(project_path, text, image, log=log_handler,
+                               skip_license_check=True, results_callback=_on_results)
     except Exception as exc:  # noqa: BLE001
         log_queue.put(("error_line", f"[未預期的錯誤] {exc!r}"))
     finally:
@@ -167,6 +210,9 @@ def _set_running(root_gui, running: bool) -> None:
         root_gui._btn_demo.configure(state=state)
         root_gui._btn_clear.configure(state=state)
     root_gui._status_var.set("執行中…請不要關閉視窗" if running else "就緒 — 可以執行下一個任務")
+    # 執行結束時清掉「測試模式」橫幅，避免離線示範跑完後殘留到下一次真實執行造成誤導。
+    if not running and getattr(root_gui, "_mode_banner", None) is not None:
+        root_gui._mode_banner.configure(text="")
 
 
 def _show_result(root_gui, outcome) -> None:

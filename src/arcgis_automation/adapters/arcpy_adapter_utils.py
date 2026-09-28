@@ -56,7 +56,9 @@ def build_missing_seed_message(seed_path):
         u"自己準備：\n"
         u"  1. 打開 ArcMap（你的授權安裝），File > New，選一個空白範本\n"
         u"  2. File > Save As，另存到上面那個路徑\n"
-        u"（或設定環境變數 %s 指到你放種子檔案的其他位置）"
+        u"（或設定環境變數 %s 指到你放種子檔案的其他位置）\n"
+        u"※ 若你還沒安裝 ArcGIS，可先切到上方「工作流」分頁點「開始執行」，"
+        u"那是測試模式的完整流程示範，不需要 ArcGIS 也不消耗 API。"
         % (seed_path, SEED_MXD_ENV_VAR)
     )
 

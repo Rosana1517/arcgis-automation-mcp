@@ -2112,3 +2112,25 @@ spec 12 明講 `add_feature` 的 `attributes` 是「可選，附帶屬性」（�
 
 **測試統計**：`sh verify.sh` 全綠（718 tests + 3 skipped，706→718，lint/mypy 皆乾淨）。
 
+## 2026-09-21～22：使用者回報「新增功能後很多功能無法使用＋頁面位移」，實測抓到兩個真正的佈局 bug（web 編輯器 + 桌面 GUI）
+
+使用者透過 `啟動 ArcGIS 自動化操控.bat` 開啟桌面 GUI，回報看不懂怎麼用、功能跑不動、畫面跑位。沒有只憑猜測，直接把 web 編輯器跟桌面 GUI 都跑起來實測（用 `mcp__Claude_Browser__*` 開 `workflow_server.py`；桌面 GUI 用 `python real_flow_gui.py` 背景啟動，`PrintWindow` API 截取視窗畫面——`SetForegroundWindow`/`CopyFromScreen` 會被其他視窗 z-order 遮擋混疊，`PrintWindow` 直接讀視窗繪圖緩衝區才是可靠的截圖方式）。
+
+### workflow_editor.html：視窗變窄時按鈕文字換行，把工具列撐高、把畫面往下推
+
+`.toolbar` 的按鈕（「儲存」「載入」等）沒有 `white-space: nowrap`，視窗變窄時按鈕內部文字換行成兩行，工具列高度從一行暴增到三倍高，這就是「頁面位移」的視覺成因。修法：`.toolbar` 加 `flex-wrap: nowrap; overflow-x: auto`，按鈕與標題加 `white-space: nowrap; flex-shrink: 0`——視窗太窄時工具列橫向捲動，不再擠壓變形。
+
+### 桌面 GUI（tkinter）：`_TaskCard` 的 canvas 寬度寫死，任務卡片網格右側內容被裁切、完全看不到也捲不到
+
+**這是「很多功能都無法使用」的直接成因**：`_TaskCard.on_configure()`（`gui_widgets.py`）只在第一次建立卡片時用當下的 `winfo_width()` 把 canvas 寬度寫死，之後每次卡片被 resize（視窗大小改變、grid 欄寬重新分配）只呼叫 `_redraw()` 卻沒有同步更新 canvas 本身的 width。若第一次 `<Configure>` 觸發時 grid 佈局還沒收斂到最終欄寬（tkinter 初始化過程中常見），這個過渡性的錯誤寬度就被永久烙印。實測用 `PrintWindow` 截圖證實：即使在原生 1036×859 視窗下，任務卡片網格第三欄（「修改現有地圖外觀」「調整版面元素位置」「重疊區域分析」等）的標題、描述、按鈕全部被裁在視窗邊界外，且原本的內容區域**只有垂直捲軸、完全沒有水平捲軸**，被裁掉的內容無論如何都看不到、點不到——這解釋了使用者說的「功能無法使用」。
+
+修法（雙管齊下）：
+1. `_TaskCard.on_configure()` 改成每次都比對並同步更新 canvas 寬度（`gui_widgets.py`）。
+2. `_init_container()`（`gui_layout.py`）補上水平 `Scrollbar`（`_scroll_hsb`），當保底——不管底層佈局計算有沒有其他未發現的誤差，使用者都至少能捲動看到所有內容。
+
+新增 `tests/test_gui_widgets_taskcard.py`（2 個，headless Tk root，`gui_widgets.py` 先前零元件層級測試覆蓋）：鎖住「第一次過渡寬度 → resize 後同步更新」跟「寬度沒變不重建 canvas（避免閃爍）」兩種行為。
+
+**測試統計**：`sh verify.sh` 全綠（741 tests + 3 skipped，718→741，lint/mypy 皆乾淨）。
+
+**尚未處理（範圍外，留給下一步）**：這次修復解決了「內容被裁切看不到」這個 Blocker，但沒有從根本上重新設計卡片網格的響應式邏輯（例如依視窗寬度動態調整欄數）；`_build_input_area`/`gui_widgets.py` 裡固定 840px 寬的 `tk.Message` 元件（說明文字、資料來源清單）在視窗被縮到 `minsize(900,700)` 附近時仍有溢出風險，值得之後專門處理。
+

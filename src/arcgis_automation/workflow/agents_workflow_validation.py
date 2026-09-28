@@ -13,32 +13,36 @@ from arcgis_automation.llm_clients.agent_registry import LLMAgent, build_llm_cli
 from arcgis_automation.workflow.models import WorkflowNode, WorkflowEdge
 
 
+# ── 不可信 LLM 輸出之 schema 容錯 ─────────────────────────────────────────────
+
+def _as_list(value: Any) -> list:
+    """LLM 回傳陣列欄位；型別錯誤（字串/字典/null）一律容錯為空。"""
+    return value if isinstance(value, list) else []
+
+def _as_str_list(value: Any) -> list[str]:
+    """LLM 回傳假設清單；僅保留字串項，避免 .get() 崩潰。"""
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
 # ── DAG 結構驗證 ──────────────────────────────────────────────────────────────
 
 def _validate_dag_structure(nodes: list, edges: list) -> list[dict]:
     """檢查 DAG 結構：環路、孤立節點、懸空邊。"""
     findings: list[dict] = []
     node_ids = {n.id for n in nodes}
-    seen_targets = set()
-    seen_sources = set()
+    seen_targets: set = set()
+    seen_sources: set = set()
 
     for edge in edges:
-        if edge.source not in node_ids:
-            findings.append({
-                "severity": "blocker",
-                "category": "structure",
-                "node_id": None,
-                "message": f"懸空邊：source='{edge.source}' 不存在於節點列表中",
-                "suggestion": "移除該邊或補上對應節點",
-            })
-        if edge.target not in node_ids:
-            findings.append({
-                "severity": "blocker",
-                "category": "structure",
-                "node_id": None,
-                "message": f"懸空邊：target='{edge.target}' 不存在於節點列表中",
-                "suggestion": "移除該邊或補上對應節點",
-            })
+        for role, val in (("source", edge.source), ("target", edge.target)):
+            if val not in node_ids:
+                findings.append({
+                    "severity": "blocker",
+                    "category": "structure",
+                    "node_id": None,
+                    "message": f"懸空邊：{role}='{val}' 不存在於節點列表中",
+                    "suggestion": "移除該邊或補上對應節點",
+                })
         seen_sources.add(edge.source)
         seen_targets.add(edge.target)
 
@@ -267,14 +271,9 @@ def exec_workflow_validation(
     )
     if not llm_result.get("success", True) and "error" in llm_result:
         return llm_result
-    llm_findings: list[dict] = []
-    llm_assumptions: list[str] = []
-    if llm_result:
-        llm_findings = llm_result.get("findings", [])
-        llm_assumptions = llm_result.get("assumptions", [])
-        llm_summary = llm_result.get("summary", "")
-    else:
-        llm_summary = ""
+    llm_findings = _as_list(llm_result.get("findings", []))
+    llm_assumptions = _as_str_list(llm_result.get("assumptions", []))
+    llm_summary = llm_result.get("summary", "") if isinstance(llm_result.get("summary", ""), str) else ""
 
     # 合併規則與 LLM 結果，按 severity 排序
     all_findings = rule_findings + llm_findings

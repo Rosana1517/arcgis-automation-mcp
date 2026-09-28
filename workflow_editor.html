@@ -9,9 +9,14 @@
 body { font-family: "Microsoft JhengHei", "Segoe UI", sans-serif; background: #1a1a2e; color: #e0e0e0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
 
 /* ── 頂部工具列 ── */
-.toolbar { background: #16213e; padding: 8px 16px; display: flex; gap: 10px; align-items: center; border-bottom: 1px solid #0f3460; flex-shrink: 0; }
-.toolbar h1 { font-size: 16px; color: #e94560; margin-right: 20px; }
-.btn { padding: 6px 14px; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; font-family: inherit; transition: background 0.2s; }
+/* 2026-09-21 code review 抓到：視窗變窄時按鈕文字（「儲存」「載入」等）會
+   在按鈕內部換行，把 toolbar 高度從一行撐到三倍高，將下面整個畫布/側欄
+   往下推——這是使用者回報「頁面位移」的直接成因。flex-wrap: nowrap +
+   overflow-x: auto 讓工具列在太窄時橫向捲動而不是擠壓變形；white-space:
+   nowrap 防止按鈕/標題文字換行。 */
+.toolbar { background: #16213e; padding: 8px 16px; display: flex; flex-wrap: nowrap; gap: 10px; align-items: center; border-bottom: 1px solid #0f3460; flex-shrink: 0; overflow-x: auto; }
+.toolbar h1 { font-size: 16px; color: #e94560; margin-right: 20px; white-space: nowrap; flex-shrink: 0; }
+.btn { padding: 6px 14px; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; font-family: inherit; transition: background 0.2s; white-space: nowrap; flex-shrink: 0; }
 .btn-primary { background: #e94560; color: #fff; }
 .btn-primary:hover { background: #c73652; }
 .btn-secondary { background: #0f3460; color: #e0e0e0; }

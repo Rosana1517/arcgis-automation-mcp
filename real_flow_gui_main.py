@@ -15,13 +15,16 @@ from gui_handlers import (
     poll_log_queue,
     reset_progress,
     run_background,
+    run_demo_background,
     validate_inputs,
 )
 from gui_layout import attach_layout_methods
+from gui_theme import BG as _BG, LIGHT as _LIT, SURFACE as _SURFACE
 from gui_widgets import _StructuredLog, refresh_sources_display
 from arcgis_automation.gui_presets import HELP_TEXTS, STEP_MARKERS, TASK_FIELDS, TASKS
 from arcgis_automation.llm_clients.agent_registry import LLMAgent
 from arcgis_automation.structured_logger import StructuredLogger
+from gui_workflow import attach_workflow_methods
 
 
 class SmokeTestGUI:
@@ -36,21 +39,27 @@ class SmokeTestGUI:
         self._last_example_text = ""
 
         root.title("ArcGIS 自動化助手")
-        root.geometry("1020x720")
-        root.minsize(900, 600)
-        root.configure(bg="#f5efe6")
+        root.geometry("1020x820")
+        root.minsize(900, 700)
+        root.configure(bg=_BG)
 
         self._btn_run = self._btn_demo = self._btn_clear = None
         self._agent_var = tk.StringVar(value=LLMAgent.OPENAI_COMPATIBLE.value)
         self._output_var = tk.StringVar()
+        self._wf_running = False
+        self._current_tab = "task"  # 預設在自然語言 Tab，與 _build_task_selector() 配合
 
         attach_layout_methods(SmokeTestGUI)
+        attach_workflow_methods(SmokeTestGUI)
         self._init_container()
         self._build_header()
+        self._build_tab_bar()
         self._build_task_selector()
         self._build_agent_selector()
         self._build_input_area()
         self._build_log_area()
+        self._build_handbook_tab()
+        self._build_custom_tab()
         # 狀態列與操作列都釘在視窗底部（不隨表單捲動），順序決定上下疊放：
         # 先 pack 的在最底下，所以狀態列要排在操作列之前。
         self._build_status_bar()
@@ -84,8 +93,14 @@ class SmokeTestGUI:
         self._desc_box.focus_set()
         if hasattr(self, "_status_var"):
             self._status_var.set(f"已選擇：{task['label']} — 可在下方修改需求後執行")
-        fields = TASK_FIELDS.get(task_id, [])
-        hints = [HELP_TEXTS.get(f, "") for f in fields]
+        # 根據任務的 needs_image 重新構築輸入區（影像欄位顯示/隱藏）
+        self._rebuild_input_area()
+        # 更新需求描述欄位的提示摘要
+        visible_fields = ["project"]
+        if task.get("needs_image"):
+            visible_fields.append("image")
+        visible_fields += ["output", "description"]
+        hints = [HELP_TEXTS.get(f, "") for f in visible_fields]
         self._help_detail = "\n\n".join(hints)
         summary = "；".join(h.split("\n", 1)[0] for h in hints if h)
         self._help_var.set(summary)
@@ -102,9 +117,53 @@ class SmokeTestGUI:
             "你在「需求描述」裡輸入的內容會被 %s 的範例文字取代，確定要換嗎？"
             % task["label"])
 
-    def _show_help(self) -> None:
-        if getattr(self, "_help_detail", ""):
-            messagebox.showinfo("目前任務的完整提示", self._help_detail)
+    def _build_tab_bar(self) -> None:
+        """在標題與內容區之間插入工作模式切換列（Neumorphism 圓角 tab）。"""
+        from gui_theme import ACCENT as _ACC, MUTED as _MUT, SHADOW_DARK as _S_DK, SHADOW_LIGHT as _S_LT
+        from gui_widgets import _neu_card as _draw_neu
+        tab_bar = tk.Frame(self._root, bg=_BG, height=36)
+        tab_bar.pack(fill="x", before=self._scroll_canvas)
+        tab_bar.pack_propagate(False)
+        tk.Label(tab_bar, text="\u2699  工作模式：",
+                 font=("Georgia", 9), fg=_MUT, bg=_BG
+                 ).pack(side="left", padx=(16, 4), pady=8)
+        self._tab_items = [("task", "自然語言"), ("handbook", "手冊工作流"), ("custom", "新增工作流")]
+        self._tab_btns: list[dict] = []
+        self._tab_bar = tab_bar
+        cv = tk.Canvas(tab_bar, bg=_BG, height=36, highlightthickness=0, bd=0)
+        cv.pack(side="left", pady=4)
+        self._tab_canvas = cv
+        cv.bind("<Button-1>", self._on_tab_click)
+        self._redraw_tabs()
+
+    def _redraw_tabs(self) -> None:
+        """依 _current_tab 重繪 Canvas 上的 Neumorphism 圓角 tab。"""
+        from gui_theme import ACCENT as _ACC, MUTED as _MUT, FG as _FG, SHADOW_DARK as _S_DK, SHADOW_LIGHT as _S_LT
+        from gui_widgets import _neu_card as _draw_neu
+        cv = getattr(self, "_tab_canvas", None)
+        if cv is None:
+            return
+        cv.delete("all")
+        x = 8
+        for name, label in getattr(self, "_tab_items", []):
+            w = 26 + 13 * len(label)
+            selected = getattr(self, "_current_tab", "task") == name
+            _draw_neu(cv, x, 6, w, 24, r=8, selected=selected)
+            fg = _ACC if selected else _MUT
+            cv.create_text(x + w / 2, 18, text=label,
+                           font=("Microsoft JhengHei", 9, "bold" if selected else "normal"),
+                           fill=fg)
+            self._tab_btns.append({"name": name, "label": label,
+                                   "_tab": name, "rect": (x, 6, x + w, 30)})
+            x += w + 8
+        cv.configure(width=x + 8)
+
+    def _on_tab_click(self, event) -> None:
+        for b in getattr(self, "_tab_btns", []):
+            x1, y1, x2, y2 = b["rect"]
+            if x1 <= event.x <= x2 and y1 <= event.y <= y2:
+                self._switch_tab(b["name"])
+                break
 
     def _on_run_clicked(self) -> None:
         error = validate_inputs(self)
@@ -127,9 +186,14 @@ class SmokeTestGUI:
         self._image_var.set(task["example_image"])
         self._data_sources.clear()
         refresh_sources_display(self._sources_var, self._data_sources)
-        self._start_run(project_path, task["example_text"], task["example_image"])
+        # 離線示範：不碰 ArcGIS、不呼叫 LLM、不消耗 API，讓新手先看流程怎麼跑。
+        if getattr(self, "_mode_banner", None) is not None:
+            self._mode_banner.configure(text="\U0001f6e8️  離線示範模式 — 不需 ArcGIS、不消耗 API Token")
+        self._start_run(project_path, task["example_text"], task["example_image"],
+                        background_fn=run_demo_background)
 
-    def _start_run(self, project_path: str, text: str | None, image: str | None) -> None:
+    def _start_run(self, project_path: str, text: str | None, image: str | None,
+                   background_fn=run_background) -> None:
         reset_progress(self)
         self._running = True
         _set_running(self, True)
@@ -137,7 +201,7 @@ class SmokeTestGUI:
         self._log_box.delete("1.0", "end")
         self._log_box.configure(state="disabled")
         self._worker = threading.Thread(
-            target=run_background,
+            target=background_fn,
             args=(project_path, text, image, self._log_handler, self._log_queue),
             daemon=True)
         self._worker.start()
@@ -155,7 +219,6 @@ class SmokeTestGUI:
         for card in self._cards:
             card.set_selected(False)
         self._help_var.set("")
-        self._help_detail = ""
         self._agent_var.set(LLMAgent.OPENAI_COMPATIBLE.value)
         reset_progress(self)
         self._status_var.set("已清除 — 請重新選擇任務")

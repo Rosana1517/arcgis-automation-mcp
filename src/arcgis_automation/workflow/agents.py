@@ -28,6 +28,14 @@ from arcgis_automation.llm_clients.agent_registry import LLMAgent, build_llm_cli
 ExecuteFn = Callable[[dict[str, Any], Any, str], dict[str, Any]]
 
 
+def _safe_dict_list(value: Any) -> list:
+    """LLM 回傳的 issues/findings 欄位；若型別錯誤（字串/字典/null）容錯為空列表，
+    避免對非字典項呼叫 .get() 而崩潰。LLM 輸出是不可信輸入。"""
+    if not isinstance(value, list):
+        return []
+    return [i for i in value if isinstance(i, dict)]
+
+
 # ── 通用 LLM 呼叫包裝 ─────────────────────────────────────────────────────────
 
 def _call_llm(
@@ -98,7 +106,7 @@ def exec_code_review(
     if not result.get("success", True) and "error" in result:
         return result
 
-    issues = result.get("issues", [])
+    issues = _safe_dict_list(result.get("issues", []))
     blocker_count = sum(1 for i in issues if i.get("severity") == "blocker")
     return {
         "success": True,
@@ -154,7 +162,7 @@ def exec_security_audit(
     if not result.get("success", True) and "error" in result:
         return result
 
-    findings = result.get("findings", [])
+    findings = _safe_dict_list(result.get("findings", []))
     critical_count = sum(1 for f in findings if f.get("severity") == "critical")
     high_count = sum(1 for f in findings if f.get("severity") == "high")
     return {
@@ -213,7 +221,7 @@ def exec_data_quality_check(
     if not result.get("success", True) and "error" in result:
         return result
 
-    issues = result.get("issues", [])
+    issues = _safe_dict_list(result.get("issues", []))
     blocker_count = sum(1 for i in issues if i.get("severity") == "blocker")
     return {
         "success": True,
@@ -229,13 +237,20 @@ from arcgis_automation.workflow.agents_workflow_validation import (  # noqa: E40
 )
 
 
+# ── QA Testing Engineer 節點（委託至子模組，agency-agents testing/ 角色） ───────
+from arcgis_automation.workflow.agents_test_generation import (  # noqa: E402
+    exec_test_generation,
+)
+
 AGENT_EXECUTORS: dict[str, ExecuteFn] = {
     "code_review": exec_code_review,
     "security_audit": exec_security_audit,
     "data_quality_check": exec_data_quality_check,
     "workflow_validation": exec_workflow_validation,
+    "test_generation": exec_test_generation,
 }
 
 
 def get_agent_executor(node_type: str) -> ExecuteFn | None:
+    """依 node type 回傳對應的執行器；不存在時回傳 None（由 executor 層判定 unknown）。"""
     return AGENT_EXECUTORS.get(node_type)

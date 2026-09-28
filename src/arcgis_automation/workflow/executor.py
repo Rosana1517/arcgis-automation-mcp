@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import json
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -21,6 +22,27 @@ from arcgis_automation.workflow.nodes import get_executor
 
 StepResult = dict[str, Any]
 ProgressCallback = Callable[[int, int, str, StepResult], None]
+
+
+# agency-agents 專家節點：執行時讀取上游傳入的「被驗證工作流」(workflow_json)。
+# Preset 裡它們 params 的 workflow_json 刻意留空、由執行器餵入整份 DAG 快照，
+# 避免 agent 節點因 workflow_json 為空而誤報「讀取被驗證工作流失敗」。
+_AGENT_NODE_TYPES = {
+    "code_review", "security_audit", "data_quality_check",
+    "workflow_validation", "test_generation",
+}
+
+
+def _agent_spec(node: Any, workflow_payload: dict[str, Any]) -> dict[str, Any]:
+    """Agent 節點執行參數：注入 workflow_payload 作被驗證的 DAG 快照。
+
+    workflow_payload 為已 to_dict() 過的 {"nodes": [...], "edges": [...]}。
+    其他參數原樣帶入（node.params）。
+    """
+    spec = dict(node.params or {})
+    if getattr(node, "type", None) in _AGENT_NODE_TYPES:
+        spec["workflow_json"] = json.dumps(workflow_payload, ensure_ascii=False)
+    return spec
 
 
 @dataclass
@@ -136,7 +158,9 @@ def execute_workflow(
 
         label = node.label or node.type
         try:
-            result = executor(node.params, mcp_tools, project_path)
+            wf_payload = {"nodes": [n.to_dict() for n in workflow.nodes],
+                          "edges": [e.to_dict() for e in workflow.edges]}
+            result = executor(_agent_spec(node, wf_payload), mcp_tools, project_path)
             ok = result.get("success", False)
             if ok:
                 success_count += 1

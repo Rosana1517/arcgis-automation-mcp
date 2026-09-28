@@ -247,6 +247,9 @@ def _workflow_validated_export() -> Workflow:
         WorkflowNode(id="n_validate", type="workflow_validation", label="結構驗證",
                      params={"workflow_json": ""},
                      position=NodePosition(x=850, y=200)),
+        WorkflowNode(id="n_testgen", type="test_generation", label="測試情境生成",
+                     params={"workflow_json": ""},
+                     position=NodePosition(x=1050, y=200)),
         WorkflowNode(id="n_export", type="export_layout", label="匯出 PDF",
                      params={"output_path": "C:\\output\\validated_map.pdf"},
                      position=NodePosition(x=450, y=350)),
@@ -257,10 +260,11 @@ def _workflow_validated_export() -> Workflow:
         WorkflowEdge(id="e3", source="n_review", target="n_security"),
         WorkflowEdge(id="e4", source="n_security", target="n_quality"),
         WorkflowEdge(id="e5", source="n_quality", target="n_validate"),
-        WorkflowEdge(id="e6", source="n_validate", target="n_export"),
+        WorkflowEdge(id="e6", source="n_validate", target="n_testgen"),
+        WorkflowEdge(id="e7", source="n_testgen", target="n_export"),
     ]
     return Workflow(id="validated_export", name="完整驗證匯出流程",
-                    description="AI 規劃 → 緩衝區分析 → 程式碼審閱 → 安全審視 → 資料品質檢查 → 結構驗證 → 匯出 PDF",
+                    description="AI 規劃 → 緩衝區分析 → 程式碼審閱 → 安全審視 → 資料品質檢查 → 結構驗證 → 測試生成 → 匯出 PDF",
                     nodes=nodes, edges=edges, version=1)
 
 

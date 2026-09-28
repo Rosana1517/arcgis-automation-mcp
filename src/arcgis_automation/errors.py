@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """本專案的錯誤類別層次。
 
 基底 ArcGISAutomationError 讓 all-catch 在 real_flow_core.py 裡都能區分是哪一
@@ -28,9 +29,13 @@ GeoprocessingError 的生產路徑已由 legacy_bridge_worker.py 接上：worker
 檢測 arcpy.ExecuteError 並回傳 error_type="GeoprocessingError"，bridge 端
 透過 KNOWN_ERRORS 映射成 SEV2，run_flow 的 except 分支可正確印出 user_hint。
 """
-from __future__ import annotations
+import sys
 
-import builtins
+if sys.version_info[0] >= 3:
+    import builtins
+    _FILE_NOT_FOUND = builtins.FileNotFoundError
+else:
+    _FILE_NOT_FOUND = IOError  # Python 2 無 FileNotFoundError，用其父類 IOError 代替
 
 _SEV1 = "SEV1"
 _SEV2 = "SEV2"
@@ -41,75 +46,87 @@ _SEV4 = "SEV4"
 class ArcGISAutomationError(Exception):
     """所有本專案自訂錯誤的基底類別。"""
 
-    def __init__(self, message: str = "") -> None:
+    def __init__(self, message=""):
         self.message_key = self.__class__.__name__
         self.severity = self._severity()
         self.user_hint = self._user_hint()
-        super().__init__(message)
+        super(ArcGISAutomationError, self).__init__(message)
 
-    def _severity(self) -> str:
+    def _severity(self):
         return _SEV4
 
-    def _user_hint(self) -> str:
+    def _user_hint(self):
         return ""
 
 
-class ProjectNotFoundError(ArcGISAutomationError, builtins.FileNotFoundError):
-    """專案檔案或資料來源不存在。
-
-    刻意雙重繼承內建 FileNotFoundError（OSError 子類）而不是直接叫這個名字：
-    adapter 層 raise 這個類別時，既有的 `pytest.raises(IOError)` /
-    `pytest.raises(FileNotFoundError)` 契約測試不會被打破（isinstance 關係涵蓋
-    兩者），同時 real_flow_core.py 的 `except ProjectNotFoundError` 也能正確
-    分派 severity/user_hint，且不會跟內建 `FileNotFoundError` 同名造成任何在
-    這個模組命名空間下裸寫 `except FileNotFoundError` 的人搞混兩種例外。
-    """
-
-    def _severity(self) -> str:
-        return _SEV4
-
-    def _user_hint(self) -> str:
-        return "請確認 .mxd / .aprx 路徑正確，或檢查 ARCGIS_BLANK_MXD_SEED / ARCGIS_BLANK_APRX_SEED 環境變數指向的種子檔案。"
+_ProjectNotFoundErrorBases = (ArcGISAutomationError, _FILE_NOT_FOUND)
+ProjectNotFoundError = type('ProjectNotFoundError', _ProjectNotFoundErrorBases, {
+    '__doc__': (
+        "專案檔案或資料來源不存在。\n\n"
+        "刻意雙重繼承內建 FileNotFoundError（OSError 子類）而不是直接叫這個名字："
+        "adapter 層 raise 這個類別時，既有的 `pytest.raises(IOError)` /\n"
+        "`pytest.raises(FileNotFoundError)` 契約測試不會被打破（isinstance 關係涵蓋\n"
+        "兩者），同時 real_flow_core.py 的 `except ProjectNotFoundError` 也能正確\n"
+        "分派 severity/user_hint，且不會跟內建 `FileNotFoundError` 同名造成任何在\n"
+        "這個模組命名空間下裸寫 `except FileNotFoundError` 的人搞混兩種例外。"
+    ),
+    '_severity': lambda self: _SEV4,
+    '_user_hint': lambda self: (
+        "請確認 .mxd / .aprx 路徑正確，或檢查 ARCGIS_BLANK_MXD_SEED / "
+        "ARCGIS_BLANK_APRX_SEED 環境變數指向的種子檔案。"
+    ),
+})
+del _ProjectNotFoundErrorBases
 
 
 class LicensingError(ArcGISAutomationError):
     """授權不足或找不到 license file。"""
 
-    def _severity(self) -> str:
+    def _severity(self):
         return _SEV1
 
-    def _user_hint(self) -> str:
+    def _user_hint(self):
         return "請向開發者申請授權碼並放在與 exe 同目錄，或聯絡 IT 確認 ArcGIS 授權。"
 
 
 class GeoprocessingError(ArcGISAutomationError):
     """arcpy GP 工具執行失敗（ERROR 000xxx）。"""
 
-    def _severity(self) -> str:
+    def _severity(self):
         return _SEV2
 
-    def _user_hint(self) -> str:
+    def _user_hint(self):
         return " arcpy 工具回報執行錯誤，請檢查輸入參數（如座標系統、資料集路徑）是否正確。"
 
 
 class LLMPlanningError(ArcGISAutomationError):
     """LLM 規劃失敗（API 錯誤或回應格式錯誤）。"""
 
-    def _severity(self) -> str:
+    def _severity(self):
         return _SEV3
 
-    def _user_hint(self) -> str:
+    def _user_hint(self):
         return "LLM API 回應異常，請檢查 .env 中的 LLM_BASE_URL / LLM_API_KEY，或稍後重試。"
 
 
 class AdapterError(ArcGISAutomationError):
     """Adapter 內部錯誤（arcpy.mapping / arcpy.mp 層級）。"""
 
-    def _severity(self) -> str:
+    def _severity(self):
         return _SEV3
 
-    def _user_hint(self) -> str:
+    def _user_hint(self):
         return "arcpy adapter 回報錯誤，請確認 ArcMap / ArcGIS Pro 安裝正常且版本相容。"
+
+
+class ImageReadError(ArcGISAutomationError):
+    """參考圖面影像檔案無法讀取（不存在、被佔用、無權限）。"""
+
+    def _severity(self):
+        return _SEV4
+
+    def _user_hint(self):
+        return "參考圖面檔案無法讀取，請確認檔案存在且未被其他程式鎖定，或改用手動上傳圖片。"
 
 
 def retry_transient(callable_fn, *args, **kwargs):
@@ -124,14 +141,14 @@ def retry_transient(callable_fn, *args, **kwargs):
     delay = 1.0
     last_exc = None
     # 取出內部參數，避免傳給 callable_fn
-    log_retry = kwargs.pop("_log_retry_fn", print)
+    log_retry = kwargs.pop("_log_retry_fn", None) or (lambda *a, **kw: None)
     for attempt in range(1, max_attempts + 1):
         try:
             return callable_fn(*args, **kwargs)
         except LLMPlanningError as exc:
             last_exc = exc
             if attempt < max_attempts:
-                log_retry(f"[重試 {attempt}/{max_attempts}] {exc}（{delay:.0f}s 後重試）")
+                log_retry("[重試 {0}/{1}] {2}（{3:.0f}s 後重試）".format(attempt, max_attempts, exc, delay))
                 sleep(delay)
                 delay *= 2
     raise last_exc  # noqa: WAE002
