@@ -221,6 +221,15 @@ def _show_result(root_gui, outcome) -> None:
     """
     from tkinter import messagebox
 
+    # 離線示範成功：給專屬訊息，不要沿用「請開啟你的地圖檔案查看結果」——示範
+    # 用的是測試資料的假路徑，根本沒有檔案可開（2026-09-28 走查發現的誤導）。
+    if getattr(root_gui, "_is_demo_run", False) and str(getattr(outcome, "value", outcome)) == "success":
+        root_gui._pending_errors = None
+        messagebox.showinfo(
+            "離線示範完成！",
+            "這是用測試資料跑的流程演示，沒有真實檔案產出（不需 ArcGIS、不消耗 API）。\n"
+            "要實際操作你的地圖，請切到「自然語言」分頁，填入專案與需求後再執行。")
+        return
     msg = RESULT_MESSAGES.get(str(getattr(outcome, "value", outcome)),
                               RESULT_MESSAGES["failed"])
     body = msg["body"]

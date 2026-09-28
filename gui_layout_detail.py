@@ -30,6 +30,7 @@ from gui_theme import (  # noqa: E402
 def _build_agent_selector(self) -> None:  # noqa: D401
     f = tk.Frame(self._container, bg=_BG)
     f.pack(fill="x", padx=16, pady=(10, 4))
+    self._agent_frame = f  # 供 _switch_tab 控制顯示：AI 人格只在自然語言分頁出現
     tk.Label(f, text="02  選擇 AI 人格",
              font=("Georgia", 10, "bold"), fg=_ACC, bg=_BG, anchor="w").pack(anchor="w")
     tk.Label(f, text="不同人格有不同的專業領域與檢查紀律，可依據任務需求切換。",
@@ -84,7 +85,14 @@ def _build_task_selector(self) -> None:  # noqa: D401
 def _build_input_area(self, selected_task: Optional[Dict] = None) -> None:  # noqa: D401
     from arcgis_automation.gui_presets import HELP_TEXTS
     outer = tk.Frame(self._container, bg=_BG)
-    outer.pack(fill="x", padx=16, pady=(6, 0))
+    # 輸入區必須排在「04 執行狀態」log 之前——_rebuild_input_area 每次 destroy+重建
+    # 會把新 frame pack 到最後（log 之後），造成 04 log 顯示在 03 輸入上方（順序顛倒，
+    # 2026-09-28 走查發現）。log 已建且已 pack 時，明確插到它前面。
+    log_frame = getattr(self, "_log_frame", None)
+    if log_frame is not None and log_frame.winfo_manager() == "pack":
+        outer.pack(fill="x", padx=16, pady=(6, 0), before=log_frame)
+    else:
+        outer.pack(fill="x", padx=16, pady=(6, 0))
     self._input_area_frame = outer
 
     self._project_path_var = tk.StringVar()
@@ -130,7 +138,7 @@ def _build_input_area(self, selected_task: Optional[Dict] = None) -> None:  # no
     tk.Canvas(outer, height=1, bg=_S_DK,
               highlightthickness=0, bd=0).pack(fill="x", pady=(10, 6))
 
-    tk.Label(outer, text="02  告訴 AI 你想完成什麼",
+    tk.Label(outer, text="03  告訴 AI 你想完成什麼",
              font=("Georgia", 10, "bold"), fg=_ACC, bg=_BG,
              anchor="w").pack(fill="x", pady=(0, 2))
     tk.Label(outer, text="使用白話描述即可；你也可以直接修改下方自動帶入的範例。",
@@ -217,6 +225,7 @@ def _build_buttons(self) -> None:  # noqa: D401
 def _build_log_area(self) -> None:  # noqa: D401
     tf = tk.Frame(self._container, bg=_BG)
     tf.pack(fill="x", padx=16, pady=(8, 0))
+    self._log_frame = tf  # 供 _switch_tab 控制顯示與排序（執行狀態排在各分頁內容之後）
     tk.Label(tf, text="04  執行狀態",
              font=("Georgia", 10, "bold"), fg=_ACC, bg=_BG,
              anchor="w").pack(fill="x")

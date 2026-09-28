@@ -18,6 +18,7 @@ from gui_workflow_tabs import (
     select_workflow,
     build_handbook_tab,
 )
+from arcgis_automation.gui_presets import TASKS
 
 
 def attach_workflow_methods(cls) -> None:
@@ -41,25 +42,37 @@ def attach_workflow_methods(cls) -> None:
 
 def _switch_tab(self, tab_name: str) -> None:  # noqa: D401
     self._current_tab = tab_name  # type: ignore[attr-defined]
-    for attr in ("_task_frame", "_handbook_tab", "_custom_tab"):
+    # 先全部收起，再依分頁按正確順序重排——舊版只選擇性 forget，切走再切回
+    # 自然語言分頁時，AI 人格／執行狀態會跑到卡片上方（2026-09-28 走查發現的
+    # 資訊架構錯亂）。統一收起再排能保證順序一致，也讓 AI 人格只在自然語言
+    # 分頁出現、執行狀態排在各分頁內容之後。
+    for attr in ("_task_frame", "_agent_frame", "_input_area_frame",
+                 "_log_frame", "_handbook_tab", "_custom_tab"):
         frame = getattr(self, attr, None)
         if frame is not None:
             frame.pack_forget()
-    if hasattr(self, "_input_area_frame") and self._input_area_frame is not None:
-        self._input_area_frame.pack_forget()
     if tab_name == "task":
-        saved_task_id = getattr(self, "_selected_task_id", None)
+        # 順序：01 工作模式 → 02 AI 人格 → 03 需求輸入 → 04 執行狀態。
+        # 先放 log，_select_task 重建輸入區時會用 before= 插到 log 之前，確保順序正確。
         self._build_task_selector()
-        if saved_task_id:
-            self._select_task(saved_task_id)
+        if getattr(self, "_agent_frame", None) is not None:
+            self._agent_frame.pack(fill="x", padx=16, pady=(10, 4))
+        if getattr(self, "_log_frame", None) is not None:
+            self._log_frame.pack(fill="x", padx=16, pady=(8, 0))
+        self._select_task(getattr(self, "_selected_task_id", None) or TASKS[0]["id"])
     elif tab_name == "handbook":
-        tab = self._handbook_tab  # type: ignore[attr-defined]
-        if tab is not None:
-            tab.pack(fill="both", expand=True)
+        self._handbook_tab.pack(fill="both", expand=True)  # type: ignore[attr-defined]
+        if getattr(self, "_log_frame", None) is not None:
+            self._log_frame.pack(fill="x", padx=16, pady=(8, 0))
     elif tab_name == "custom":
-        tab = self._custom_tab  # type: ignore[attr-defined]
-        if tab is not None:
-            tab.pack(fill="both", expand=True)
+        self._custom_tab.pack(fill="both", expand=True)  # type: ignore[attr-defined]
+    # 切換分頁一律捲回頂端——否則沿用上一個分頁（或剛跑完的 demo）的捲動位置，
+    # 內容較短的分頁會停在空白處（2026-09-28 走查發現切到手冊分頁一片空白）。
+    try:
+        self._root.update_idletasks()
+        self._scroll_canvas.yview_moveto(0.0)
+    except Exception:  # noqa: BLE001
+        pass
     self._redraw_tabs()
 
 

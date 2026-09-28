@@ -35,6 +35,8 @@ class SmokeTestGUI:
         self._data_sources: list[str] = []
         self._selected_task_id: str | None = None
         self._running = False
+        self._ui_ready = False   # __init__ 期間不自動捲動（首屏要先看到任務卡）
+        self._is_demo_run = False
         # 記住最後一次自動帶入的範例文字，用來分辨「使用者沒動過」跟「自己打的」。
         self._last_example_text = ""
 
@@ -79,6 +81,19 @@ class SmokeTestGUI:
         # ⚠️ 不要改成 root.geometry(winfo_width()x...)：mainloop 之前 winfo_width()
         # 回傳 1，那樣寫等於把視窗縮成 minsize，實測會變 900x600 而非 1020x720。
         self._root.update_idletasks()
+        self._ui_ready = True  # 之後使用者主動選任務／執行時才啟用自動捲動
+
+    def _scroll_to(self, widget) -> None:
+        """把捲動區捲到指定元件頂端，讓它進入可視範圍（選完任務露出輸入欄、
+        開始執行露出執行狀態 log）。捲動只是輔助，失敗不中斷主流程。"""
+        try:
+            self._root.update_idletasks()
+            total = self._container.winfo_height()
+            y = widget.winfo_y()
+            if total > 1:
+                self._scroll_canvas.yview_moveto(max(0.0, (y - 12) / total))
+        except Exception:  # noqa: BLE001
+            pass
 
     def _select_task(self, task_id: str) -> None:
         task = next(t for t in TASKS if t["id"] == task_id)
@@ -104,6 +119,10 @@ class SmokeTestGUI:
         self._help_detail = "\n\n".join(hints)
         summary = "；".join(h.split("\n", 1)[0] for h in hints if h)
         self._help_var.set(summary)
+        # 使用者主動選任務後，自動捲到輸入區——否則輸入欄被 12 張卡片壓在下方、
+        # 新手看不到會卡在「選了任務然後呢」（2026-09-28 走查發現的致命傷）。
+        if getattr(self, "_ui_ready", False) and self._current_tab == "task":
+            self._scroll_to(self._input_area_frame)
 
     def _may_replace_description(self, task: dict) -> bool:
         """切換任務會覆蓋需求描述框；若裡面是使用者自己打的內容，先問過再蓋。"""
@@ -170,6 +189,7 @@ class SmokeTestGUI:
         if error is not None:
             messagebox.showwarning("請先完成設定", error)
             return
+        self._is_demo_run = False
         os.environ["LLM_AGENT"] = self._agent_var.get()
         project_path, text, image = build_pre_run_text(self)
         self._start_run(project_path, text, image)
@@ -178,6 +198,7 @@ class SmokeTestGUI:
         task = next(t for t in TASKS if t["id"] == "demo")
         if not self._may_replace_description(task):
             return
+        self._is_demo_run = True
         self._select_task("demo")
         # demo 的 example_project 是空字串，直接丟給 run_flow 會讓 saveACopy("") 炸掉，
         # 所以這裡臨時指到暫存目錄，讓「示範」真的能跑完一輪。
@@ -205,6 +226,10 @@ class SmokeTestGUI:
             args=(project_path, text, image, self._log_handler, self._log_queue),
             daemon=True)
         self._worker.start()
+        # 開始執行就捲到執行狀態 log，讓使用者看得到每一步結果（否則 log 被壓在
+        # 卡片下方，跑完只看到進度條、不知發生什麼——2026-09-28 走查發現）。
+        if getattr(self, "_log_frame", None) is not None:
+            self._scroll_to(self._log_frame)
 
     def _clear_all(self) -> None:
         self._project_path_var.set("")
