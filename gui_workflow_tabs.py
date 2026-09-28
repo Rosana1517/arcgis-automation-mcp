@@ -110,15 +110,14 @@ def run_selected_workflow(self) -> None:  # noqa: D401
         messagebox.showwarning("請先選工作流", "請在上方的卡片中選一個工作流。")
         return
     project_path_var = getattr(self, "_project_path_var", None)
-    if project_path_var is not None:
-        path = project_path_var.get().strip()
-    else:
-        path = ""
+    path = project_path_var.get().strip() if project_path_var is not None else ""
     if not path:
-        from tkinter import messagebox
-        messagebox.showwarning("缺少專案路徑",
-                               "請先在「專案地圖檔案」欄位填上路徑。")
-        return
+        # 手冊工作流是測試示範（mock），實際不會用到這個路徑；沒填就給暫存示範路徑，
+        # 不擋使用者——路徑輸入欄在「自然語言」分頁，硬性要求會讓人找不到欄位在哪
+        # （2026-09-28 第二輪走查發現）。
+        import os
+        import tempfile
+        path = os.path.join(tempfile.gettempdir(), "arcgis_wf_demo", "demo.mxd")
     wf = get_workflow(self, wf_id)
     if wf is None:
         from tkinter import messagebox
@@ -132,10 +131,8 @@ def run_selected_workflow(self) -> None:  # noqa: D401
     self._log_box.configure(state="normal")
     self._log_box.delete("1.0", "end")
     self._log_box.configure(state="disabled")
-    import threading
-    from gui_workflow import run_workflow_bg
-    threading.Thread(target=run_workflow_bg,
-                     args=(self, wf, path), daemon=True).start()
+    # UI 更新交給 _run_workflow_bg（主執行緒建佇列＋輪詢器），worker 執行緒不碰 Tk。
+    self._run_workflow_bg(wf, path)
 
 
 def get_workflow(self, wf_id: str):  # noqa: D401

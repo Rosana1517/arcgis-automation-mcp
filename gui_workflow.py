@@ -37,6 +37,8 @@ def attach_workflow_methods(cls) -> None:
     cls._delete_user_workflow   = delete_user_workflow
     cls._select_workflow        = select_workflow
     cls._run_workflow_bg        = _run_workflow_bg
+    cls._poll_wf_queue          = _poll_wf_queue
+    cls._wf_finish              = _wf_finish
     cls._switch_tab             = _switch_tab
 
 
@@ -77,92 +79,112 @@ def _switch_tab(self, tab_name: str) -> None:  # noqa: D401
 
 
 def run_workflow_bg(self, wf, project_path: str) -> None:  # noqa: D401
+    """背景執行緒：只跑 mock 工作流、把進度事件丟進 self._wf_queue，
+    絕不從此執行緒直接碰 Tk 元件（tkinter 非執行緒安全）。UI 更新一律交給主執行緒的
+    _poll_wf_queue（對齊自然語言流程的 queue+poll，2026-09-28 走查發現原本直接跨
+    執行緒改 widget 是 undefined behavior）。"""
     from arcgis_automation.workflow.executor import execute_workflow
     from unittest import mock
+    q = self._wf_queue
     mcp = mock.Mock()
     mcp._is_mock = True
     mcp.read_state.return_value = {"layers": [], "supported_actions": []}
     mcp.propose_change.return_value = {"change_token": "test-token",
                                        "preview_path": None, "diff_summary": "test"}
     mcp.confirm_commit.return_value = {"success": True, "revision_id": 1}
-    # 測試模式：掛一個「無問題」的 mock LLM client，讓 5 個 agent 節點
-    # （code_review / security_audit / data_quality_check / workflow_validation /
-    # test_generation）能真正跑完而不拋「無法建立 LLM client」。
-    # 跟 tests/test_agent_collaboration_e2e.py::_make_mock_mcp 對齊，但 findings 空。
+    # 測試模式：掛「無問題」的 mock LLM client，讓 5 個 agent 節點能真正跑完
+    # （對齊 tests/test_agent_collaboration_e2e.py::_make_mock_mcp，findings 空）。
     llm = mock.Mock()
     llm.chat_json.return_value = {"issues": [], "findings": []}
     mcp.llm_client = llm
-
-    self._mock_mode = True  # type: ignore[attr-defined]
-    if hasattr(self, "_mode_banner"):
-        self._mode_banner.configure(text="\U0001f6e8\ufe0f  測試模式 \u2014 不消耗 API Token")
-
     total = len(wf.nodes)
     idx = [0]
-    # 開頭先說清楚這是測試模式，避免使用者把「測試略過」的節點誤當成執行失敗。
+
+    def _progress(done, total_n, label, result):
+        idx[0] += 1
+        q.put(("node", idx[0], total, label, result.get("success", False)))
+
+    try:
+        result = execute_workflow(wf, mcp, project_path, progress_callback=_progress)
+        q.put(("done", result.all_succeeded, result.success_count, result.failure_count))
+    except Exception as exc:  # noqa: BLE001
+        q.put(("error", str(exc)))
+
+
+def _run_workflow_bg(self, wf, project_path: str) -> None:  # noqa: D401
+    """主執行緒：設定測試模式橫幅／說明、建立事件佇列、啟動 worker 與輪詢器。"""
+    import queue as _queue
+    import threading
+    self._mock_mode = True  # type: ignore[attr-defined]
+    if hasattr(self, "_mode_banner"):
+        self._mode_banner.configure(text="\U0001f6e8️  測試模式 — 不消耗 API Token")
     self._log_box.configure(state="normal")
     self._log_box.insert("end",
                          "\U0001f6c8 測試模式：AI 專家節點會實際檢查；需要 ArcGIS 或"
                          "完整 AI 規劃的節點僅示範，會標為「測試略過」，不是錯誤。\n", "step")
     self._log_box.configure(state="disabled")
+    self._wf_queue = _queue.Queue()  # type: ignore[attr-defined]
+    threading.Thread(target=run_workflow_bg, args=(self, wf, project_path),
+                     daemon=True).start()
+    self._poll_wf_queue()
 
-    def _progress(done, total_n, label, result):
-        idx[0] += 1
-        self._log_box.configure(state="normal")
-        ok = result.get("success", False)
-        # 測試模式下「失敗」多半是節點需要真實 ArcGIS/AI 環境（mock 無法完整跑），
-        # 用中性的「測試略過」而非紅色 [ERROR]，才不會嚇到報告部門使用者。
-        tag, prefix = ("success", "[通過]") if ok else ("step", "[測試略過]")
-        self._log_box.insert("end", prefix + " " + label + "\n", tag)
-        self._log_box.see("end")
-        self._log_box.configure(state="disabled")
-        ratio = max(0, min(1, idx[0] / max(1, total)))
-        width = self._progress_bar.winfo_width()
-        if width <= 1:
-            width = self._progress_bar.winfo_reqwidth()
-        self._progress_bar.coords(self._progress_fill,
-                                  2, 2, 2 + (width - 4) * ratio, 12)
-        self._step_label.configure(text=label)
-        self._step_counter.configure(text=str(idx[0]) + " / " + str(total))
 
+def _poll_wf_queue(self) -> None:  # noqa: D401
+    """主執行緒輪詢工作流事件佇列，安全更新 log／進度／完成訊息。"""
+    import queue as _queue
+    finished = False
     try:
-        result = execute_workflow(wf, mcp, project_path,
-                                  progress_callback=_progress)
-        ok = result.all_succeeded
-        self._log_box.configure(state="normal")
-        if ok:
-            self._log_box.insert("end", "\u2705 測試示範完成：所有節點通過！\n", "success")
-        else:
-            self._log_box.insert("end",
-                                 "\u2705 測試示範完成：" + str(result.success_count)
-                                 + " 個節點通過；" + str(result.failure_count)
-                                 + " 個需真實環境（ArcGIS／完整 AI 規劃）的節點已在測試模式略過，"
-                                 "正式執行時才會真的跑。\n",
-                                 "success")
-        self._log_box.see("end")
-        self._log_box.configure(state="disabled")
-    except Exception as exc:  # noqa: BLE001
-        self._log_box.configure(state="normal")
-        self._log_box.insert("end", "[ERROR] " + str(exc) + "\n", "error")
-        self._log_box.see("end")
-        self._log_box.configure(state="disabled")
-    finally:
-        self._wf_running = False  # type: ignore[attr-defined]
-        self._mock_mode = False  # type: ignore[attr-defined]
-        if hasattr(self, "_mode_banner"):
-            self._mode_banner.configure(text="")
-        if self._btn_run:
-            self._btn_run.configure(state="normal", text="\u25b8  開始執行")
-            self._btn_demo.configure(state="normal")
-            self._btn_clear.configure(state="normal")
-        self._status_var.set("就緒 \u2014 可以執行下一個任務")
-        self._step_label.configure(text="\u8acb\u5148\u9078\u64c7\u4efb\u52d9")
-        self._step_counter.configure(text="")
-        width = self._progress_bar.winfo_width()
-        if width <= 1:
-            width = self._progress_bar.winfo_reqwidth()
-        self._progress_bar.coords(self._progress_fill, 2, 2, 2, 12)
+        while True:
+            ev = self._wf_queue.get_nowait()
+            self._log_box.configure(state="normal")
+            if ev[0] == "node":
+                _, i, total, label, ok = ev
+                tag, prefix = ("success", "[通過]") if ok else ("step", "[測試略過]")
+                self._log_box.insert("end", prefix + " " + label + "\n", tag)
+                ratio = max(0, min(1, i / max(1, total)))
+                w = self._progress_bar.winfo_width()
+                if w <= 1:
+                    w = self._progress_bar.winfo_reqwidth()
+                self._progress_bar.coords(self._progress_fill, 2, 2, 2 + (w - 4) * ratio, 12)
+                self._step_label.configure(text=label)
+                self._step_counter.configure(text=str(i) + " / " + str(total))
+            elif ev[0] == "done":
+                _, all_ok, sc, fc = ev
+                if all_ok:
+                    self._log_box.insert("end", "✅ 測試示範完成：所有節點通過！\n", "success")
+                else:
+                    self._log_box.insert("end",
+                                         "✅ 測試示範完成：" + str(sc) + " 個節點通過；" + str(fc)
+                                         + " 個需真實環境（ArcGIS／完整 AI 規劃）的節點已在測試模式略過，"
+                                         "正式執行時才會真的跑。\n", "success")
+                finished = True
+            elif ev[0] == "error":
+                self._log_box.insert("end", "[ERROR] " + ev[1] + "\n", "error")
+                finished = True
+            self._log_box.see("end")
+            self._log_box.configure(state="disabled")
+    except _queue.Empty:
+        pass
+    if finished:
+        self._wf_finish()
+    else:
+        self._root.after(80, self._poll_wf_queue)
 
 
-def _run_workflow_bg(self, wf, project_path: str) -> None:  # noqa: D401
-    run_workflow_bg(self, wf, project_path)
+def _wf_finish(self) -> None:  # noqa: D401
+    """工作流結束後在主執行緒重置按鈕／狀態列／進度條。"""
+    self._wf_running = False  # type: ignore[attr-defined]
+    self._mock_mode = False  # type: ignore[attr-defined]
+    if hasattr(self, "_mode_banner"):
+        self._mode_banner.configure(text="")
+    if self._btn_run:
+        self._btn_run.configure(state="normal", text="▸  開始執行")
+        self._btn_demo.configure(state="normal")
+        self._btn_clear.configure(state="normal")
+    self._status_var.set("就緒 — 可以執行下一個任務")
+    self._step_label.configure(text="請先選擇任務")
+    self._step_counter.configure(text="")
+    w = self._progress_bar.winfo_width()
+    if w <= 1:
+        w = self._progress_bar.winfo_reqwidth()
+    self._progress_bar.coords(self._progress_fill, 2, 2, 2, 12)
