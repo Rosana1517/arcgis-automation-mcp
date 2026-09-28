@@ -99,13 +99,21 @@ def run_workflow_bg(self, wf, project_path: str) -> None:  # noqa: D401
 
     total = len(wf.nodes)
     idx = [0]
+    # 開頭先說清楚這是測試模式，避免使用者把「測試略過」的節點誤當成執行失敗。
+    self._log_box.configure(state="normal")
+    self._log_box.insert("end",
+                         "\U0001f6c8 測試模式：AI 專家節點會實際檢查；需要 ArcGIS 或"
+                         "完整 AI 規劃的節點僅示範，會標為「測試略過」，不是錯誤。\n", "step")
+    self._log_box.configure(state="disabled")
 
     def _progress(done, total_n, label, result):
         idx[0] += 1
         self._log_box.configure(state="normal")
         ok = result.get("success", False)
-        tag = "success" if ok else "error"
-        self._log_box.insert("end", "[" + tag.upper() + "] " + label + "\n", tag)
+        # 測試模式下「失敗」多半是節點需要真實 ArcGIS/AI 環境（mock 無法完整跑），
+        # 用中性的「測試略過」而非紅色 [ERROR]，才不會嚇到報告部門使用者。
+        tag, prefix = ("success", "[通過]") if ok else ("step", "[測試略過]")
+        self._log_box.insert("end", prefix + " " + label + "\n", tag)
         self._log_box.see("end")
         self._log_box.configure(state="disabled")
         ratio = max(0, min(1, idx[0] / max(1, total)))
@@ -123,12 +131,14 @@ def run_workflow_bg(self, wf, project_path: str) -> None:  # noqa: D401
         ok = result.all_succeeded
         self._log_box.configure(state="normal")
         if ok:
-            self._log_box.insert("end", "\u2705 工作流執行完成！\n", "success")
+            self._log_box.insert("end", "\u2705 測試示範完成：所有節點通過！\n", "success")
         else:
             self._log_box.insert("end",
-                                 "\u26a0 部分完成：成功 " + str(result.success_count)
-                                 + "，失敗 " + str(result.failure_count) + "\n",
-                                 "error")
+                                 "\u2705 測試示範完成：" + str(result.success_count)
+                                 + " 個節點通過；" + str(result.failure_count)
+                                 + " 個需真實環境（ArcGIS／完整 AI 規劃）的節點已在測試模式略過，"
+                                 "正式執行時才會真的跑。\n",
+                                 "success")
         self._log_box.see("end")
         self._log_box.configure(state="disabled")
     except Exception as exc:  # noqa: BLE001

@@ -102,14 +102,17 @@ class SmokeTestGUI:
         self._selected_task_id = task_id
         for card in self._cards:
             card.set_selected(card._task["id"] == task_id)
+        if hasattr(self, "_status_var"):
+            self._status_var.set(f"已選擇：{task['label']} — 可在下方修改需求後執行")
+        # 先重建輸入區（依 needs_image 顯示/隱藏影像欄位），再填範例文字——順序不能反：
+        # _rebuild_input_area 會 destroy 舊 _desc_box 另建新的，若先填後重建，範例會被
+        # 清掉、描述框變空白（2026-09-28 第二輪走查發現的 bug：副標寫「自動帶入範例」
+        # 但框是空的，使用者按執行被擋「請填寫需求描述」）。
+        self._rebuild_input_area()
         self._desc_box.delete("1.0", "end")
         self._desc_box.insert("1.0", task["example_text"])
         self._last_example_text = task["example_text"]
         self._desc_box.focus_set()
-        if hasattr(self, "_status_var"):
-            self._status_var.set(f"已選擇：{task['label']} — 可在下方修改需求後執行")
-        # 根據任務的 needs_image 重新構築輸入區（影像欄位顯示/隱藏）
-        self._rebuild_input_area()
         # 更新需求描述欄位的提示摘要
         visible_fields = ["project"]
         if task.get("needs_image"):
