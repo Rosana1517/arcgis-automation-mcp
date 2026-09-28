@@ -169,7 +169,7 @@ def build_field_row(parent_frame, label, var, browse_cmd, hint_var,
     fr.pack(fill="x")
     tk.Label(fr, text=label, width=20, anchor="w",
              font=("Georgia", 9), fg=_MUT, bg=_BG).pack(side="left")
-    entry_container = tk.Frame(parent_frame, bg=_BG)
+    entry_container = tk.Frame(fr, bg=_BG)  # 父容器須是 fr（本列）才能與標籤同列，不是 parent_frame
     entry_container.pack(side="left", fill="x", expand=True, padx=(6, 4))
     entry = tk.Entry(entry_container, textvariable=var,
                      font=("Courier New", 10), fg=_FG,
