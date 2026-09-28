@@ -81,10 +81,7 @@ class _TaskCard(tk.Frame):
         self._selected = False
         self._hover = False
         self._canvas: tk.Canvas | None = None
-        self.bind("<Configure>", self.on_configure)
-        self.bind("<Enter>", self._on_hover_in)
-        self.bind("<Leave>", self._on_hover_out)
-        self.bind("<Button-1>", self._on_click)
+        self.bind("<Configure>", self.on_configure)  # 點擊/hover 綁在 canvas（見 on_configure）
 
     def _redraw(self) -> None:
         if self._canvas is None:
@@ -148,6 +145,9 @@ class _TaskCard(tk.Frame):
             self._canvas = tk.Canvas(self, width=w, height=self._CARD_HEIGHT,
                                      bg=_BG, highlightthickness=0, bd=0)
             self._canvas.pack(fill="x")
+            self._canvas.bind("<Button-1>", self._on_click)
+            self._canvas.bind("<Enter>", self._on_hover_in)
+            self._canvas.bind("<Leave>", self._on_hover_out)
         elif self._canvas.winfo_reqwidth() != w:
             self._canvas.configure(width=w)
         self._redraw()
