@@ -5,6 +5,7 @@ import os
 import tkinter as tk
 from tkinter import filedialog
 from arcgis_automation.gui_presets import STEP_MARKERS
+from gui_widgets_util import wrap_label
 from gui_theme import (
     ACCENT as _ACCENT, ACCENT_DARK as _ACC_DK,
     BG as _BG, DARK as _DARK, FG as _FG,
@@ -197,9 +198,8 @@ def build_field_row(parent_frame, label, var, browse_cmd, hint_var,
                                font=("Microsoft JhengHei", 8), fg=_ACCENT,
                                bg=_BG, cursor="hand2", anchor="w")
         help_toggle.pack(side="left")
-        help_content = tk.Message(help_frame, text=help_text, width=840,
-                                  font=("Microsoft JhengHei", 8), fg=_MUT,
-                                  bg=_BG, anchor="w")
+        help_content = wrap_label(help_frame, text=help_text,
+                                  font=("Microsoft JhengHei", 8), fg=_MUT, bg=_BG)
         help_content.pack(fill="x", pady=(2, 0))
 
         def _toggle() -> None:
@@ -218,8 +218,8 @@ def build_sources_area(parent_frame, data_sources, on_refresh,
     tk.Label(parent_frame, text="資料來源檔案（可選多個）：",
              font=("Georgia", 9), fg=_MUT, bg=_BG, anchor="w").pack(anchor="w")
     sources_var = tk.StringVar(value="（尚未加入任何資料來源）")
-    tk.Message(parent_frame, textvariable=sources_var, width=840,
-               anchor="w", fg=_FG, font=("Courier New", 9)).pack(fill="x", pady=(0, 4))
+    wrap_label(parent_frame, textvariable=sources_var,
+               fg=_FG, font=("Courier New", 9)).pack(fill="x", pady=(0, 4))
     btn_row = tk.Frame(parent_frame, bg=_BG)
     btn_row.pack(fill="x")
 
