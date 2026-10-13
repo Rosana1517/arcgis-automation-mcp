@@ -12,12 +12,9 @@ temp path 也報 ERROR 000732）。轉成 CSV 後 ArcPy MakeXYEventLayer 吃得�
 """
 from __future__ import annotations
 
-import csv
 import json
 import os
-import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +26,11 @@ from arcgis_automation.adapters.arcpy_legacy_adapter import (  # noqa: F401 -- �
     SpatialReferenceRequiredError,
     UnsupportedActionError,
 )
-from arcgis_automation.adapters.arcpy_legacy_license_fallback import find_license_file, write_schema_ini
+from arcgis_automation.adapters.arcpy_legacy_license_fallback import find_license_file
+from arcgis_automation.adapters.arcpy_legacy_bridge_temp import (
+    cleanup_change_spec as _cleanup_bridge_temp,
+    preprocess_excel_to_csv as _preprocess_excel_to_csv_impl,
+)
 from arcgis_automation.errors import AdapterError, GeoprocessingError, ProjectNotFoundError
 
 try:
@@ -85,26 +86,49 @@ class ArcMapLegacyBridgeAdapter:
     def propose_change(
         self, project_path: str, change_spec: dict[str, Any], preview_path: str
     ) -> dict[str, Any]:
-        return self._call(
-            "propose_change",
-            {
-                "project_path": project_path,
-                "change_spec": change_spec,
-                "preview_path": preview_path,
-            },
-        )
+        try:
+            result = self._call(
+                "propose_change",
+                {
+                    "project_path": project_path,
+                    "change_spec": change_spec,
+                    "preview_path": preview_path,
+                },
+            )
+        except Exception:
+            # propose 失敗時沒有可供 confirm_commit 使用的 pending change，
+            # 因此這次預處理建立的 CSV 不應殘留在磁碟上。
+            self.cleanup_change_spec(change_spec)
+            raise
+
+        if result.get("unsupported_options") or not result.get("success", True):
+            self.cleanup_change_spec(change_spec)
+        return result
 
     def confirm_commit(
         self, project_path: str, change_spec: dict[str, Any], dry_run: bool = False
     ) -> dict[str, Any]:
-        return self._call(
-            "confirm_commit",
-            {
-                "project_path": project_path,
-                "change_spec": change_spec,
-                "dry_run": dry_run,
-            },
-        )
+        try:
+            result = self._call(
+                "confirm_commit",
+                {
+                    "project_path": project_path,
+                    "change_spec": change_spec,
+                    "dry_run": dry_run,
+                },
+            )
+        except BridgeTimeoutError:
+            # timeout 代表 worker 端狀態不確定；保留暫存檔與 pending change，
+            # 讓上層可以依既有的「不可自動重試」策略人工處理。
+            raise
+        except Exception:
+            self.cleanup_change_spec(change_spec)
+            raise
+        else:
+            # 不論 worker 回報成功或明確失敗，confirm 已經是這筆 pending
+            # change 的終點；MCPTools 會同步清除 pending，這裡清除暫存 CSV。
+            self.cleanup_change_spec(change_spec)
+            return result
 
     def product_info(self) -> str:
         """呼叫 Python 2.7 worker 的 product_info，回傳 arcpy.ProductInfo() 字串。
@@ -126,6 +150,17 @@ class ArcMapLegacyBridgeAdapter:
         2. 存入 pending_changes 讓 confirm_commit 拿到同樣的 CSV 路徑。
         """
         return self._preprocess_excel_to_csv(change_spec)
+
+    @staticmethod
+    def cleanup_change_spec(change_spec: dict[str, Any]) -> None:
+        """清除這個 bridge 預處理建立的暫存資料夾。
+
+        只接受本 adapter 寫入的 metadata，且再次確認資料夾位於系統暫存目錄、
+        名稱符合本 adapter 的 prefix；一般 CSV、Excel 與其他 bridge action
+        不會被這個清理流程碰到。方法刻意做成 idempotent，方便 MCPTools 在
+        adapter 自己清理後再做一次交易層清理。
+        """
+        _cleanup_bridge_temp(change_spec)
 
     def _call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         request: dict[str, Any] = {"method": method}
@@ -167,8 +202,19 @@ class ArcMapLegacyBridgeAdapter:
                 raise MissingSeedProjectError(response["seed_path"])
             if response["error_type"] in KNOWN_ERRORS:
                 exc_cls = KNOWN_ERRORS[response["error_type"]]
-                raise exc_cls(response["error_message"])
-            raise BridgeError(f"{response['error_type']}: {response['error_message']}")
+                diagnostic = response.get("gp_diagnostics")
+                suffix = "\nworker GP diagnostics: %s" % json.dumps(
+                    diagnostic, ensure_ascii=True, sort_keys=True
+                ) if diagnostic else ""
+                raise exc_cls(response["error_message"] + suffix)
+            detail = response.get("traceback", "")
+            suffix = "\nworker traceback: %s" % detail if detail else ""
+            diagnostic = response.get("gp_diagnostics")
+            if diagnostic:
+                suffix += "\nworker GP diagnostics: %s" % json.dumps(
+                    diagnostic, ensure_ascii=True, sort_keys=True
+                )
+            raise BridgeError(f"{response['error_type']}: {response['error_message']}{suffix}")
         result: dict[str, Any] = response["result"]
         return result
 
@@ -178,95 +224,8 @@ class ArcMapLegacyBridgeAdapter:
 
         注意：此方法會對輸入的 change_spec 進行淺拷貝後修改，不影響 caller 持有的原始 dict 引用。
         """
-        change_spec = dict(change_spec)  # shallow copy，避免原地 mutation
-        if change_spec.get("action") != "add_xy_table":
-            return change_spec
-        data_path = change_spec.get("data_path", "")
-        if not data_path:
-            return change_spec
+        return _preprocess_excel_to_csv_impl(change_spec, openpyxl, BridgeError)
 
-        # data_path 可能是混合斜線格式（如 C:/foo/xy_table.xlsx\Sheet1$），
-        # os.path.splitext 對這種路徑會回傳空副檔名，所以先手動找出活頁簿路徑。
-        # 用正則精確匹配「以 .xls(x)? 結尾且在 \ 或 / 之後」的路徑，避免誤匹配
-        # 路徑中段出現的同名字串（如 backup.xls\actual.xlsx）。
-        import re as _re
-        workbook_path = None
-        for ext in (".xlsx", ".xls"):
-            pattern = _re.compile(r'(.*\.xls[x]?)[/\\].*', _re.IGNORECASE)
-            m = pattern.search(data_path)
-            if m:
-                candidate = m.group(1)
-                if os.path.isfile(candidate):
-                    workbook_path = candidate
-                    break
-        if workbook_path is None:
-            return change_spec
-
-        ext_part = os.path.splitext(workbook_path)[1].lower()
-        if ext_part not in (".xlsx", ".xls"):
-            return change_spec
-
-        # 找分頁語法（\\Sheet1$、/座標資料$ 等），切掉尾端取得 sheet_name。
-        last_slash = data_path.rfind("\\")
-        tail = data_path[last_slash + 1:] if last_slash != -1 else ""
-        last_slash_fwd = data_path.rfind("/")
-        if last_slash_fwd > last_slash:
-            tail = data_path[last_slash_fwd + 1:]
-
-        if tail.endswith("$"):
-            sheet_name = tail[:-1]
-        else:
-            sheet_name = None
-
-        if not openpyxl:
-            raise BridgeError(
-                "add_xy_table 需要 Excel 檔案，但 Python 3 環境沒有安裝 openpyxl，無法轉換。"
-                "請安裝 openpyxl 後再試：pip install openpyxl"
-            )
-
-        # 確認活頁簿存在
-        if not os.path.exists(workbook_path):
-            return change_spec  # 讓 worker 端自己報 FileNotFoundError
-
-        # 用 openpyxl 讀取指定 sheet，轉成 CSV。
-        # 使用 tempfile.mkdtemp 創建獨立的子目錄（prefix 帶隨機字串），
-        # 避免與先前測試殘留的 _xy_converted/、schema.ini 等 ArcGIS scratch 檔衝突——
-        # 那些舊檔會干擾 ACE/Jet ODBC 引擎對 CSV 的解讀，導致 ERROR 000212。
-        csv_dir = tempfile.mkdtemp(prefix="arcgis_xypoint_")
-        try:
-            # 檔名：取原始 Excel 檔名去掉 non-ASCII 字元，副檔名改成 .csv
-            basename = os.path.basename(workbook_path)
-            clean_name = "".join(
-                c if (ord(c) < 128 or c in ".\\/") else "_" for c in basename
-            )
-            csv_name = os.path.splitext(clean_name)[0] + ".csv"
-            csv_path = os.path.join(csv_dir, csv_name)
-
-            # 讀 openpyxl：read_only=True 效能較好，data_only=True 拿算好的值（不是公式）
-            wb = openpyxl.load_workbook(workbook_path, read_only=True, data_only=True)
-            if sheet_name is None:
-                sheet_name = wb.sheetnames[0]
-            if sheet_name not in wb.sheetnames:
-                wb.close()
-                raise BridgeError("add_xy_table 的 Excel 找不到分頁「%s」（可用：%s）" % (sheet_name, wb.sheetnames))
-
-            ws = wb[sheet_name]
-            try:
-                with open(csv_path, "w", newline="", encoding="utf-8") as f:
-                    writer = csv.writer(f)
-                    for row in ws.iter_rows(values_only=True):
-                        writer.writerow([cell if cell is not None else "" for cell in row])
-            finally:
-                wb.close()
-
-            # 寫入 schema.ini，讓 ArcPy ODBC 把 X/Y 欄位當 Double 讀（否則 ODBC 自動偵測可能標為 Text，報 ERROR 000212）。
-            write_schema_ini(
-                csv_path, change_spec.get("x_field", ""), change_spec.get("y_field", "")
-            )
-            change_spec["data_path"] = csv_path
-        finally:
-            shutil.rmtree(csv_dir, ignore_errors=True)
-        return change_spec
     @staticmethod
     def _worker_env() -> dict[str, str]:
         """複製 os.environ 移除敏感鍵（黑名單），強制設定 PYTHONPATH 與 LM_LICENSE_FILE。"""

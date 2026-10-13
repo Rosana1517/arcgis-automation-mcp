@@ -157,6 +157,25 @@ def test_test_generation_in_full_dag() -> None:
         assert "test_generation" in executed
 
 
+def test_test_generation_blocker_stops_downstream_action() -> None:
+    """第五個 agent 失敗時，後續 ArcGIS action 不得執行。"""
+    with tempfile.TemporaryDirectory() as td:
+        proj = os.path.join(td, "map.aprx")
+        wf = Workflow(
+            id="tg_block", name="agent blocker",
+            nodes=[
+                WorkflowNode(id="n_tg", type="test_generation", params={"workflow_json": "{bad"}),
+                WorkflowNode(id="n_exp", type="export_layout", params={"output_path": os.path.join(td, "x.pdf")}),
+            ], edges=[WorkflowEdge(id="e", source="n_tg", target="n_exp")],
+        )
+        mcp = _make_mock_mcp({}, proj)
+        mcp.llm_client = None
+        with mock.patch("arcgis_automation.llm_clients.agent_registry.build_llm_client", side_effect=Exception("no api key")):
+            result = execute_workflow(wf, mcp, proj)
+        assert result.step_results[0]["agent_audit"]["blocked"] is True
+        assert result.step_results[1]["blocked_by_agent"] is True
+
+
 def test_test_generation_fails_gracefully_without_llm() -> None:
     """mcp 沒有 llm_client 且 build_llm_client 失敗時，應回 success=False。"""
     with tempfile.TemporaryDirectory() as td:

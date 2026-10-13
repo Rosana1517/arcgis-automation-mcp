@@ -75,6 +75,30 @@ def test_full_cycle_read_propose_confirm_with_mock_adapter_only(tools, adapter):
     assert adapter.confirm_commit_calls == [("C:\\proj\\a.aprx", {"action": "set_label"})]
 
 
+def test_preview_geoprocessing_uses_isolated_output_but_commit_keeps_formal_path(tools, adapter):
+    """預覽 GP 輸出只能寫 preview_dir；待確認內容仍保留正式 output_path。"""
+    captured = {}
+
+    def propose(project_path, change_spec, preview_path):
+        captured["change_spec"] = change_spec
+        return {"diff_summary": "preview", "success": True}
+
+    adapter.propose_change = propose
+    job_id = _new_job(tools)
+    formal = "C:\\formal\\buffer.shp"
+    proposed = tools.propose_change(
+        job_id,
+        {"action": "buffer", "input_layer": "roads", "output_path": formal},
+    )
+
+    assert captured["change_spec"]["_preview_mode"] is True
+    assert captured["change_spec"]["output_path"] != formal
+    assert str(tools._preview_dir) in captured["change_spec"]["output_path"]
+    pending = tools._store.get_pending_change(job_id)
+    assert pending["change_spec"]["output_path"] == formal
+    assert proposed["change_token"]
+
+
 def test_propose_change_preview_path_isolated_per_job(tools):
     job_a = _new_job(tools)
     job_b = _new_job(tools)

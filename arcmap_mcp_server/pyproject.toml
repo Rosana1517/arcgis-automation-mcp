@@ -3,24 +3,28 @@ name = "arcmap-mcp-server"
 version = "0.1.0"
 description = "透過 MCP protocol 橋接 AI Agent 與本機 ArcMap（.mxd）的 Python 服務端。"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 keywords = ["mcp", "arcgis", "arcmap", "arcpy", "gis"]
 classifiers = [
   "License :: OSI Approved :: MIT License",
   "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-  "mcp[cli]>=1.9.4",
+  "mcp[cli]>=1.9.4,<2",
+  "openpyxl>=3.1,<4",
 ]
 
 [project.scripts]
 arcmap-mcp-server = "arcmap_mcp_server.server:main"
+
+[tool.setuptools]
+packages = ["arcmap_mcp_server"]
+package-dir = { "arcmap_mcp_server" = "." }
 
 [dependency-groups]
 dev = [

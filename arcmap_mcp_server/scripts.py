@@ -27,7 +27,6 @@ from arcmap_mcp_server.script_helpers import (
 )
 from arcmap_mcp_server.script_templates import (
     build_list_layers_detailed_code,  # noqa: F401 -- 重新匯出：對外一律從 scripts 取用
-    build_raw_arcpy_code,  # noqa: F401 -- 同上
 )
 
 # ⚠️ 這幾個模板一律用 string.Template（${name}）而不是 %-formatting：模板內容是
@@ -100,6 +99,8 @@ def build_propose_change_code(change_spec: dict, preview_path: str) -> str:
         dedent(
             """
         import json
+        import os
+        ${helpers}
         change_spec = ${spec}
         preview_path = ${preview}
         mxd = arcpy.mapping.MapDocument(${mxd_path})
@@ -149,19 +150,16 @@ def build_propose_change_code(change_spec: dict, preview_path: str) -> str:
                     pass
             summary_parts.append("set_label on " + layer_name)
         elif action == "export_layout":
-            output_path = change_spec["output_path"]
-            ext = os.path.splitext(output_path)[1].lower()
-            if ext == ".pdf":
-                arcpy.mapping.ExportToPDF(mxd, output_path)
-            elif ext == ".png":
-                arcpy.mapping.ExportToPNG(mxd, output_path)
-            elif ext in (".jpg", ".jpeg"):
-                arcpy.mapping.ExportToJPEG(mxd, output_path)
-            elif ext in (".tiff", ".tif"):
-                arcpy.mapping.ExportToTIFF(mxd, output_path)
+            if not preview_path:
+                raise ValueError("export_layout preview requires an isolated preview_path")
+            output_path = preview_path; ext = os.path.splitext(output_path)[1].lower()
+            if ext == ".pdf": arcpy.mapping.ExportToPDF(mxd, output_path)
+            elif ext == ".png": arcpy.mapping.ExportToPNG(mxd, output_path)
+            elif ext in (".jpg", ".jpeg"): arcpy.mapping.ExportToJPEG(mxd, output_path)
+            elif ext in (".tiff", ".tif"): arcpy.mapping.ExportToTIFF(mxd, output_path)
             else:
                 raise ValueError("不支援的 export 副檔名：" + str(ext))
-            summary_parts.append("exported to " + output_path)
+            summary_parts.append("preview exported to " + output_path)
         ${gp_body}
         else:
             raise ValueError("unknown action: " + str(action))
@@ -179,9 +177,8 @@ def build_propose_change_code(change_spec: dict, preview_path: str) -> str:
         preview=_safe_repr(preview_path),
         mxd_path=_safe_repr(change_spec.get("_mxd_path", "")),
         gp_body=gp_body,
+        helpers=_ADD_LYR_SOURCE_HELPERS,
     )
-
-
 # ── confirm_commit ────────────────────────────────────────────────────────────
 
 def _generate_action_body() -> str:
@@ -221,13 +218,25 @@ def _generate_action_body() -> str:
                         setattr(target[0].labelClasses[0], key, value)
                     except AttributeError:
                         pass
+        elif action == "export_layout":
+            output_path = change_spec["output_path"]
+            ext = os.path.splitext(output_path)[1].lower()
+            if ext == ".pdf":
+                arcpy.mapping.ExportToPDF(mxd, output_path)
+            elif ext == ".png":
+                arcpy.mapping.ExportToPNG(mxd, output_path)
+            elif ext in (".jpg", ".jpeg"):
+                arcpy.mapping.ExportToJPEG(mxd, output_path)
+            elif ext in (".tiff", ".tif"):
+                arcpy.mapping.ExportToTIFF(mxd, output_path)
+            else:
+                raise ValueError("不支援的 export 副檔名：" + str(ext))
+            summary_parts.append("exported to " + output_path)
         ${gp_body}
         else:
             raise ValueError("unknown action: " + str(action))
         """
     )
-
-
 def build_confirm_commit_code(change_spec: dict, dry_run: bool = False) -> str:
     gp_action_codes = {"buffer": _build_buffer_code(change_spec, commit=True), "clip": _build_clip_code(change_spec, commit=True), "intersection": _build_intersection_code(change_spec, commit=True), "set_north_arrow": _build_north_arrow_code(change_spec, commit=True), "set_scale_bar": _build_scale_bar_code(change_spec, commit=True), "set_legend": _build_legend_code(change_spec, commit=True)}
     gp_body = gp_action_codes.get(change_spec.get("action"), "")
@@ -239,6 +248,7 @@ def build_confirm_commit_code(change_spec: dict, dry_run: bool = False) -> str:
             dedent(
                 """
             import os
+            ${helpers}
             change_spec = ${spec}
             mxd_path = ${mxd_path}
             mxd = arcpy.mapping.MapDocument(mxd_path)
@@ -254,11 +264,12 @@ def build_confirm_commit_code(change_spec: dict, dry_run: bool = False) -> str:
             set_result(result)
             """
             )
-        ).substitute(spec=spec_repr, mxd_path=mxd_path_repr, action_body=action_body)
+        ).substitute(spec=spec_repr, mxd_path=mxd_path_repr, action_body=action_body, helpers=_ADD_LYR_SOURCE_HELPERS)
     return Template(
         dedent(
             """
         import os, shutil, tempfile
+        ${helpers}
         change_spec = ${spec}
         mxd_path = ${mxd_path}
         mxd = arcpy.mapping.MapDocument(mxd_path)
@@ -291,4 +302,4 @@ def build_confirm_commit_code(change_spec: dict, dry_run: bool = False) -> str:
         set_result({"success": True})
         """
         )
-    ).substitute(spec=spec_repr, mxd_path=mxd_path_repr, action_body=action_body)
+    ).substitute(spec=spec_repr, mxd_path=mxd_path_repr, action_body=action_body, helpers=_ADD_LYR_SOURCE_HELPERS)

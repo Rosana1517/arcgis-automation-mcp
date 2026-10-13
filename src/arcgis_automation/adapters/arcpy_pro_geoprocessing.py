@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from arcgis_automation.adapters.arcpy_adapter_utils import _ensure_output_dir as _require_output_dir
+
 # Pro 這條路徑的 geoprocessing action 清單。arcpy_pro_adapter 匯入後併進
 # _SUPPORTED_ACTIONS，避免兩邊各寫一份字串清單而漂移。
 PRO_GEOPROCESSING_ACTIONS = frozenset(
@@ -45,7 +47,7 @@ def apply_geoprocessing(adapter: Any, active_map: Any, change_spec: dict[str, An
     return _kml_export(adapter, active_map, change_spec)
 
 
-def _layer_path(adapter: Any, active_map: Any, layer_name: str) -> str:
+def _layer_path(active_map: Any, layer_name: str) -> str:
     """在目前地圖中找到圖層，回傳其 dataSource 路徑。"""
     from arcgis_automation.adapters.arcpy_pro_adapter import LayerNotFoundError
 
@@ -53,13 +55,6 @@ def _layer_path(adapter: Any, active_map: Any, layer_name: str) -> str:
         if layer.name == layer_name:
             return layer.dataSource
     raise LayerNotFoundError(f"找不到圖層：{layer_name}")
-
-
-def _require_output_dir(output_path: str) -> None:
-    """arcpy 對不存在的輸出目錄只會丟語意不明的錯，先自己建好。"""
-    parent = os.path.dirname(output_path)
-    if parent and not os.path.exists(parent):
-        os.makedirs(parent)
 
 
 def _buffer(adapter: Any, active_map: Any, change_spec: dict[str, Any]) -> str:
@@ -70,7 +65,7 @@ def _buffer(adapter: Any, active_map: Any, change_spec: dict[str, Any]) -> str:
     fields = change_spec.get("fields")
     _require_output_dir(output_path)
     adapter._arcpy.analysis.Buffer(
-        _layer_path(adapter, active_map, input_layer), output_path, distance,
+        _layer_path(active_map, input_layer), output_path, distance,
         "FULL", "ROUND", dissolve, fields,
     )
     active_map.addDataFromPath(output_path)
@@ -83,8 +78,8 @@ def _clip(adapter: Any, active_map: Any, change_spec: dict[str, Any]) -> str:
     output_path = change_spec["output_path"]
     _require_output_dir(output_path)
     adapter._arcpy.analysis.Clip(
-        _layer_path(adapter, active_map, input_features),
-        _layer_path(adapter, active_map, clip_features),
+        _layer_path(active_map, input_features),
+        _layer_path(active_map, clip_features),
         output_path,
     )
     active_map.addDataFromPath(output_path)
@@ -97,8 +92,8 @@ def _intersection(adapter: Any, active_map: Any, change_spec: dict[str, Any]) ->
     output_path = change_spec["output_path"]
     _require_output_dir(output_path)
     adapter._arcpy.analysis.Intersect(
-        [_layer_path(adapter, active_map, input_features),
-         _layer_path(adapter, active_map, join_features)],
+        [_layer_path(active_map, input_features),
+         _layer_path(active_map, join_features)],
         output_path,
     )
     active_map.addDataFromPath(output_path)
@@ -116,7 +111,7 @@ def _polygon_to_point(adapter: Any, active_map: Any, change_spec: dict[str, Any]
     point_location = change_spec.get("point_location", "CENTROID")
     _require_output_dir(output_path)
     adapter._arcpy.management.FeatureToPoint(
-        _layer_path(adapter, active_map, input_layer), output_path, point_location,
+        _layer_path(active_map, input_layer), output_path, point_location,
     )
     active_map.addDataFromPath(output_path)
     return f"polygon_to_point {input_layer} -> {output_path} ({point_location})"

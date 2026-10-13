@@ -1,19 +1,18 @@
 # -*- coding: utf-8 -*-
 """ArcMap Legacy Adapter 專用：add_layer/add_xy_table 的資料來源解析邏輯。
 
-從 arcpy_legacy_adapter.py 拆出來維持 300 行上限（ARCH.md 第 11 節檔案上限規則）。
-只給 arcpy_legacy_adapter.py 用，刻意不共用給 Pro（兩個 Adapter 互不匯入對方，
-見 ARCH.md 第 6 節模組劃分）——Pro 需要的同類邏輯獨立寫在
-arcpy_pro_data_sources.py，兩邊各自維護。
-
 跟 arcpy_legacy_adapter.py 一樣必須是 Python 2/3 相容語法（不用型別註解、
 不用 f-string），最終要跑在 ArcMap 內建的 Python 2.7 環境下。
 """
 from __future__ import unicode_literals
-
+import codecs
+import csv
+import io
 import os
 import re
-
+import shutil
+import sys
+import tempfile
 from arcgis_automation.adapters.arcpy_adapter_utils import _validate_where_clause
 
 # add_layer 接受的格式，2026-08-29 從 .lyr-only 放寬——根查發現當初卡死是這台
@@ -36,13 +35,10 @@ _GDB_EXTENSIONS = (".gdb", ".mdb", ".accdb")
 
 # add_xy_table 接受的座標表格格式，2026-08-29 新增。
 _XY_TABLE_EXTENSIONS = (".xlsx", ".xls", ".csv")
-
 # 匹配「路徑中的某一段」以 .gdb/.mdb/.accdb 結尾（含正斜線/反斜線/字串尾端）。
 # 讓 C:\data\foo.gdb\roads 這種 folder-style FC 路徑也能正確識別，而不只支援
 # C:\data\foo.gdb 這種指向資料庫根目錄的路徑。
 _GDB_DIR_RE = re.compile(r"\.(?:gdb|mdb|accdb)(?=[/\\]|$)", re.IGNORECASE)
-
-
 def _gdb_dir_name(path):
     """判斷 path 是否指向某 .gdb/.mdb/.accdb 目錄（或該目錄下的 feature class）。
 
@@ -54,8 +50,6 @@ def _gdb_dir_name(path):
     """
     m = _GDB_DIR_RE.search(path)
     return m.group(0).lower() if m else ""
-
-
 class SpatialReferenceRequiredError(Exception):
     """add_xy_table 沒有指定 spatial_reference（座標系統）。
 
@@ -78,8 +72,6 @@ def xy_table_workbook_path(data_path):
         if idx != -1:
             return data_path[: idx + len(ext)]
     return data_path
-
-
 def resolve_add_layer_source(arcpy_module, data_path):
     """把 add_layer 的 data_path 轉成 arcpy.mapping.Layer() 吃得下的路徑。
 
@@ -122,8 +114,6 @@ def resolve_add_layer_source(arcpy_module, data_path):
         "add_layer 的 data_path 副檔名不支援（只接受 .lyr/.lyrx/.shp/.kml/.kmz/.gdb/.mdb/.accdb）：%s"
         % data_path
     )
-
-
 def add_xy_table(arcpy_module, df, change_spec):
     """把一份帶 X/Y（或經緯度）欄位的座標表格（Excel/CSV）轉成點圖層，加進地圖。
 
@@ -154,43 +144,155 @@ def add_xy_table(arcpy_module, df, change_spec):
         )
 
     layer_name = change_spec["layer"]
-    out_dir = os.path.join(os.path.dirname(table_path), "_xy_converted")
-    if not os.path.exists(out_dir):
-        os.makedirs(out_dir)
-    out_fc = os.path.join(out_dir, layer_name + ".shp")
-    if not os.path.exists(os.path.dirname(out_fc)):
-        os.makedirs(os.path.dirname(out_fc))
+    output_base_dir = change_spec.get("output_dir") or change_spec.get(
+        "_arcgis_bridge_xy_output_dir"
+    )
+    if not output_base_dir:
+        output_base_dir = os.path.dirname(table_path)
+    is_file_gdb = output_base_dir.lower().endswith(".gdb")
+    if is_file_gdb:
+        gdb_parent = os.path.dirname(output_base_dir)
+        gdb_name = os.path.basename(output_base_dir)
+        if not arcpy_module.Exists(output_base_dir):
+            arcpy_module.CreateFileGDB_management(_arcgis_gp_path(gdb_parent), _arcgis_gp_path(gdb_name))
+        out_dir = output_base_dir
+        out_fc = os.path.join(out_dir, layer_name)
+    else:
+        out_dir = os.path.join(output_base_dir, "_xy_converted")
+        if not os.path.exists(out_dir):
+            os.makedirs(out_dir)
+        out_fc = os.path.join(out_dir, layer_name + ".shp")
+        if not os.path.exists(os.path.dirname(out_fc)):
+            os.makedirs(os.path.dirname(out_fc))
 
     sr = arcpy_module.SpatialReference(spatial_reference)
-    arcpy_module.env.overwriteOutput = True
-    # ArcMap 10.3 沒有 XYTableToPoint，改用 MakeXYEventLayer + CopyFeatures。
-    # Excel 檔案（.xlsx/.xls）會在 Python 3 的 bridge adapter 端先轉成 CSV
-    #（用 openpyxl 讀取指定 sheet），所以透過 bridge 呼叫時這裡收到的 data_path
-    # 已經是不帶 \SheetN$ 分頁語法的 CSV 路徑；但這個函式本身仍要保留「傳給
-    # arcpy 的是完整 data_path、只有存在檢查那步才切掉分頁語法用 table_path」
-    # 這個設計（讓直接呼叫 ArcMapLegacyAdapter、不經 bridge 轉換的情境——例如
-    # ArcMap 10.4+ 原生支援 Excel ODBC 分頁路徑——一樣能運作），不能兩步都用
-    # table_path，那樣分頁語法會在傳給 arcpy 前就被吃掉。
-    event_lyr = arcpy_module.MakeXYEventLayer_management(
-        data_path, change_spec["x_field"], change_spec["y_field"],
-        "xy_event_lyr", sr,
-    )
-    arcpy_module.CopyFeatures_management(event_lyr, out_fc)
-    new_layer = arcpy_module.mapping.Layer(out_fc)
+    # 輸出衝突由上層 Tool validation 與 ArcPy 的明確檢查處理；
+    # worker 不得以全域設定默默覆寫既有資料。
+    arcpy_exists = arcpy_module.Exists(out_fc)
+    if os.path.exists(out_fc) or (isinstance(arcpy_exists, bool) and arcpy_exists):
+        raise IOError("輸出已存在，拒絕覆寫：%s" % out_fc)
+    arcpy_module.env.overwriteOutput = False
+    x_field = change_spec["x_field"]
+    y_field = change_spec["y_field"]
+    staging_dir = None
+    if os.name == "nt" and any(ord(c) > 127 for c in out_fc):
+        staging_root = os.environ.get("ARCGIS_XY_STAGING_DIR") or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "ArcGISAutomation", "xy-staging")
+        if not os.path.isdir(staging_root): os.makedirs(staging_root)
+        staging_dir = tempfile.mkdtemp(prefix="arcmap-xy-", dir=staging_root)
+    arcgis_out_fc = os.path.join(staging_dir, os.path.basename(out_fc)) if staging_dir else out_fc
+    arcgis_out_fc = _arcgis_gp_path(arcgis_out_fc)
+    source_table = table_path
+    if staging_dir and extension == ".csv":
+        source_table = os.path.join(staging_dir, os.path.basename(table_path))
+        shutil.copy2(table_path, source_table)
+    try:
+        if extension == ".csv":
+            _build_points_from_csv(arcpy_module, source_table, x_field, y_field, sr, arcgis_out_fc)
+        else:
+            event_lyr = arcpy_module.MakeXYEventLayer_management(
+                data_path, x_field, y_field, "xy_event_lyr", sr,
+            )
+            previous_cwd = os.getcwd()
+            try:
+                os.chdir(_arcgis_gp_path(out_dir))
+                arcpy_module.env.workspace = "."
+                copy_target = _arcgis_gp_path(os.path.basename(arcgis_out_fc))
+                arcpy_module.CopyFeatures_management(event_lyr, copy_target)
+            finally:
+                os.chdir(previous_cwd)
+        if staging_dir:
+            for suffix in (".shp", ".dbf", ".shx", ".prj", ".cpg"):
+                source = os.path.splitext(arcgis_out_fc)[0] + suffix
+                if os.path.exists(source): shutil.copy2(source, os.path.splitext(out_fc)[0] + suffix)
+    finally:
+        if staging_dir:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+    new_layer = arcpy_module.mapping.Layer(_arcgis_path(out_fc))
     arcpy_module.mapping.AddLayer(df, new_layer)
-    return {
-        "summary": "added xy table %s as layer %s" % (data_path, layer_name),
-        "unsupported_options": [],
-    }
+    return {"summary": "added xy table %s as layer %s" % (data_path, layer_name), "unsupported_options": []}
+def _sanitize_field(col, used):
+    base = re.sub(r"[^0-9A-Za-z_]", "_", col)
+    if not base or base[0].isdigit():
+        base = "f_" + base
+    base = base[:10]
+    name = base
+    k = 1
+    while name.lower() in used:
+        suffix = "_%d" % k
+        name = base[: 10 - len(suffix)] + suffix
+        k += 1
+    used.add(name.lower())
+    return name
+def _arcgis_path(path):
+    if os.name != "nt" or not any(ord(char) > 127 for char in path):
+        return path
+    try:
+        import ctypes; buf = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetShortPathNameW(path, buf, len(buf))
+        return buf.value if size else path
+    except Exception:
+        return path
+def _arcgis_gp_path(path):
+    if sys.version_info[0] < 3 and isinstance(path, unicode):
+        try:
+            return path.encode("ascii").replace(chr(92), chr(47))
+        except UnicodeEncodeError:
+            return _arcgis_path(path)
+    return path
 
-
+def _build_points_from_csv(arcpy_module, csv_path, x_field, y_field, sr, out_fc):
+    out_dir = _arcgis_path(os.path.dirname(out_fc))
+    fc_name = os.path.basename(out_fc)
+    out_fc = os.path.join(out_dir, fc_name)
+    arcpy_module.CreateFeatureclass_management(out_dir, fc_name, "POINT",
+                                               spatial_reference=sr)
+    with open(csv_path, "rb") as fh:
+        raw = fh.read()
+    if raw.startswith(codecs.BOM_UTF8):
+        raw = raw[len(codecs.BOM_UTF8):]
+    if sys.version_info[0] >= 3:
+        reader = csv.reader(io.StringIO(raw.decode("utf-8", "replace")))
+        def _norm(cells):
+            return [c.strip() for c in cells]
+    else:
+        reader = csv.reader(io.BytesIO(raw))
+        def _norm(cells):
+            return [c.decode("utf-8", "replace").strip() for c in cells]
+    try:
+        header = _norm(next(reader))
+    except StopIteration:
+        return
+    if x_field not in header or y_field not in header:
+        raise IOError(
+            "add_xy_table 找不到 X/Y 欄位（x=%s、y=%s）；實際欄位：%s"
+            % (x_field, y_field, ", ".join(header)))
+    xi = header.index(x_field)
+    yi = header.index(y_field)
+    field_map = []  # (來源欄索引, shapefile 欄名)
+    used = set(("fid", "shape"))
+    for i, col in enumerate(header):
+        if i in (xi, yi):
+            continue
+        name = _sanitize_field(col, used)
+        arcpy_module.AddField_management(out_fc, name, "TEXT", field_length=254)
+        field_map.append((i, name))
+    fields = ["SHAPE@XY"] + [n for _i, n in field_map]
+    with arcpy_module.da.InsertCursor(out_fc, fields) as cur:
+        for raw_row in reader:
+            row = _norm(raw_row)
+            if len(row) <= xi or len(row) <= yi:
+                continue
+            try:
+                x = float(row[xi])
+                y = float(row[yi])
+            except (ValueError, TypeError):
+                continue
+            values = [(x, y)]
+            for si, _name in field_map:
+                values.append(row[si][:254] if si < len(row) else "")
+            cur.insertRow(values)
 def apply_definition_query(layer, change_spec):
-    """設定圖層的 definitionQuery（WHERE 條件），篩選可見範圍。
-
-    不刪除任何資料，只改變該圖層在地圖上的顯示內容。where_clause 為 None 或
-    空字串時回報 unsupported_options 而不是直接失敗，讓 MCPTools 的
-    propose_change 流程能把這個缺失回報給使用者。
-    """
+    """設定圖層 definitionQuery，不刪除資料。"""
     where_clause = change_spec.get("where_clause")
     if not where_clause:
         return {"summary": "", "unsupported_options": ["missing_where_clause"]}

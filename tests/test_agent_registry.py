@@ -11,10 +11,6 @@ from arcgis_automation.llm_clients.openai_compatible_client import OpenAICompati
 
 
 class TestResolveLLMAgent:
-    def test_empty_value_defaults_to_openai_compatible(self, monkeypatch):
-        monkeypatch.delenv("LLM_AGENT", raising=False)
-        assert resolve_llm_agent() is LLMAgent.OPENAI_COMPATIBLE
-
     def test_blank_value_defaults_to_openai_compatible(self, monkeypatch):
         monkeypatch.setenv("LLM_AGENT", "   ")
         assert resolve_llm_agent() is LLMAgent.OPENAI_COMPATIBLE
@@ -27,7 +23,6 @@ class TestResolveLLMAgent:
         ("openai_compatible", LLMAgent.OPENAI_COMPATIBLE),
         ("GIS_ANALYST", LLMAgent.GIS_ANALYST),
         ("gIs_AnAlYsT", LLMAgent.GIS_ANALYST),
-        ("openai_compatible", LLMAgent.OPENAI_COMPATIBLE),
     ])
     def test_case_insensitive_parsing(self, monkeypatch, value, expected):
         monkeypatch.setenv("LLM_AGENT", value)

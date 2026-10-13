@@ -183,6 +183,13 @@ def exec_export_layout(
     proposed = mcp_tools.propose_change(project_path, change_spec)
     if not proposed.get("change_token"):
         return {"success": False, "error": proposed.get("diff_summary", "propose 失敗")}
+    if getattr(mcp_tools, "workflow_preview_only", False) is True:
+        return {
+            "success": True,
+            "preview_only": True,
+            "preview": proposed,
+            "change_token": proposed["change_token"],
+        }
     result = mcp_tools.confirm_commit(project_path, proposed["change_token"])
     return {"success": result.get("success", False), "result": result}
 
@@ -235,6 +242,17 @@ def _run_action(
             "success": False,
             "error": proposed.get("diff_summary", "propose 失敗"),
             "unsupported_options": proposed.get("unsupported_options", []),
+        }
+
+    # 真實工作流節點只能產生預覽；正式提交必須由 Application Service
+    # 重新驗證 request digest 並收到 HumanApproval。這個旗標由 job scope
+    # 提供，避免以「呼叫端自律」作為安全邊界。
+    if getattr(mcp_tools, "workflow_preview_only", False) is True:
+        return {
+            "success": True,
+            "preview_only": True,
+            "preview": proposed,
+            "change_token": proposed["change_token"],
         }
 
     result = mcp_tools.confirm_commit(project_path, proposed["change_token"])

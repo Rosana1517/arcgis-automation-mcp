@@ -162,6 +162,10 @@ def _probe(python_exe: str) -> str | None:
         completed = subprocess.run(
             [python_exe, "-c", _PROBE_SCRIPT],
             capture_output=True,
+            # MCP stdio keeps the server's stdin open for the whole session;
+            # ArcGIS Python can otherwise wait on that inherited pipe before
+            # producing the probe result.
+            stdin=subprocess.DEVNULL,
             text=True,
             timeout=_PROBE_TIMEOUT_SECONDS,
         )

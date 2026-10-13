@@ -124,3 +124,18 @@ def test_default_candidates_are_discovered_without_explicit_argument():
         side_effect=_fake_run({"C:\\fake\\python.exe": "PRO\n"}),
     ):
         assert engine_router.detect_adapter() == ADAPTER_ARCPY_PRO
+
+
+def test_probe_does_not_inherit_mcp_stdio_stdin():
+    """ArcGIS Python 探測不得繼承 MCP 的長連線 stdin，否則會一直等待輸入。"""
+    candidate = "C:\\fake\\ArcGIS10.4\\python.exe"
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, stdout="LEGACY\n", stderr="")
+
+    with mock.patch("arcgis_automation.engine_router.subprocess.run", side_effect=run):
+        assert engine_router.detect_adapter(python_candidates=[candidate]) == ADAPTER_ARCPY_LEGACY
+
+    assert calls[0]["stdin"] is subprocess.DEVNULL

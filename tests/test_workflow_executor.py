@@ -62,6 +62,16 @@ class TestExecuteSingleNode:
         mcp.propose_change.assert_called_once()
         mcp.confirm_commit.assert_called_once()
 
+    def test_export_layout_preview_only_scope_does_not_commit(self):
+        node = WorkflowNode(id="n1", type="export_layout", params={"output_path": "C:\\out.pdf"})
+        mcp = _make_fake_mcp()
+        mcp.workflow_preview_only = True
+        result = execute_single_node(node, mcp, "C:\\test.mxd")
+        assert result["success"] is True
+        assert result["result"]["preview_only"] is True
+        mcp.propose_change.assert_called_once()
+        mcp.confirm_commit.assert_not_called()
+
     def test_export_layout_missing_path(self):
         node = WorkflowNode(id="n1", type="export_layout", params={})
         mcp = _make_fake_mcp()
@@ -169,6 +179,36 @@ class TestExecuteWorkflow:
         result = execute_workflow(wf, mcp, "C:\\test.mxd")
         skipped = [s for s in result.step_results if s.get("skipped")]
         assert len(skipped) >= 1
+
+    def test_agent_step_contains_auditable_role_and_hashes(self):
+        wf = Workflow(id="wf-agent", name="AgentAudit", nodes=[
+            WorkflowNode(id="n1", type="code_review", params={"workflow_json": ""}),
+        ])
+        mcp = _make_fake_mcp()
+        mcp.llm_client.chat_json.return_value = {"issues": [], "findings": []}
+        result = execute_workflow(wf, mcp, "C:\\test.mxd")
+        audit = result.step_results[0]["agent_audit"]
+        assert audit["role"] == "Code Reviewer"
+        assert len(audit["policy_sha256"]) == 64
+        assert len(audit["input_sha256"]) == 64
+        assert audit["success"] is True
+        assert audit["blocked"] is False
+
+    def test_agent_blocker_prevents_following_action(self):
+        wf = Workflow(id="wf-agent-block", name="AgentBlock", nodes=[
+            WorkflowNode(id="n1", type="code_review"),
+            WorkflowNode(id="n2", type="add_layer", params={"layer": "roads"}),
+        ], edges=[WorkflowEdge(id="e1", source="n1", target="n2")])
+        mcp = _make_fake_mcp()
+        mcp.llm_client.chat_json.return_value = {
+            "issues": [{"severity": "blocker", "title": "unsafe change"}],
+            "findings": [],
+        }
+        result = execute_workflow(wf, mcp, "C:\\test.mxd")
+        assert result.step_results[0]["agent_audit"]["blocked"] is True
+        assert result.step_results[1]["blocked_by_agent"] is True
+        mcp.confirm_commit.assert_not_called()
+        assert result.all_succeeded is False
 
 
 class TestValidateWorkflowDAG:

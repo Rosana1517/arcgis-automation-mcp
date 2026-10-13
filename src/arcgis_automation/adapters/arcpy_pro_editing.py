@@ -39,7 +39,7 @@ def apply_editing(adapter: Any, active_map: Any, change_spec: dict[str, Any]) ->
     return {"summary": "", "unsupported_options": ["arcpy_mapping_no_add_legend"]}
 
 
-def _layer_path(adapter: Any, active_map: Any, layer_name: str) -> str:
+def _layer_path(active_map: Any, layer_name: str) -> str:
     """在目前地圖中找到圖層，回傳其 dataSource 路徑。"""
     from arcgis_automation.adapters.arcpy_pro_adapter import LayerNotFoundError
 
@@ -96,7 +96,7 @@ def _create_feature_class(adapter: Any, active_map: Any, change_spec: dict[str, 
 
 def _start_editing(adapter: Any, active_map: Any, change_spec: dict[str, Any]) -> dict[str, Any]:
     layer_name = change_spec["layer"]
-    fc = _layer_path(adapter, active_map, layer_name)
+    fc = _layer_path(active_map, layer_name)
     try:
         ws = os.path.dirname(fc)
         # Pro 端用 management.StartEditing 啟動會話
@@ -112,7 +112,7 @@ def _add_feature(adapter: Any, active_map: Any, change_spec: dict[str, Any]) -> 
     points = change_spec["points"]
     attributes = change_spec.get("attributes", {})
     geometry_type = change_spec.get("geometry_type", "POLYGON").upper()
-    fc = _layer_path(adapter, active_map, layer_name)
+    fc = _layer_path(active_map, layer_name)
 
     inserted_count = 0
     editing_started = False
@@ -152,7 +152,7 @@ def _add_feature(adapter: Any, active_map: Any, change_spec: dict[str, Any]) -> 
 def _add_field(adapter: Any, active_map: Any, change_spec: dict[str, Any]) -> dict[str, Any]:
     layer_name = change_spec["layer"]
     fields = change_spec["fields"]
-    fc = _layer_path(adapter, active_map, layer_name)
+    fc = _layer_path(active_map, layer_name)
 
     added = []
     for field in fields:
@@ -182,7 +182,7 @@ def _calculate_field(adapter: Any, active_map: Any, change_spec: dict[str, Any])
     layer_name = change_spec["layer"]
     field = change_spec["field"]
     expr = change_spec["expression"]
-    fc = _layer_path(adapter, active_map, layer_name)
+    fc = _layer_path(active_map, layer_name)
     expression_type = change_spec.get("expression_type", "PYTHON_9.3")
     _validate_calc_expression(expr)
 
@@ -199,7 +199,7 @@ def _export_to_excel(adapter: Any, active_map: Any, change_spec: dict[str, Any])
     output_path = change_spec["output_path"]
     fields = change_spec.get("fields")
     where_clause = change_spec.get("where_clause")
-    fc = _layer_path(adapter, active_map, layer_name)
+    fc = _layer_path(active_map, layer_name)
 
     out_format = change_spec.get("output_format", "XLSX")
     if out_format not in ("XLS", "XLSX"):

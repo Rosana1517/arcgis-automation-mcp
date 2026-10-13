@@ -156,6 +156,51 @@ class TestWorkflowAPIRoutes:
         data = resp.get_json()
         assert data["ok"] and data["success"] and data["success_count"] == 3
 
+    def test_mock_workflow_does_not_create_job_or_agent_audit(self):
+        agent_wf = Workflow(
+            id="mock_agent", name="Mock Agent", description="", version=1,
+            nodes=[WorkflowNode(id="security", type="security_audit", label="Security",
+                                params={}, position=NodePosition(x=0, y=0))], edges=[])
+        resp = self.client.post("/api/workflow/run", json={
+            "workflow": agent_wf.to_dict(), "project_path": "C:\\demo.mxd"})
+        data = resp.get_json()
+        assert data["ok"] is True
+        assert data["job_id"] is None
+        assert data["agent_audits"] == []
+        assert data["success"] is True
+
+    def test_real_run_persists_agent_audit_by_job(self, monkeypatch, tmp_path):
+        """真實分支建立 job，且 agent callback 寫入可還原的 audit。"""
+        from arcgis_automation import jobs_store
+        from arcgis_automation.engine_router import DetectedEnvironment
+        from arcgis_automation.workflow.executor import WorkflowExecutionResult
+
+        monkeypatch.setenv("ARCGIS_USE_REAL_MCP", "1")
+        monkeypatch.setenv("ARCGIS_JOBS_DB", str(tmp_path / "jobs.db"))
+        fake_mcp = _fake_mcp()
+
+        def fake_execute(wf, mcp, project, *, audit_callback=None):
+            assert project
+            audit_callback({"node_id": "security", "role": "Security Engineer",
+                            "blocked": False})
+            return WorkflowExecutionResult(wf.id, 1, 0, 1,
+                                           [{"node_id": "security", "type": "security_audit",
+                                             "success": True}])
+
+        with mock.patch("arcgis_automation.composition_root.build_mcp_tools", return_value=fake_mcp), \
+             mock.patch("arcgis_automation.engine_router.detect_environment",
+                        return_value=DetectedEnvironment(adapter_used="arcpy_legacy",
+                                                        python_exe="C:\\Python27\\python.exe")), \
+             mock.patch.object(ws, "execute_workflow", side_effect=fake_execute):
+            data = self.client.post("/api/workflow/run", json={
+                "workflow": _make_wf().to_dict(), "project_path": "C:\\test.mxd",
+            }).get_json()
+
+        assert data["job_id"]
+        assert data["agent_audits"][0]["role"] == "Security Engineer"
+        reopened = jobs_store.JobsStore(tmp_path / "jobs.db")
+        assert reopened.get_agent_audits(data["job_id"])[0]["node_id"] == "security"
+
     def test_run_missing_project_path(self):
         resp = self.client.post("/api/workflow/run", json={"workflow": _make_wf().to_dict()})
         assert resp.status_code == 400

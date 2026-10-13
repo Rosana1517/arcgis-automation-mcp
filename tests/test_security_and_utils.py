@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -192,23 +191,3 @@ class TestEndToEndDefinitionQuery:
         )
         assert result["success"] is True
         layer.definitionQuery = "area > 1000"  # 確認被設定
-
-
-# ── 檔案行數：確保這次改動沒有超出限制 ───────────────────────────────────────
-
-class TestFileSizes:
-    MAX_LINES = 300
-
-    @pytest.mark.parametrize("rel_path", [
-        "src/arcgis_automation/adapters/arcpy_adapter_utils.py",
-        "src/arcgis_automation/adapters/arcpy_legacy_editing.py",
-        "src/arcgis_automation/adapters/arcpy_pro_editing.py",
-        "src/arcgis_automation/adapters/arcpy_pro_adapter.py",
-        "src/arcgis_automation/adapters/arcpy_legacy_data_sources.py",
-    ])
-    def test_file_under_line_limit(self, rel_path):
-        root = Path(__file__).resolve().parent.parent
-        full = root / rel_path
-        line_count = len(full.read_text(encoding="utf-8").splitlines())
-        assert line_count <= self.MAX_LINES, \
-            f"{rel_path} 有 {line_count} 行，超過 {self.MAX_LINES} 行限制"

@@ -64,6 +64,7 @@ def test_export_layout_with_jpeg_output_path_calls_export_to_jpeg(tmp_path):
     mxd = fake_mapping.MapDocument.return_value
 
     for ext in (".jpg", ".jpeg"):
+        fake_mapping.ExportToPNG.reset_mock()
         fake_mapping.ExportToJPEG.reset_mock()
         fake_mapping.ExportToPDF.reset_mock()
         adapter.propose_change(
@@ -71,7 +72,8 @@ def test_export_layout_with_jpeg_output_path_calls_export_to_jpeg(tmp_path):
             {"action": "export_layout", "output_path": "C:\\out\\d" + ext},
             str(tmp_path / "p.png"),
         )
-        fake_mapping.ExportToJPEG.assert_called_once_with(mxd, "C:\\out\\d" + ext)
+        fake_mapping.ExportToPNG.assert_called_once_with(mxd, str(tmp_path / "p.png"))
+        fake_mapping.ExportToJPEG.assert_not_called()
         fake_mapping.ExportToPDF.assert_not_called()
 
 
@@ -82,6 +84,7 @@ def test_export_layout_with_tiff_output_path_calls_export_to_tiff(tmp_path):
     mxd = fake_mapping.MapDocument.return_value
 
     for ext in (".tiff", ".tif"):
+        fake_mapping.ExportToPNG.reset_mock()
         fake_mapping.ExportToTIFF.reset_mock()
         fake_mapping.ExportToPDF.reset_mock()
         adapter.propose_change(
@@ -89,7 +92,8 @@ def test_export_layout_with_tiff_output_path_calls_export_to_tiff(tmp_path):
             {"action": "export_layout", "output_path": "C:\\out\\d" + ext},
             str(tmp_path / "p.png"),
         )
-        fake_mapping.ExportToTIFF.assert_called_once_with(mxd, "C:\\out\\d" + ext)
+        fake_mapping.ExportToPNG.assert_called_once_with(mxd, str(tmp_path / "p.png"))
+        fake_mapping.ExportToTIFF.assert_not_called()
         fake_mapping.ExportToPDF.assert_not_called()
 
 

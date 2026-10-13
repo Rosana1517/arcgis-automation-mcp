@@ -252,7 +252,8 @@ def test_export_layout_calls_export_to_pdf(tmp_path):
         str(tmp_path / "p.png"),
     )
 
-    fake_mapping.ExportToPDF.assert_called_once_with(mxd, "C:\\out\\d.pdf")
+    fake_mapping.ExportToPDF.assert_not_called()
+    fake_mapping.ExportToPNG.assert_called_once_with(mxd, str(tmp_path / "p.png"))
 
 
 def test_export_layout_with_png_output_path_calls_export_to_png_not_pdf(tmp_path):
@@ -269,7 +270,7 @@ def test_export_layout_with_png_output_path_calls_export_to_png_not_pdf(tmp_path
         str(tmp_path / "p.png"),
     )
 
-    fake_mapping.ExportToPNG.assert_any_call(mxd, "C:\\out\\d.png")
+    fake_mapping.ExportToPNG.assert_called_once_with(mxd, str(tmp_path / "p.png"))
     fake_mapping.ExportToPDF.assert_not_called()
 
 
@@ -284,4 +285,5 @@ def test_export_layout_with_unsupported_extension_raises(tmp_path):
             str(tmp_path / "p.png"),
         )
 
+    fake_mapping.ExportToPNG.assert_not_called()
     fake_mapping.ExportToPDF.assert_not_called()

@@ -7,7 +7,8 @@
       ],
       "env": {
         "PYTHONUTF8": "1",
-        "PYTHONIOENCODING": "utf-8"
+        "PYTHONIOENCODING": "utf-8",
+        "ARCMAP_ALLOW_RAW_ARCPY": "0"
       }
     }
   }

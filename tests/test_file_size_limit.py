@@ -15,7 +15,10 @@ def _all_python_files() -> list[Path]:
     return [
         p
         for p in PROJECT_ROOT.rglob("*.py")
-        if ".venv" not in p.parts and "venv" not in p.parts and "__pycache__" not in p.parts
+        if not any(
+            part == "venv" or part.startswith(".venv") or part == "__pycache__"
+            for part in p.parts
+        )
     ]
 
 

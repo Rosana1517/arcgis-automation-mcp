@@ -179,18 +179,41 @@ def run_in_arcmap(
         # 用 Popen 而非 subprocess.run：超時後必須調用 process.kill() 終止子行程，
         # 避免 ArcMap Python 進程殘留佔用系統資源。subprocess.run 在 TimeoutExpired
         # 時不會自動 kill，需要自行處理。
-        process = subprocess.Popen(  # noqa: S603
-            [python_exe, str(runner_path), str(payload_path), str(result_path)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdin=subprocess.DEVNULL,
-            cwd=str(temp_dir),
-            env=env,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        try:
+            process = subprocess.Popen(  # noqa: S603
+                [python_exe, str(runner_path), str(payload_path), str(result_path)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                stdin=subprocess.DEVNULL,
+                cwd=str(temp_dir),
+                env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except OSError as exc:
+            result_payload = {
+                "status": "error",
+                "stdout": "",
+                "stderr": str(exc),
+                "data": None,
+                "error": {
+                    "type": "SubprocessLaunchError",
+                    "message": "ArcMap Python 子程序無法啟動：%s" % exc,
+                },
+            }
+            hint = _build_hint(result_payload["stderr"], result_payload["error"])
+            return ArcGISExecutionResult(
+                status="error",
+                exit_code=-1,
+                python_exe=os.path.realpath(python_exe),
+                stdout="",
+                stderr=result_payload["stderr"],
+                data=None,
+                error=result_payload["error"],
+                hint=hint or "請確認 ArcGIS Desktop 10.4 Python 的 DLL、PATH 與授權安裝完整。",
+            )
         try:
             stdout, stderr = process.communicate(timeout=timeout_seconds)
             exit_code = process.returncode
@@ -265,6 +288,13 @@ def _build_arcmap_subprocess_env(workspace: str | None = None) -> dict[str, str]
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["ARCGIS_MCP_SUBPROCESS"] = "1"
+    arcgis_paths = [
+        r"C:\Program Files (x86)\ArcGIS\Desktop10.4\bin",
+        r"C:\Python27\ArcGIS10.4",
+    ]
+    existing_paths = [path for path in arcgis_paths if os.path.isdir(path)]
+    if existing_paths:
+        env["PATH"] = os.pathsep.join(existing_paths + [env.get("PATH", "")])
     if workspace:
         env["ARCGIS_MCP_WORKSPACE"] = workspace
     return env

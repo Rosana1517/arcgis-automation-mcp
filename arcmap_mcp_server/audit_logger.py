@@ -17,6 +17,18 @@ _LOG_FILE = _LOG_DIR / "arcmap_audit.log"
 FORMAT = "%(asctime)s | %(levelname)s | %(message)s"
 
 
+class SafeTimedRotatingFileHandler(TimedRotatingFileHandler):
+    """Windows 多進程競爭輪替檔案時，不讓 audit logging 產生例外噪音。"""
+
+    def doRollover(self) -> None:  # noqa: N802 - logging API 名稱
+        try:
+            super().doRollover()
+        except PermissionError:
+            # 另一個 MCP process 正在 rename 同一檔案；保留目前檔案並把
+            # 下一次嘗試延後，避免遺失本次 audit event 或污染 stderr。
+            self.rolloverAt = self.computeRollover(int(self.rolloverAt))
+
+
 def get_logger(name: str = "arcmap_audit") -> logging.Logger:
     """回傳已設定的審計日誌記錄器。
 
@@ -34,7 +46,7 @@ def get_logger(name: str = "arcmap_audit") -> logging.Logger:
     formatter = logging.Formatter(FORMAT)
 
     # 每日輪替檔 handler（保留 30 份）
-    file_handler = TimedRotatingFileHandler(
+    file_handler = SafeTimedRotatingFileHandler(
         _LOG_FILE,
         when="midnight",
         backupCount=30,

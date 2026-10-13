@@ -89,6 +89,16 @@ def test_clear_pending_change_removes_it(store):
     assert store.get_pending_change(job_id) is None
 
 
+def test_agent_audit_is_persisted_and_returned_with_job(store):
+    job_id = store.create_job("C:\\proj\\a.mxd", ADAPTER_ARCPY_LEGACY, {})
+    audit = {"node_id": "security", "role": "Security Engineer", "blocked": False,
+             "input_sha256": "abc"}
+    audit_id = store.record_agent_audit(job_id, audit)
+    assert audit_id > 0
+    assert store.get_agent_audits(job_id)[0]["role"] == "Security Engineer"
+    assert store.get_job(job_id)["agent_audits"][0]["input_sha256"] == "abc"
+
+
 def test_revisions_and_pending_changes_never_store_binary_image_data(store):
     """驗證欄位型別是 TEXT——寫入圖片路徑字串不會意外把圖片內容存進資料庫。"""
     job_id = store.create_job("C:\\proj\\a.aprx", ADAPTER_ARCPY_PRO, {})

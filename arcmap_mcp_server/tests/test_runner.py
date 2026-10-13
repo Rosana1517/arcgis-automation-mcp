@@ -13,8 +13,6 @@ from arcmap_mcp_server.runner import (
     run_in_arcmap,
 )
 
-# ── runner.py：包裝腳本本身 ────────────────────────────────────────────────────
-
 def test_runner_script_does_not_import_pathlib():
     """pathlib.Path 在 Python 2.7 不存在；嵌入腳本不得使用。"""
     runner = _build_runner_script()
@@ -84,9 +82,6 @@ def test_safe_repr_emits_ascii_only_for_non_ascii_paths():
     out = _safe_repr("C:\\data\\自動化\\a.mxd")
     out.encode("ascii")
     assert "\\u" in out
-
-
-# ── runner.py：run_in_arcmap（mock subprocess）────────────────────────────────
 
 
 @pytest.fixture
@@ -223,11 +218,17 @@ def test_run_in_arcmap_timeout_is_forwarded(tmp_path):
         mock_popen.return_value.communicate.return_value = ("", "")
         mock_popen.return_value.returncode = 0
         run_in_arcmap("code", python_exe="C:\\py.exe", timeout_seconds=99)
-    # timeout 是傳給 communicate()，不是 Popen() 建構式（subprocess.run 的 timeout
-    # 參數在 Popen 模式下不適用；communicate(timeout=...) 才是正確做法）。
     mock_popen.return_value.communicate.assert_called_once_with(timeout=99)
-
-
+def test_run_in_arcmap_timeout_kills_worker_and_cleans_up(tmp_path):
+    with mock.patch("arcmap_mcp_server.runner.subprocess.Popen") as popen, mock.patch(
+        "arcmap_mcp_server.runner.shutil.rmtree"
+    ), mock.patch("arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)):
+        process = popen.return_value
+        process.communicate.side_effect = [subprocess.TimeoutExpired("x", 1), ("", "")]
+        result = run_in_arcmap("code", python_exe="C:\\py.exe", timeout_seconds=1)
+    process.kill.assert_called_once_with()
+    assert process.communicate.call_count == 2
+    assert result.error["type"] == "TimeoutError"
 def test_run_in_arcmap_missing_result_file_falls_back_to_subprocess_output(tmp_path):
     with mock.patch(
         "arcmap_mcp_server.runner.subprocess.Popen"
@@ -242,8 +243,6 @@ def test_run_in_arcmap_missing_result_file_falls_back_to_subprocess_output(tmp_p
     assert result.status == "error"
     assert result.stderr == "err"
 
-
-# ── hint ──────────────────────────────────────────────────────────────────────
 
 def test_hint_schema_lock_detected():
     hint = _build_hint("cannot acquire a lock", None)

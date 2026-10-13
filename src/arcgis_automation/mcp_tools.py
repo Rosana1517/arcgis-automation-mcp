@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import re
 from typing import Any
 
 from arcgis_automation.adapters.protocol import GISAdapter
@@ -34,6 +35,10 @@ class ChangeExpiredError(Exception):
     """待確認變更已超過 TTL，需重新呼叫 propose_change。"""
 
 
+class WorkflowCommitBlockedError(Exception):
+    """Workflow facade 不得自行提交，必須回到 Application Service。"""
+
+
 class MCPTools:
     def __init__(
         self,
@@ -46,6 +51,10 @@ class MCPTools:
         self._preview_dir = preview_dir
         self._preview_dir.mkdir(parents=True, exist_ok=True)
 
+    def for_job(self, job_id: str) -> "JobScopedMCPTools":
+        """建立工作流用 facade：固定 job_id，但保留實際 project_path 給路徑檢查。"""
+        return JobScopedMCPTools(self, job_id)
+
     def _get_job_or_raise(self, job_id: str) -> dict[str, Any]:
         job = self._store.get_job(job_id)
         if job is None:
@@ -55,6 +64,13 @@ class MCPTools:
     def _adapter_for(self, job: dict[str, Any]) -> GISAdapter:
         return self._adapters[job["adapter_used"]]
 
+    @staticmethod
+    def _cleanup_preprocessed_change(adapter: GISAdapter, change_spec: dict[str, Any]) -> None:
+        """呼叫 Adapter 的選用清理鉤子；Pro/一般 Adapter 沒有就略過。"""
+        cleanup = getattr(adapter, "cleanup_change_spec", None)
+        if cleanup is not None:
+            cleanup(change_spec)
+
     def read_state(self, job_id: str) -> dict[str, Any]:
         job = self._get_job_or_raise(job_id)
         return self._adapter_for(job).read_state(job["project_path"])
@@ -62,6 +78,7 @@ class MCPTools:
     def propose_change(self, job_id: str, change_spec: dict[str, Any]) -> dict[str, Any]:
         job = self._get_job_or_raise(job_id)
         adapter = self._adapter_for(job)
+        previous_pending = self._store.get_pending_change(job_id)
 
         # add_xy_table 的 Excel 路徑（含 \SheetN$ 分頁語法）可能需要在送出前
         # 先轉成 CSV——橋接器（ArcMapLegacyBridgeAdapter）會覆寫此方法來處理；
@@ -69,11 +86,24 @@ class MCPTools:
         # 這裡在 adapter.propose_change 與 store.set_pending_change 兩處都用
         # 預處理後的 spec，避免 BridgesStore 的 JSON round-trip 把 mutation 吞掉。
         change_spec = getattr(adapter, "preprocess_change_spec", lambda cs: cs)(change_spec)
+        preview_change_spec = dict(change_spec)
+        output_path = preview_change_spec.get("output_path")
+        if output_path and preview_change_spec.get("action") in {"buffer", "clip", "intersection"}:
+            suffix = Path(str(output_path)).suffix
+            safe_job_id = re.sub(r"[^A-Za-z0-9_.-]", "_", str(job_id))
+            preview_output = self._preview_dir / f"preview_{safe_job_id}_output{suffix}"
+            preview_change_spec["_preview_mode"] = True
+            preview_change_spec["_preview_output_path"] = str(preview_output)
+            preview_change_spec["output_path"] = str(preview_output)
 
         # 固定依 job_id 命名、每次覆蓋——多個 job 交錯操作時彼此的預覽互不影響，
         # 也不會在磁碟上累積歷史截圖檔案。
         preview_path = self._preview_dir / f"preview_{job_id}.png"
-        result = adapter.propose_change(job["project_path"], change_spec, str(preview_path))
+        try:
+            result = adapter.propose_change(job["project_path"], preview_change_spec, str(preview_path))
+        except Exception:
+            self._cleanup_preprocessed_change(adapter, change_spec)
+            raise
 
         # 2026-08-22 code review 抓到：這裡原本只看 unsupported_options，沒看
         # success——兩者目前剛好同步（unsupported_options 非空則 success 必為
@@ -81,6 +111,7 @@ class MCPTools:
         # 其中一個欄位就會悄悄失效。兩個欄位都查，任一個代表失敗就視為失敗。
         unsupported_options = result.get("unsupported_options") or []
         if unsupported_options or not result.get("success", True):
+            self._cleanup_preprocessed_change(adapter, change_spec)
             # 2026-08-22 抓到的真 bug：Adapter 回報 unsupported_options 時完全沒套用
             # 變更、也沒匯出預覽（見各 Adapter 的提早回傳邏輯），但這裡原本還是照樣發
             # change_token、照樣宣稱 preview_path 有效——preview_path 那個檔案其實
@@ -93,10 +124,19 @@ class MCPTools:
                 "unsupported_options": unsupported_options,
             }
 
-        change_token = self._store.set_pending_change(job_id, change_spec)
-        # add_xy_table 的 Excel 路徑經 preprocess 後會變成 temp CSV 路徑，
-        # 輸出 shapefile 的位置跟着 CSV 所在目錄走（不再是原始 Excel 同目錄）。
-        # 讓呼叫端（驗證腳本等）能從回傳值拿到真實 data_path，進而算出輸出路徑。
+        try:
+            change_token = self._store.set_pending_change(job_id, change_spec)
+        except Exception:
+            self._cleanup_preprocessed_change(adapter, change_spec)
+            raise
+
+        # 新 propose 已成功寫入 store，舊 pending 不再可能被 confirm；這時才清掉
+        # 舊的 bridge 暫存檔，避免新的 propose 失敗時破壞仍可用的舊 token。
+        if previous_pending is not None:
+            self._cleanup_preprocessed_change(adapter, previous_pending["change_spec"])
+        # add_xy_table 的 Excel 路徑經 preprocess 後會變成 temp CSV 路徑；
+        # 這個欄位保留實際送給 worker 的 data_path，方便呼叫端記錄 bridge
+        # 已使用的輸入檔。永久輸出則由 data source 邏輯放在原始 Excel 旁邊。
         preprocessed_data_path = change_spec.get("data_path")
         return {
             "preview_path": str(preview_path),
@@ -119,12 +159,15 @@ class MCPTools:
 
         proposed_at = datetime.fromisoformat(pending["proposed_at"])
         if datetime.now(timezone.utc) - proposed_at > PENDING_CHANGE_TTL:
+            self._store.clear_pending_change(job_id)
+            self._cleanup_preprocessed_change(self._adapter_for(job), pending["change_spec"])
             raise ChangeExpiredError(
                 f"變更已過期（超過 {PENDING_CHANGE_TTL}），請重新 propose_change。"
             )
 
         adapter = self._adapter_for(job)
         result = adapter.confirm_commit(job["project_path"], pending["change_spec"])
+        self._cleanup_preprocessed_change(adapter, pending["change_spec"])
 
         if not result.get("success", True):
             # 2026-08-22 抓到的真 bug：Adapter 回報失敗（例如 unsupported_options
@@ -135,9 +178,44 @@ class MCPTools:
             self._store.clear_pending_change(job_id)
             return {"success": False, "unsupported_options": result.get("unsupported_options", [])}
 
-        revision_id = self._store.record_revision(
-            job_id, change_summary=str(pending["change_spec"])
-        )
+        try:
+            revision_id = self._store.record_revision(
+                job_id, change_summary=str(pending["change_spec"])
+            )
+        except Exception as exc:  # noqa: BLE001
+            # ArcGIS 已套用時不能保留 token，否則 caller 可能重試並重複套用。
+            self._store.clear_pending_change(job_id)
+            self._cleanup_preprocessed_change(adapter, pending["change_spec"])
+            raise RuntimeError(
+                "ArcGIS 變更已套用，但稽核記錄失敗；待確認變更已清除，請人工檢查專案。"
+            ) from exc
         self._store.clear_pending_change(job_id)
 
         return {"success": True, "revision_id": revision_id}
+
+
+class JobScopedMCPTools:
+    """把 workflow 的 job identity 與 project path 分離。"""
+
+    def __init__(self, tools: MCPTools, job_id: str) -> None:
+        self._tools = tools
+        self._job_id = job_id
+        # Workflow 節點的安全能力旗標：只能提出預覽，不能提交正式變更。
+        # Application Service 不使用此 scope 作為批准來源。
+        self.workflow_preview_only = True
+
+    @property
+    def llm_client(self) -> Any:
+        return getattr(self._tools, "llm_client", None)
+
+    def read_state(self, _project_path: str) -> dict[str, Any]:
+        return self._tools.read_state(self._job_id)
+
+    def propose_change(self, _project_path: str, change_spec: dict[str, Any]) -> dict[str, Any]:
+        return self._tools.propose_change(self._job_id, change_spec)
+
+    def confirm_commit(self, _project_path: str, change_token: str) -> dict[str, Any]:
+        raise WorkflowCommitBlockedError(
+            "Workflow 節點不得自行 confirm_commit；請將預覽交給 Application Service，"
+            "取得人工批准後再提交。"
+        )

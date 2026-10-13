@@ -11,7 +11,21 @@ from __future__ import unicode_literals
 
 import os
 
+from arcgis_automation.adapters.arcpy_adapter_utils import _ensure_output_dir
 from arcgis_automation.adapters.arcpy_legacy_kml_fallback import generate_kml_from_layer
+
+
+def _assert_output_available(arcpy_module, output_path):
+    """ArcMap 工具預設拒絕覆寫既有輸出，包含 shapefile sidecars。"""
+    candidates = [output_path]
+    if os.path.splitext(output_path)[1].lower() == ".shp":
+        base = os.path.splitext(output_path)[0]
+        candidates.extend(base + suffix for suffix in (".dbf", ".shx", ".prj", ".cpg"))
+    arcpy_exists = arcpy_module.Exists(output_path)
+    if any(os.path.exists(path) for path in candidates) or (
+        isinstance(arcpy_exists, bool) and arcpy_exists
+    ):
+        raise IOError("輸出已存在，拒絕覆寫：%s" % output_path)
 
 
 def _apply_buffer(self, df, change_spec):
@@ -23,13 +37,14 @@ def _apply_buffer(self, df, change_spec):
     dissolve = change_spec.get("dissolve", "ALL")
     in_features = _find_layer_path(self, input_layer, df)
     out_feature_class = output_path
+    _assert_output_available(self._arcpy, out_feature_class)
     args = [in_features, out_feature_class, distance]
     kwargs = {}
     if fields is not None:
         kwargs["dissolve_field"] = fields
     if dissolve not in (None, ""):
         kwargs["dissolve_type"] = dissolve
-    self._arcpy.env.overwriteOutput = True
+    self._arcpy.env.overwriteOutput = False
     try:
         self._arcpy.analysis.Buffer(*args, **kwargs)
     except TypeError:
@@ -52,7 +67,8 @@ def _apply_clip(self, df, change_spec):
     output_path = change_spec["output_path"]
     in_fc = _find_layer_path(self, input_features, df)
     clip_fc = _find_layer_path(self, clip_features, df)
-    self._arcpy.env.overwriteOutput = True
+    _assert_output_available(self._arcpy, output_path)
+    self._arcpy.env.overwriteOutput = False
     self._arcpy.analysis.Clip(in_fc, clip_fc, output_path)
     new_layer = self._arcpy.mapping.Layer(output_path)
     self._arcpy.mapping.AddLayer(df, new_layer)
@@ -69,7 +85,8 @@ def _apply_intersection(self, df, change_spec):
     output_path = change_spec["output_path"]
     in_fc = _find_layer_path(self, input_features, df)
     join_fc = _find_layer_path(self, join_features, df)
-    self._arcpy.env.overwriteOutput = True
+    _assert_output_available(self._arcpy, output_path)
+    self._arcpy.env.overwriteOutput = False
     self._arcpy.analysis.Intersect([in_fc, join_fc], output_path)
     new_layer = self._arcpy.mapping.Layer(output_path)
     self._arcpy.mapping.AddLayer(df, new_layer)
@@ -90,7 +107,8 @@ def _apply_polygon_to_point(self, df, change_spec):
     point_location = change_spec.get("point_location", "CENTROID")
     in_fc = _find_layer_path(self, input_layer, df)
     _ensure_output_dir(output_path)
-    self._arcpy.env.overwriteOutput = True
+    _assert_output_available(self._arcpy, output_path)
+    self._arcpy.env.overwriteOutput = False
     self._arcpy.FeatureToPoint_management(in_fc, output_path, point_location)
     new_layer = self._arcpy.mapping.Layer(output_path)
     self._arcpy.mapping.AddLayer(df, new_layer)
@@ -125,7 +143,8 @@ def _apply_kml_export(self, df, change_spec):
         raise LayerNotFoundError("找不到圖層：%s" % layer_name)
     lyr = layers[0]
     _ensure_output_dir(output_path)
-    self._arcpy.env.overwriteOutput = True
+    _assert_output_available(self._arcpy, output_path)
+    self._arcpy.env.overwriteOutput = False
 
     # 優先嘗試原生的 LayerToKML（某些 ArcGIS 版本仍可運作）。
     try:
@@ -138,13 +157,6 @@ def _apply_kml_export(self, df, change_spec):
         "summary": "kml_export %s -> %s" % (layer_name, output_path),
         "unsupported_options": [],
     }
-
-
-def _ensure_output_dir(output_path):
-    """arcpy 對不存在的輸出目錄只會丟語意不明的錯，先自己建好。"""
-    parent = os.path.dirname(output_path)
-    if parent and not os.path.exists(parent):
-        os.makedirs(parent)
 
 
 def _find_layer_path(self, layer_name, df):
@@ -196,7 +208,7 @@ _MAPSURROUND_LABELS = {
 }
 
 
-def _apply_layout_element(self, mxd, df, change_spec):
+def _apply_layout_element(self, mxd, change_spec):
     """調整 .mxd 版面中【已經存在】的元素：set_legend / set_north_arrow / set_scale_bar。"""
     action = change_spec["action"]
     if action == "set_legend":

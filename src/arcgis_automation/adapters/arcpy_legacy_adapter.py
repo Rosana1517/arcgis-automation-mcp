@@ -103,14 +103,30 @@ class ArcMapLegacyAdapter(object):
     def propose_change(self, project_path, change_spec, preview_path):
         ensure_legacy_mxd_path(self._arcpy, project_path)
         mxd = self._arcpy.mapping.MapDocument(project_path)
-        result = self._apply_change(mxd, change_spec)
+        apply_spec = change_spec
+        if change_spec.get("_preview_mode") and change_spec.get("_preview_output_path"):
+            apply_spec = dict(change_spec)
+            apply_spec["output_path"] = change_spec["_preview_output_path"]
+        if change_spec.get("action") == "export_layout":
+            if not preview_path:
+                raise ValueError("export_layout preview requires an isolated preview_path")
+            formal_extension = os.path.splitext(change_spec.get("output_path", ""))[1].lower()
+            if formal_extension not in _EXPORT_FUNCS_BY_EXTENSION:
+                raise ValueError(
+                    "export_layout 的 output_path 副檔名不支援（只接受 .pdf/.png/.jpg/.jpeg/.tiff/.tif）：%s"
+                    % change_spec.get("output_path")
+                )
+            apply_spec = dict(change_spec)
+            apply_spec["output_path"] = preview_path
+        result = self._apply_change(mxd, apply_spec)
         if isinstance(result, dict) and result.get("unsupported_options"):
             return {
                 "diff_summary": "",
                 "unsupported_options": result["unsupported_options"],
                 "success": False,
             }
-        self._arcpy.mapping.ExportToPNG(mxd, preview_path)
+        if change_spec.get("action") != "export_layout":
+            self._arcpy.mapping.ExportToPNG(mxd, preview_path)
         return {"diff_summary": result["summary"], "unsupported_options": [], "success": True}
 
     def confirm_commit(self, project_path, change_spec, dry_run=False):
@@ -244,7 +260,7 @@ class ArcMapLegacyAdapter(object):
             return {"summary": "exported layout to %s" % output_path, "unsupported_options": []}
 
         if action in ("set_legend", "set_north_arrow", "set_scale_bar"):
-            return _apply_layout_element(self, mxd, df, change_spec)
+            return _apply_layout_element(self, mxd, change_spec)
 
         layer_name = change_spec["layer"]
         layers = self._arcpy.mapping.ListLayers(mxd, layer_name, df)

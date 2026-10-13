@@ -13,6 +13,7 @@ from unittest import mock
 
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
 from arcgis_automation.jobs_store import ADAPTER_ARCPY_LEGACY, JobsStore
+from arcgis_automation.licensing import LicenseInvalidError
 
 from real_flow_core import FlowOutcome, run_flow
 
@@ -40,6 +41,19 @@ def test_run_flow_fails_when_license_secret_unavailable_in_production_mode(tmp_p
     joined = "\n".join(logs)
     assert "[失敗]" in joined
     assert "license-secret.key" in joined
+
+
+def test_environment_test_mode_cannot_bypass_license_check(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCGIS_TEST_MODE", "1")
+    logs = []
+    with mock.patch("real_flow_core.read_license_key", side_effect=LicenseInvalidError("missing")):
+        outcome = run_flow(
+            str(tmp_path / "project.mxd"), "需求", None,
+            log=logs.append,
+            skip_license_check=False,
+        )
+    assert outcome is FlowOutcome.FAILED
+    assert not any("測試模式，略過" in line for line in logs)
 
 
 def _fake_env():

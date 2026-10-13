@@ -1,0 +1,114 @@
+"""SPEC v2.5 durable Run Store（SQLite 第一版）。"""
+from __future__ import annotations
+
+import contextlib
+import json
+import sqlite3
+from pathlib import Path
+from typing import Iterator
+from uuid import uuid4
+
+from arcgis_automation.application_contracts import ApplicationEvent, utc_now
+
+
+_MIGRATION_V1 = """
+CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS runs (
+ run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, status TEXT NOT NULL,
+ plan_digest TEXT NOT NULL, runtime_id TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS run_events (
+ event_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, sequence INTEGER NOT NULL,
+ schema_version TEXT NOT NULL, event_type TEXT NOT NULL, timestamp TEXT NOT NULL, payload_json TEXT NOT NULL,
+ UNIQUE(run_id, sequence)
+);
+CREATE TABLE IF NOT EXISTS run_steps (
+ run_id TEXT NOT NULL, step_id TEXT NOT NULL, status TEXT NOT NULL, input_fingerprint TEXT NOT NULL,
+ output_refs_json TEXT NOT NULL, PRIMARY KEY(run_id, step_id)
+);
+"""
+
+
+class RunStoreRepository:
+    def __init__(self, db_path: Path | str) -> None:
+        self._path = Path(db_path)
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._migrate()
+
+    @contextlib.contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        connection = sqlite3.connect(self._path, isolation_level="IMMEDIATE")
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.execute("PRAGMA foreign_keys = ON")
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def _migrate(self) -> None:
+        with self._transaction() as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.executescript(_MIGRATION_V1)
+            connection.execute(
+                "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(1, ?)", (utc_now(),)
+            )
+
+    def create_run(self, project_id: str, plan_digest: str, runtime_id: str) -> str:
+        run_id, now = str(uuid4()), utc_now()
+        with self._transaction() as connection:
+            connection.execute(
+                "INSERT INTO runs VALUES (?, ?, 'accepted', ?, ?, ?, ?)",
+                (run_id, project_id, plan_digest, runtime_id, now, now),
+            )
+        return run_id
+
+    def append_event(self, event: ApplicationEvent) -> bool:
+        if event.run_id is None:
+            raise ValueError("run event requires run_id")
+        with self._transaction() as connection:
+            if connection.execute("SELECT 1 FROM runs WHERE run_id = ?", (event.run_id,)).fetchone() is None:
+                raise KeyError("unknown run_id")
+            existing = connection.execute("SELECT 1 FROM run_events WHERE event_id = ?", (event.event_id,)).fetchone()
+            if existing is not None:
+                return False
+            expected = connection.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM run_events WHERE run_id = ?", (event.run_id,)
+            ).fetchone()[0]
+            if event.sequence != expected:
+                raise ValueError("event sequence expected %d, received %d" % (expected, event.sequence))
+            connection.execute(
+                "INSERT INTO run_events VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (event.event_id, event.run_id, event.sequence, event.schema_version, event.event_type,
+                 event.timestamp, json.dumps(event.payload, ensure_ascii=False, sort_keys=True)),
+            )
+            status = _status_from_event(event.event_type)
+            if status:
+                connection.execute("UPDATE runs SET status = ?, updated_at = ? WHERE run_id = ?", (status, utc_now(), event.run_id))
+        return True
+
+    def replay_events(self, run_id: str, after_sequence: int = 0) -> list[dict]:
+        with self._transaction() as connection:
+            rows = connection.execute(
+                "SELECT * FROM run_events WHERE run_id = ? AND sequence > ? ORDER BY sequence", (run_id, after_sequence)
+            ).fetchall()
+        return [{**dict(row), "payload": json.loads(row["payload_json"])} for row in rows]
+
+    def checkpoint_step(self, run_id: str, step_id: str, status: str, input_fingerprint: str, output_refs: list[dict]) -> None:
+        with self._transaction() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO run_steps VALUES (?, ?, ?, ?, ?)",
+                (run_id, step_id, status, input_fingerprint, json.dumps(output_refs, ensure_ascii=False)),
+            )
+
+    def get_run(self, run_id: str) -> dict | None:
+        with self._transaction() as connection:
+            row = connection.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def _status_from_event(event_type: str) -> str | None:
+    return {"RunStarted": "running", "RunFinished": "succeeded", "Error": "failed", "CancelAcknowledged": "cancelled"}.get(event_type)

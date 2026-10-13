@@ -18,8 +18,6 @@ from unittest import mock
 import pytest
 
 
-# 自訂 FastMCP mock：tool() 傳回原始函式（identity decorator）。
-# 原本的 MagicMock chain 會讓 tool() 回傳 MagicMock，導致伺服器所有 tool 失效。
 class FakeFastMCP:
     def __init__(self, **kwargs):  # noqa: ANN003
         self.name = kwargs.get("name", "fake")
@@ -28,7 +26,6 @@ class FakeFastMCP:
 
     def tool(self, func=None, **kwargs):  # noqa: ANN003,ANN202
         if func is None:
-            # 延遲裝飾：調用時才傳入 func（FastMCP 常見用法）
             def decorator(f):
                 return f
             return decorator
@@ -43,12 +40,6 @@ def _make_server_module():
     for mod in list(sys.modules):
         if mod.startswith("arcmap_mcp_server"):
             del sys.modules[mod]
-    # 清掉 arcgis_automation 相關模組，讓後續 patch 生效
-    for mod in list(sys.modules):
-        if mod.startswith("arcgis_automation"):
-            del sys.modules[mod]
-
-    # 先 mock 掉 mcp 套件，讓 server.py 的 import 不失敗
     fake_mcp = mock.MagicMock()
     fake_fastmcp = mock.MagicMock()
     fake_fastmcp.FastMCP = FakeFastMCP
@@ -64,7 +55,6 @@ def _make_server_module():
         sys.path.insert(0, _src_path)
 
     import arcmap_mcp_server.server as server_mod  # noqa: E402
-    # 把 server.py 裡的 mcp 實例換成我們控制版本的實例（identity tool decorator）
     server_mod.mcp = FakeFastMCP(name="ArcGIS ArcMap Bridge MCP Server")
     return server_mod
 
@@ -96,7 +86,9 @@ def test_ping_returns_status_ok(server_module):
 
 def test_health_check_returns_data_when_subprocess_succeeds(server_module, tmp_path):
     ok_result = _make_result(data={"product_info": "ArcMap", "is_licensed": True})
-    with mock.patch.object(server_module, "run_in_arcmap", return_value=ok_result):
+    with mock.patch.object(
+        server_module, "_get_or_detect_python", return_value=r"C:\\fake\\ArcMap\\python.exe"
+    ), mock.patch.object(server_module, "run_in_arcmap", return_value=ok_result):
         result = server_module.health_check()
     assert result["status"] == "success"
     assert result["product_info"] == "ArcMap"
@@ -220,21 +212,23 @@ def test_confirm_commit_rejects_missing_file(server_module, tmp_path):
     assert result["status"] == "error"
 
 
-def test_execute_raw_arcpy_runs_user_code(server_module):
-    ok_result = _make_result(data={"ok": True})
-    with mock.patch.object(server_module, "run_in_arcmap", return_value=ok_result) as mock_run:
-        result = server_module.execute_raw_arcpy("set_result({'ok': True})", description="test")
+def test_server_does_not_expose_raw_arcpy_execution(server_module):
+    assert not hasattr(server_module, "execute_raw_arcpy")
+def test_propose_change_injects_project_path_into_script(server_module, monkeypatch):
+    captured = {}
+    def fake_builder(change_spec, preview_path):
+        captured["spec"] = change_spec
+        return "set_result({'ok': True})"
+
+    monkeypatch.setattr(server_module.scripts, "build_propose_change_code", fake_builder)
+    monkeypatch.setattr(server_module.os.path, "isfile", lambda path: path == project)
+    monkeypatch.setattr(server_module, "_run", lambda code, timeout_seconds: mock.Mock(
+        status="success", data={"ok": True}))
+    monkeypatch.setattr(server_module, "_tool_result", lambda result: {"status": result.status})
+    project = r"C:\test\sample.mxd"
+    result = server_module.propose_change(project, {"action": "export_layout"})
     assert result["status"] == "success"
-    captured_code = mock_run.call_args[1].get("code") or mock_run.call_args[0][0]
-    assert "set_result" in captured_code
-
-
-def test_execute_raw_arcpy_rejects_empty_code(server_module):
-    result = server_module.execute_raw_arcpy("")
-    assert result["status"] == "error"
-    assert result["error"]["type"] == "ValueError"
-
-
+    assert captured["spec"]["_mxd_path"] == project
 def test_tool_result_flattens_dict_data():
     """_tool_result 應該把 data dict 攤平到 top-level。"""
     from arcmap_mcp_server.runner import ArcGISExecutionResult  # noqa: E402
@@ -247,8 +241,6 @@ def test_tool_result_flattens_dict_data():
     assert flat["layers"] == ["a"]
     assert flat["count"] == 1
     assert flat["status"] == "success"
-
-
 def test_tool_result_handles_non_dict_data():
     from arcmap_mcp_server.runner import ArcGISExecutionResult  # noqa: E402
     from arcmap_mcp_server.server import _tool_result  # noqa: E402
@@ -263,7 +255,6 @@ def test_tool_result_handles_non_dict_data():
 
 def test_get_or_detect_python_caches_result(server_module):
     from arcmap_mcp_server.server import _get_or_detect_python  # noqa: E402
-    # 清除前一測試留下的快取，確保本測試獨立
     server_module._last_python_exe = None
     mock_detect = mock.Mock()
     fake_env = mock.Mock(python_exe=r"C:\cached\python.exe")

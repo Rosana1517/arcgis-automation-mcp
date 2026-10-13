@@ -7,6 +7,10 @@ server.py 只保留 @mcp.tool() 的薄殼，實際邏輯在這裡。
 """
 from __future__ import annotations
 
+import os
+import shutil
+import tempfile
+from pathlib import Path
 from typing import Any, Callable
 
 from arcgis_automation.engine_router import AdapterNotFoundError, detect_environment
@@ -18,6 +22,39 @@ _DISCOVERY_ADVICE = [
     "確認 ArcMap（ArcGIS Desktop）已安裝且能正常啟動。",
     "可透過環境變數 ARCGIS_MAP_PYTHON 手動指定 python.exe 路徑。",
 ]
+
+
+def _xy_staging_check() -> dict[str, Any]:
+    """檢查 ArcMap 10.4.1 add_xy_table 所需的 ASCII staging 目錄。"""
+    configured = os.environ.get("ARCGIS_XY_STAGING_DIR", "").strip()
+    path = Path(configured) if configured else Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "ArcGISAutomation" / "xy-staging"
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".doctor-write-test"
+        probe.write_text("ok", encoding="ascii")
+        probe.unlink()
+    except OSError as exc:
+        return {"name": "xy_ascii_staging", "status": "fail", "message": "staging 目錄不可寫：%s" % exc, "details": {"path": str(path)}}
+    if any(ord(char) > 127 for char in str(path)):
+        return {"name": "xy_ascii_staging", "status": "warn", "message": "staging 路徑含非 ASCII 字元，ArcMap 10.4.1 可能失敗。", "details": {"path": str(path)}}
+    return {"name": "xy_ascii_staging", "status": "pass", "message": "ASCII staging 可寫。", "details": {"path": str(path)}}
+
+
+def _xls_provider_check() -> dict[str, Any]:
+    """只檢查可用的轉換線索，不啟動 Excel 或讀取客戶檔案。"""
+    libreoffice = shutil.which("soffice") or shutil.which("libreoffice")
+    try:
+        import importlib.util
+        pywin32 = importlib.util.find_spec("win32com") is not None
+    except Exception:  # pragma: no cover
+        pywin32 = False
+    if libreoffice or pywin32:
+        return {"name": "xls_provider_hint", "status": "warn",
+                "message": "找到 Excel/轉換工具線索；仍需使用隔離 .xls 實檔驗證。",
+                "details": {"libreoffice": libreoffice, "pywin32": pywin32}}
+    return {"name": "xls_provider_hint", "status": "warn",
+            "message": "未找到 Excel COM 或 LibreOffice；.xls 真機流程不可宣稱已支援。",
+            "details": {"libreoffice": None, "pywin32": False}}
 
 
 def run_doctor(
@@ -80,6 +117,15 @@ def run_doctor(
 
     if overall == "ready":
         recommendations.append("下一步可呼叫 detect_arcmap_environment 或讀取 .mxd 檔案。")
+
+    staging = _xy_staging_check()
+    checks.append(staging)
+    if staging["status"] == "fail" and overall == "ready":
+        overall = "warning"
+        recommendations.append("請建立可寫的 ASCII staging 目錄，或設定 ARCGIS_XY_STAGING_DIR。")
+
+    checks.append(_xls_provider_check())
+    recommendations.append(".xls 仍需用隔離實檔完成 ArcMap worker 驗證；provider hint 不是成功證據。")
 
     return {
         "status": overall,

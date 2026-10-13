@@ -79,13 +79,6 @@ def test_build_confirm_commit_code_returns_compilable():
     compile(code, "<confirm>", "exec")
 
 
-def test_build_raw_arcpy_code_wraps_user_code():
-    user = 'set_result({"ok": True})'
-    code = scripts.build_raw_arcpy_code(user)
-    assert "user_code" in code
-    compile(code, "<raw>", "exec")
-
-
 def test_safe_repr_produces_valid_json_string():
     obj = {"action": "add_layer", "data_path": "C:\\foo"}
     result = scripts._safe_repr(obj)
