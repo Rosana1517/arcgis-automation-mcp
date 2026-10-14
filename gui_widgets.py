@@ -6,43 +6,16 @@ import tkinter as tk
 from tkinter import filedialog
 from arcgis_automation.gui_presets import STEP_MARKERS
 from gui_widgets_util import wrap_label
+from gui_draw import _neu_card as _draw_neu_card, _rounded, _fit_text
 from gui_theme import (
     ACCENT as _ACCENT, ACCENT_DARK as _ACC_DK,
-    BG as _BG, DARK as _DARK, FG as _FG,
-    INSET_DARK as _I_DK, INSET_LIGHT as _I_LT,
+    BG as _BG, FG as _FG,
     LIGHT as _LIT, MUTED as _MUT, RUST as _RUST,
+    RECESS as _RECESS, RULE as _RULE,
     SHADOW_DARK as _S_DK, SHADOW_LIGHT as _S_LT,
     SURFACE as _SURFACE,
+    FONT_CJK as _F_CJK,
 )
-
-
-def _rounded(canvas, x, y, w, h, r, fill="", outline="", width=0) -> None:
-    """在 canvas 上繪製圓角矩形（tkinter 無原生支援，用 polygon + 四角弧）。"""
-    pts = [
-        x + r, y,  x + w - r, y,  x + w, y,  x + w, y + r,
-        x + w, y + h - r,  x + w, y + h,  x + w - r, y + h,
-        x + r, y + h,  x, y + h,  x, y + h - r,
-        x, y + r,  x, y,
-    ]
-    canvas.create_polygon(pts, smooth=True, fill=fill, outline=outline,
-                          width=width)
-
-
-def _neu_card(canvas, x, y, w, h, r=10, selected=False) -> None:
-    """繪製 Neumorphism 圓角卡片：雙色陰影 + 主體 + 選取框線。"""
-    off = 3
-    _rounded(canvas, x + off, y + off, w, h, r, fill=_S_DK)
-    _rounded(canvas, x - off, y - off, w, h, r, fill=_S_LT)
-    _rounded(canvas, x, y, w, h, r, fill=_SURFACE)
-    if selected:
-        _rounded(canvas, x, y, w, h, r, outline=_ACCENT, width=2)
-
-
-def _neu_button_style(btn: tk.Button, active: bool = False) -> None:
-    """套用 Neumorphism 按鈕樣式（外凸，無邊框）。"""
-    btn.configure(relief="flat", bd=0, highlightthickness=0,
-                  activebackground=_ACC_DK if active else _ACCENT,
-                  activeforeground="#ffffff")
 
 
 class _StructuredLog:
@@ -68,10 +41,10 @@ class _StructuredLog:
 
 
 class _TaskCard(tk.Frame):
-    """單一任務卡片：Canvas 繪製的 Neumorphism 圓角卡片，可顯示完整文字。"""
+    """單一任務卡片：Canvas 繪製的柔和圓角卡片，文字自動裁切不越界。"""
 
-    _CARD_HEIGHT = 120
-    _PAD = 5
+    _CARD_HEIGHT = 116
+    _PAD = 6
 
     def __init__(self, parent, task: dict, on_select) -> None:
         super().__init__(parent, bg=_BG, cursor="hand2",
@@ -92,30 +65,40 @@ class _TaskCard(tk.Frame):
             return
         x0, y0 = self._PAD, self._PAD
         cw, ch = w - 2 * self._PAD, self._CARD_HEIGHT - 2 * self._PAD
-        _neu_card(self._canvas, x0, y0, cw, ch, r=10,
-                  selected=self._selected or self._hover)
-        ix, iw = x0 + 10, cw - 20
-        title_y = y0 + 16
-        self._canvas.create_text(
-            ix, title_y, anchor="w",
-            text=f"{self._task['icon']}  {self._task['label']}",
-            font=("Microsoft JhengHei", 9, "bold"), fill=_FG)
+        active = self._selected or self._hover
+        _draw_neu_card(self._canvas, x0, y0, cw, ch, r=10, selected=active)
+        pad = 14
+        ix = x0 + pad
+        iw = cw - 2 * pad                     # 內容可用寬度（文字上限）
+        # 狀態燈：選取/hover 亮綠實心，否則淡邊框待命
+        led_x, led_y = ix + 4, y0 + 18
+        self._canvas.create_oval(led_x - 4, led_y - 4, led_x + 4, led_y + 4,
+                                 fill=_ACCENT if active else _SURFACE,
+                                 outline=_ACCENT, width=1)
+        # 標題（含 icon），裁切到不越界
+        title_font = (_F_CJK, 10, "bold")
+        title = _fit_text(title_font,
+                          f"{self._task['icon']} {self._task['label']}", iw - 16)
+        self._canvas.create_text(led_x + 12, y0 + 18, anchor="w",
+                                 text=title, font=title_font, fill=_FG)
+        # 說明：限制寬度自動換行，且整段裁切避免撐破卡片
+        desc_font = (_F_CJK, 9)
         desc = self._task.get("desc", "")
-        if len(desc) > 40:
-            desc = desc[:37] + "…"
-        self._canvas.create_text(
-            ix, title_y + 22, anchor="w", text=desc,
-            font=("Microsoft JhengHei", 8), fill=_MUT)
-        sep_y = title_y + 44
-        self._canvas.create_line(ix, sep_y, ix + iw, sep_y, fill=_S_DK)
-        btn_y = sep_y + 12
-        self._canvas.create_oval(
-            ix + cw - 70, btn_y, ix + cw - 20, btn_y + 30,
-            fill=_ACCENT, outline="")
-        self._canvas.create_text(ix + cw - 45, btn_y + 15, text="→",
-                                 font=("Arial", 12, "bold"), fill="#ffffff")
-        self._canvas.create_text(ix, btn_y + 15, anchor="w", text="選擇",
-                                 font=("Microsoft JhengHei", 8), fill=_MUT)
+        if len(desc) > 44:
+            desc = desc[:42] + "…"
+        self._canvas.create_text(ix, y0 + 42, anchor="nw", text=desc,
+                                 font=desc_font, fill=_MUT, width=iw)
+        # 底部：柔和分隔線 + 右側綠色小按鈕（「選擇 →」），皆在卡片界內
+        sep_y = y0 + ch - 34
+        self._canvas.create_line(ix, sep_y, ix + iw, sep_y, fill=_RULE)
+        btn_w, btn_h = 74, 24
+        bx0 = ix + iw - btn_w
+        by0 = sep_y + 6
+        _rounded(self._canvas, bx0, by0, btn_w, btn_h, r=6,
+                 fill=_ACCENT if active else _LIT)
+        self._canvas.create_text(bx0 + btn_w / 2, by0 + btn_h / 2,
+                                 text="選擇 →", font=(_F_CJK, 9, "bold"),
+                                 fill="#FFFFFF" if active else _MUT)
 
     def _on_click(self, _event=None) -> None:
         self._on_select(self._task["id"])
@@ -168,24 +151,27 @@ def build_field_row(parent_frame, label, var, browse_cmd, hint_var,
     fr = tk.Frame(parent_frame, bg=_BG)
     fr.pack(fill="x")
     tk.Label(fr, text=label, width=20, anchor="w",
-             font=("Georgia", 9), fg=_MUT, bg=_BG).pack(side="left")
-    entry_container = tk.Frame(fr, bg=_BG)  # 父容器須是 fr（本列）才能與標籤同列，不是 parent_frame
-    entry_container.pack(side="left", fill="x", expand=True, padx=(6, 4))
+             font=(_F_CJK, 9, "bold"), fg=_MUT, bg=_BG).pack(side="left")
+    # 內凹資料槽：底色用 RECESS + 深/淺 highlightbackground 模擬「機殼上挖出的溝槽」
+    entry_container = tk.Frame(fr, bg=_RECESS, highlightthickness=1,
+                               highlightbackground=_RULE)
+    entry_container.pack(side="left", fill="x", expand=True, padx=(6, 4), pady=3)
     entry = tk.Entry(entry_container, textvariable=var,
-                     font=("Courier New", 10), fg=_FG,
-                     bg=_SURFACE, relief="flat", bd=0,
-                     highlightthickness=0)
-    entry.pack(fill="x", padx=6, pady=5)
+                     font=(_F_CJK, 10), fg=_FG,
+                     bg=_RECESS, relief="flat", bd=0,
+                     highlightthickness=0, insertbackground=_ACCENT)
+    entry.pack(side="left", fill="x", expand=True, padx=8, pady=6)
     if browse_cmd is not None:
         def _do_browse() -> None:
             browse_cmd(parent_window)
         tk.Button(entry_container, text="瀏覽…", command=_do_browse,
-                  font=("Georgia", 9), fg=_ACCENT, bg=_SURFACE,
-                  relief="flat", cursor="hand2", bd=0,
-                  highlightthickness=0).pack(side="right", pady=4)
+                  font=(_F_CJK, 9, "bold"), fg=_ACCENT, bg=_RECESS,
+                  relief="flat", cursor="hand2", bd=0, activebackground=_RECESS,
+                  activeforeground=_ACC_DK,
+                  highlightthickness=0).pack(side="right", padx=(0, 6))
     if hint_var is not None:
         hint_label = tk.Label(parent_frame, textvariable=hint_var,
-                              font=("Microsoft JhengHei", 8), fg=_ACCENT,
+                              font=(_F_CJK, 8), fg=_ACCENT,
                               bg=_BG, anchor="w")
         hint_label.pack(fill="x", padx=26, pady=(2, 0))
     else:
@@ -216,10 +202,10 @@ def build_field_row(parent_frame, label, var, browse_cmd, hint_var,
 def build_sources_area(parent_frame, data_sources, on_refresh,
                        parent_window=None) -> tk.StringVar:
     tk.Label(parent_frame, text="資料來源檔案（可選多個）：",
-             font=("Georgia", 9), fg=_MUT, bg=_BG, anchor="w").pack(anchor="w")
+             font=(_F_CJK, 9, "bold"), fg=_MUT, bg=_BG, anchor="w").pack(anchor="w")
     sources_var = tk.StringVar(value="（尚未加入任何資料來源）")
     wrap_label(parent_frame, textvariable=sources_var,
-               fg=_FG, font=("Courier New", 9)).pack(fill="x", pady=(0, 4))
+               fg=_FG, font=(_F_CJK, 9)).pack(fill="x", pady=(0, 4))
     btn_row = tk.Frame(parent_frame, bg=_BG)
     btn_row.pack(fill="x")
 
@@ -238,9 +224,11 @@ def build_sources_area(parent_frame, data_sources, on_refresh,
 
     def _btn(text: str, cmd, fg_color: str) -> None:
         b = tk.Button(btn_row, text=text, command=cmd,
-                      font=("Georgia", 9), fg=fg_color, bg=_LIT,
-                      relief="flat", cursor="hand2", bd=0, highlightthickness=0)
-        b.pack(side="left")
+                      font=(_F_CJK, 9, "bold"), fg=fg_color, bg=_LIT,
+                      relief="flat", cursor="hand2", bd=0, highlightthickness=0,
+                      activebackground=_RECESS, activeforeground=fg_color,
+                      padx=8, pady=3)
+        b.pack(side="left", padx=(0, 4))
     _btn("＋ 新增資料來源", _add, _ACCENT)
     _btn("－ 移除最後一項", _remove, _MUT)
     _btn("清除全部", _clear, _RUST)

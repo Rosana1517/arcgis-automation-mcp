@@ -3,8 +3,7 @@
 CLI（real_flow_cli.py）跟 GUI（real_flow_gui.py）共用這支的 run_flow()，
 差別只在輸出目的地（print 或 GUI 文字框）跟輸入來源（argparse 或對話框）。
 
-⚠️ 定位：跟 real_flow_cli.py 一樣，不是 v1 正式對外介面（正式介面是 MCP stdio，
-見 ARCH.md 第 2 節），只服務「把核心流程搬到另一台機器上手動驗證」這個具體需求，
+⚠️ 定位：CLI/GUI 是人員入口，MCP stdio 是 AI client 入口；本模組共用兩者的核心流程，
 放在專案根目錄、不算進 src/ 套件邊界。
 """
 from __future__ import annotations
@@ -13,13 +12,20 @@ import os
 import sys
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from arcgis_automation import composition_root, gp_health_check, jobs_store, licensing
+from arcgis_automation.application_service import (
+    ApplicationService,
+    HumanApproval,
+    ToolValidationError,
+)
+from arcgis_automation.contracts import CapabilityProfile, ToolRequest
+from arcgis_automation.mcp_tools import MCPTools
+from arcgis_automation.tool_registry import ToolRegistry
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
 from arcgis_automation.errors import (
     AdapterError,
-    ArcGISAutomationError,
     GeoprocessingError,
     ImageReadError,
     LicensingError,
@@ -80,6 +86,7 @@ class FlowOutcome(str, Enum):
 
 # 在 FlowOutcome 定義之後才宣告，避免前向參考錯誤。
 ResultsCallback = Callable[[FlowOutcome, list[dict]], None]
+ApprovalCallback = Callable[[Any], Optional[HumanApproval]]
 
 
 def _fail(log: LogFn, results_callback: "ResultsCallback | None", collected: list, msg: str) -> FlowOutcome:
@@ -145,6 +152,7 @@ def run_flow(
     *,
     skip_license_check: bool = False,
     results_callback: ResultsCallback | None = None,
+    approval_callback: ApprovalCallback | None = None,
 ) -> FlowOutcome:
     """跑一次完整流程，回傳 FlowOutcome（成功／部分成功／失敗）。
 
@@ -159,9 +167,8 @@ def run_flow(
     collected_errors: list[dict] = []
 
     # ── 步驟 0：授權驗證（PRD 用戶流程第 0 步）──
-    # skip_license_check 參數只供測試用，正式入口不傳這參數。
-    test_mode = os.environ.get("ARCGIS_TEST_MODE", "").strip() == "1"
-    if not skip_license_check and not test_mode:
+    # skip_license_check 只由離線示範／測試程式內部傳入；環境變數不得成為授權旁路。
+    if not skip_license_check:
         license_path = executable_dir() / licensing.DEFAULT_LICENSE_FILE_NAME
         try:
             key = read_license_key(license_path)
@@ -176,7 +183,7 @@ def run_flow(
         except SecretUnavailableError as exc:
             return _fail(log, results_callback, collected_errors, f"[失敗] {exc}（部署缺少 license-secret.key，請聯絡開發者確認部署流程）")
         log(f"授權驗證通過：{license_path.name}")
-    elif test_mode:
+    else:
         # 開頭要有 "授權驗證" 這四個字，GUI 才認得出這是第 0 步
         # （見 gui_presets.STEP_MARKERS）。
         log("授權驗證：測試模式，略過 license.key 檢查")
@@ -206,6 +213,23 @@ def run_flow(
     except composition_root.LLMConfigMissingError as exc:
         return _fail(log, results_callback, collected_errors, f"[失敗] {exc}（檢查 exe 同目錄下的 .env）")
     mcp_tools = composition_root.build_mcp_tools(store=store, detect_environment=lambda: env)
+    application_service = None
+    if isinstance(mcp_tools, MCPTools):
+        backend = "arcmap" if env.adapter_used == "arcpy_legacy" else "arcgis_pro"
+        application_service = ApplicationService(
+            mcp_tools,
+            ToolRegistry(),
+            CapabilityProfile(
+                backend=backend,
+                product="ArcGIS Desktop" if backend == "arcmap" else "ArcGIS Pro",
+                version="unknown",
+                runtime_type=backend,
+                python_executable=env.python_exe,
+                status="ready",
+                arcpy_available=True,
+                evidence_level="real_machine",
+            ),
+        )
 
     log("\n=== 1. LLM 分析需求 ===")
     try:
@@ -247,6 +271,25 @@ def run_flow(
             # arcpy 對不存在的目錄會直接丟 AttributeError('Invalid destination path')。
             Path(output_path).parent.mkdir(parents=True, exist_ok=True)
         try:
+            if application_service is not None:
+                request = ToolRequest(
+                    change_spec["action"],
+                    {key: value for key, value in change_spec.items() if key != "action"},
+                    f"flow-{job_id}-{i}",
+                )
+                preview = application_service.preview_tool(job_id, request)
+                log(f"預覽完成，等待人工批准：{preview.to_dict()}")
+                approval = approval_callback(preview) if approval_callback is not None else None
+                if approval is None:
+                    log("[阻擋] 未取得人工批准；本步驟未提交。")
+                    _record(collected_errors, i, ToolValidationError(
+                        "preview ready; human approval required before commit"))
+                    any_step_failed = True
+                    continue
+                result = application_service.commit_tool(request, preview, approval)
+                log(f"人工批准後提交完成：{result}")
+                continue
+
             proposed = mcp_tools.propose_change(job_id, change_spec)
             log(f"propose：{proposed}")
             result = mcp_tools.confirm_commit(job_id, proposed["change_token"])

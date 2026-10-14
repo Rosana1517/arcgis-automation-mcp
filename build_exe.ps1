@@ -11,12 +11,19 @@
 # 兩顆都要跟目標機器上的 .env 放同一個資料夾再執行。
 
 param(
-  [string]$GuiName = "arcgis_automation_smoke_test_gui"
+  [string]$GuiName = "arcgis_automation_smoke_test_gui",
+  [string]$DistPath = "dist",
+  [string]$WorkPath = "build",
+  [string]$SpecPath = "build"
 )
 
 $ErrorActionPreference = "Stop"
 
-python -m pip install --quiet pyinstaller
+$pyinstallerCheck = python -c "import PyInstaller; print(PyInstaller.__version__)"
+if ($LASTEXITCODE -ne 0) {
+  throw "找不到可用的 PyInstaller。請先在已確認的建置環境手動安裝：python -m pip install pyinstaller；本腳本不會自行修改環境。"
+}
+Write-Host "使用 PyInstaller $pyinstallerCheck"
 
 # ⚠️ 已知限制（打包時實測抓到）：ArcMap Legacy Bridge 在執行期用 subprocess 呼叫
 # Python 2.7 直譯器去跑 legacy_bridge_worker.py，這個 Python 2.7 行程是外部行程，
@@ -56,6 +63,9 @@ $allArcGisData = @(
   "--add-data", "src/arcgis_automation/adapters/arcpy_pro_adapter.py;arcgis_automation/adapters",
   "--add-data", "src/arcgis_automation/adapters/arcpy_pro_data_sources.py;arcgis_automation/adapters",
   "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_bridge_adapter.py;arcgis_automation/adapters",
+  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_license_fallback.py;arcgis_automation/adapters",
+  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_bridge_temp.py;arcgis_automation/adapters",
+  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_editing.py;arcgis_automation/adapters",
   "--add-data", "src/arcgis_automation/llm_clients/__init__.py;arcgis_automation/llm_clients",
   "--add-data", "src/arcgis_automation/llm_clients/agent_registry.py;arcgis_automation/llm_clients",
   "--add-data", "src/arcgis_automation/llm_clients/openai_compatible_client.py;arcgis_automation/llm_clients",
@@ -77,6 +87,17 @@ if (Test-Path $seedMxdPath) {
   Write-Warning "自己在授權的 ArcMap 裡 File > New 存一份空白地圖到這個路徑即可補上。"
 }
 
+# PyInstaller 會以 spec 檔所在目錄解析 --add-data 的來源；
+# 輸出到隔離 spec 目錄時，必須先固定為專案絕對路徑。
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot ".")).Path
+for ($i = 0; $i -lt $allArcGisData.Count; $i += 2) {
+  $sourcePath = $allArcGisData[$i + 1].Split(';')[0]
+  if (-not [System.IO.Path]::IsPathRooted($sourcePath)) {
+    $destination = $allArcGisData[$i + 1].Substring($sourcePath.Length)
+    $allArcGisData[$i + 1] = (Join-Path $repoRoot $sourcePath) + $destination
+  }
+}
+
 $hiddenImports = @(
   "--hidden-import", "arcgis_automation.gui_presets",
   "--hidden-import", "arcgis_automation.engine_router",
@@ -94,13 +115,13 @@ $hiddenImports = @(
   "--hidden-import", "arcgis_automation.adapters.arcpy_legacy_bridge_adapter"
 )
 
-python -m PyInstaller --onefile --windowed --name $GuiName --paths . --paths src `
+python -m PyInstaller --onefile --windowed --name $GuiName --distpath $DistPath --workpath $WorkPath --specpath $SpecPath --paths . --paths src `
   @allArcGisData @hiddenImports real_flow_gui.py
 if ($LASTEXITCODE -ne 0) {
   throw "GUI PyInstaller 建置失敗，exit code=$LASTEXITCODE"
 }
 
-python -m PyInstaller --onefile --name arcgis_automation_smoke_test_cli --paths . --paths src `
+python -m PyInstaller --onefile --name arcgis_automation_smoke_test_cli --distpath $DistPath --workpath $WorkPath --specpath $SpecPath --paths . --paths src `
   @allArcGisData @hiddenImports real_flow_cli.py
 if ($LASTEXITCODE -ne 0) {
   throw "CLI PyInstaller 建置失敗，exit code=$LASTEXITCODE"

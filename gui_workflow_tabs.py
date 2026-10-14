@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """工作流 Tab 版面佈局：手冊工作流頁。"""
+import os
 import tkinter as tk
 
 from arcgis_automation.workflow.presets import get_builtin_workflows
@@ -7,19 +8,62 @@ from arcgis_automation.workflow.store import WorkflowStore
 from arcgis_automation.workflow.node_types import NODE_TYPE_INFO
 
 from gui_workflow_models import WorkflowCard
+from gui_widgets import browse_project
 from gui_theme import (
+    FONT_CJK as _F_CJK, FONT_MONO as _F_MONO,
     ACCENT as _ACC, BG as _BG, BORDER as _BDR, FG as _FG,
-    LIGHT as _LIT, MUTED as _MUT,
+    LIGHT as _LIT, MUTED as _MUT, RECESS as _RECESS, RULE as _RULE,
 )
 
 
 def build_handbook_tab(self) -> None:  # noqa: D401
     tab = tk.Frame(self._container, bg=_BG)
 
+    # 說明橫幅：執行模式必須由使用者明確選擇，避免留空路徑誤進 mock。
+    banner = tk.Label(
+        tab,
+        text=("選一個工作流卡片後按「▶ 執行」，進度與結果會顯示在下方「執行狀態」。\n"
+              "請先選擇執行模式；真實模式需要 .mxd／.aprx，離線示範不會操作 ArcGIS。"),
+        font=(_F_CJK, 9), fg=_MUT, bg=_LIT, justify="left", anchor="w",
+        padx=12, pady=8)
+    banner.pack(fill="x", padx=16, pady=(6, 2))
+
+    def _wrap_banner(_e=None) -> None:
+        banner.configure(wraplength=max(200, banner.winfo_width() - 24))
+    banner.bind("<Configure>", _wrap_banner)
+
+    mode = tk.Frame(tab, bg=_BG)
+    mode.pack(fill="x", padx=16, pady=(4, 0))
+    tk.Label(mode, text="執行模式：", width=16, anchor="w",
+             font=(_F_CJK, 9, "bold"), fg=_MUT, bg=_BG).pack(side="left")
+    self._wf_mode_var = tk.StringVar(value="real")  # type: ignore[attr-defined]
+    for value, label in (("real", "真實 ArcGIS"), ("demo", "離線示範")):
+        tk.Radiobutton(mode, text=label, variable=self._wf_mode_var, value=value,
+                       font=(_F_CJK, 9), fg=_FG, bg=_BG,
+                       activebackground=_BG, activeforeground=_ACC,
+                       selectcolor=_LIT, anchor="w", cursor="hand2").pack(side="left", padx=(4, 12))
+
+    # ArcGIS 專案欄位：真實模式必填；離線示範忽略此欄位。
+    proj = tk.Frame(tab, bg=_BG)
+    proj.pack(fill="x", padx=16, pady=(2, 2))
+    tk.Label(proj, text="ArcGIS 專案（真實模式必填）：", width=24, anchor="w",
+             font=(_F_CJK, 9, "bold"), fg=_MUT, bg=_BG).pack(side="left")
+    self._wf_project_path_var = tk.StringVar()  # type: ignore[attr-defined]
+    slot = tk.Frame(proj, bg=_RECESS, highlightthickness=1, highlightbackground=_RULE)
+    slot.pack(side="left", fill="x", expand=True, padx=(6, 0), pady=3)
+    tk.Entry(slot, textvariable=self._wf_project_path_var, font=(_F_CJK, 10),
+             fg=_FG, bg=_RECESS, relief="flat", bd=0, highlightthickness=0
+             ).pack(side="left", fill="x", expand=True, padx=8, pady=6)
+    tk.Button(slot, text="瀏覽…",
+              command=lambda: browse_project(self._wf_project_path_var, self._root),
+              font=(_F_CJK, 9, "bold"), fg=_ACC, bg=_RECESS, relief="flat",
+              cursor="hand2", bd=0, activebackground=_RECESS
+              ).pack(side="right", padx=(0, 6))
+
     cat_bar = tk.Frame(tab, bg=_BG)
     cat_bar.pack(fill="x", padx=16, pady=(4, 4))
     tk.Label(cat_bar, text="類別篩選：",
-             font=("Georgia", 9), fg=_MUT, bg=_BG).pack(side="left")
+             font=(_F_CJK, 9), fg=_MUT, bg=_BG).pack(side="left")
     self._cat_filter_var = tk.StringVar(value="全部")  # type: ignore[attr-defined]
     order = {"llm": 0, "data_input": 1, "geoprocessing": 2,
              "editing": 3, "display": 4, "layout": 5, "utility": 6, "agent": 7}
@@ -109,13 +153,23 @@ def run_selected_workflow(self) -> None:  # noqa: D401
         from tkinter import messagebox
         messagebox.showwarning("請先選工作流", "請在上方的卡片中選一個工作流。")
         return
-    project_path_var = getattr(self, "_project_path_var", None)
-    path = project_path_var.get().strip() if project_path_var is not None else ""
-    if not path:
-        # 手冊工作流是測試示範（mock），實際不會用到這個路徑；沒填就給暫存示範路徑，
-        # 不擋使用者——路徑輸入欄在「自然語言」分頁，硬性要求會讓人找不到欄位在哪
-        # （2026-09-28 第二輪走查發現）。
-        import os
+    # 模式由使用者明確選擇；不再以空白路徑隱式切換 mock。
+    path_var = getattr(self, "_wf_project_path_var", None)
+    path = path_var.get().strip() if path_var is not None else ""
+    real = getattr(self, "_wf_mode_var", None) is None or self._wf_mode_var.get() == "real"
+    if real:
+        from tkinter import messagebox
+        if not path.lower().endswith((".mxd", ".aprx")):
+            messagebox.showwarning("專案路徑格式不對",
+                                   "ArcGIS 專案必須是 .mxd 或 .aprx 檔案：\n" + path)
+            return
+        if not os.path.isfile(path):
+            messagebox.showwarning("找不到專案檔",
+                                   "找不到這個專案檔，請確認路徑：\n" + path
+                                   + "\n請切換執行模式為「離線示範」才能不使用 ArcGIS。")
+            return
+    else:
+        # 離線示範：mock 不會真的用到這個路徑，給暫存示範路徑避免空字串炸掉。
         import tempfile
         path = os.path.join(tempfile.gettempdir(), "arcgis_wf_demo", "demo.mxd")
     wf = get_workflow(self, wf_id)
@@ -131,8 +185,13 @@ def run_selected_workflow(self) -> None:  # noqa: D401
     self._log_box.configure(state="normal")
     self._log_box.delete("1.0", "end")
     self._log_box.configure(state="disabled")
+    # 捲到「執行狀態」log，否則進度顯示在卡片下方被壓住，使用者看不到跑了什麼
+    # （2026-09-28：使用者回報「不知道執行了什麼」）。
+    log_frame = getattr(self, "_log_frame", None)
+    if log_frame is not None and hasattr(self, "_scroll_to"):
+        self._scroll_to(log_frame)
     # UI 更新交給 _run_workflow_bg（主執行緒建佇列＋輪詢器），worker 執行緒不碰 Tk。
-    self._run_workflow_bg(wf, path)
+    self._run_workflow_bg(wf, path, real=real)
 
 
 def get_workflow(self, wf_id: str):  # noqa: D401

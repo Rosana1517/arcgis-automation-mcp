@@ -4,10 +4,7 @@ from gui_workflow_logic import (
     build_custom_tab,
     clear_custom_form,
     on_add_edge_clicked,
-    on_add_node_clicked,
     on_load_custom_clicked,
-    on_remove_edge_clicked,
-    on_remove_node_clicked,
     on_save_custom_clicked,
 )
 from gui_workflow_tabs import (
@@ -26,10 +23,7 @@ def attach_workflow_methods(cls) -> None:
     cls._build_custom_tab       = build_custom_tab
     cls._load_workflow_cards    = load_workflow_cards
     cls._run_selected_workflow  = run_selected_workflow
-    cls._on_add_node_clicked    = on_add_node_clicked
-    cls._on_remove_node_clicked = on_remove_node_clicked
     cls._on_add_edge_clicked    = on_add_edge_clicked
-    cls._on_remove_edge_clicked = on_remove_edge_clicked
     cls._on_save_custom_clicked = on_save_custom_clicked
     cls._on_load_custom_clicked = on_load_custom_clicked
     cls._clear_custom_form      = clear_custom_form
@@ -102,7 +96,7 @@ def run_workflow_bg(self, wf, project_path: str) -> None:  # noqa: D401
 
     def _progress(done, total_n, label, result):
         idx[0] += 1
-        q.put(("node", idx[0], total, label, result.get("success", False)))
+        q.put(("node", idx[0], total, label, result.get("success", False), result))
 
     try:
         result = execute_workflow(wf, mcp, project_path, progress_callback=_progress)
@@ -111,20 +105,62 @@ def run_workflow_bg(self, wf, project_path: str) -> None:  # noqa: D401
         q.put(("error", str(exc)))
 
 
-def _run_workflow_bg(self, wf, project_path: str) -> None:  # noqa: D401
-    """主執行緒：設定測試模式橫幅／說明、建立事件佇列、啟動 worker 與輪詢器。"""
+def run_workflow_real_bg(self, wf, project_path: str) -> None:  # noqa: D401
+    """背景執行緒：對真實 ArcGIS 專案執行整條工作流（真跑，不 mock）。
+
+    建真實 mcp_tools（偵測環境→開 job store→組 adapter），呼叫 execute_workflow；
+    agent 節點會自動用環境變數 LLM_* 建 LLM client。任何例外轉成友善訊息丟進佇列，
+    絕不從此執行緒碰 Tk 元件。需要 ArcGIS 與種子 blank_seed.mxd，缺了會在此報錯。"""
+    from arcgis_automation import composition_root, jobs_store
+    from arcgis_automation.workflow.executor import execute_workflow
+    q = self._wf_queue
+    total = len(wf.nodes)
+    idx = [0]
+
+    def _progress(done, total_n, label, result):
+        idx[0] += 1
+        q.put(("node", idx[0], total, label, result.get("success", False), result))
+
+    try:
+        env = composition_root.engine_router.detect_environment()
+        store = jobs_store.open_or_restore(log=lambda *_a, **_k: None)
+        mcp = composition_root.build_mcp_tools(store=store,
+                                               detect_environment=lambda: env)
+        # executor 的節點以 job_id 取狀態，不是原始路徑——必須先替這個專案建 job，
+        # 再把 job_id 丟給 execute_workflow（否則每個節點都會報「job_id 不存在」，
+        # 2026-09-28 真跑實測抓到）。工作流節點是明確步驟、不走 LLM 規劃，spec 給空即可。
+        job_id = store.create_job(project_path, env.adapter_used, {})
+        result = execute_workflow(wf, mcp.for_job(job_id), project_path, progress_callback=_progress,
+                                  audit_callback=lambda audit: store.record_agent_audit(job_id, audit))
+        q.put(("done", result.all_succeeded, result.success_count, result.failure_count))
+    except Exception as exc:  # noqa: BLE001
+        q.put(("error", str(exc)))
+
+
+def _run_workflow_bg(self, wf, project_path: str, real: bool = False) -> None:  # noqa: D401
+    """主執行緒：設定橫幅／說明、建立事件佇列、啟動 worker（真跑或示範）與輪詢器。"""
     import queue as _queue
     import threading
-    self._mock_mode = True  # type: ignore[attr-defined]
-    if hasattr(self, "_mode_banner"):
-        self._mode_banner.configure(text="\U0001f6e8️  測試模式 — 不消耗 API Token")
+    self._wf_real = real  # type: ignore[attr-defined]  # 供 _poll_wf_queue 決定用語
+    self._mock_mode = not real  # type: ignore[attr-defined]
     self._log_box.configure(state="normal")
-    self._log_box.insert("end",
-                         "\U0001f6c8 測試模式：AI 專家節點會實際檢查；需要 ArcGIS 或"
-                         "完整 AI 規劃的節點僅示範，會標為「測試略過」，不是錯誤。\n", "step")
+    if real:
+        if hasattr(self, "_mode_banner"):
+            self._mode_banner.configure(text="⚙  正式執行 — 對真實 ArcGIS 專案操作")
+        self._log_box.insert("end",
+                             "⚙ 正式執行：對真實專案逐一執行工作流節點；"
+                             "需要 ArcGIS 與種子 .mxd，若缺會直接報錯。\n", "step")
+        worker = run_workflow_real_bg
+    else:
+        if hasattr(self, "_mode_banner"):
+            self._mode_banner.configure(text="\U0001f6e8️  測試模式 — 不消耗 API Token")
+        self._log_box.insert("end",
+                             "\U0001f6c8 測試模式：AI 專家節點會實際檢查；需要 ArcGIS 或"
+                             "完整 AI 規劃的節點僅示範，會標為「測試略過」，不是錯誤。\n", "step")
+        worker = run_workflow_bg
     self._log_box.configure(state="disabled")
     self._wf_queue = _queue.Queue()  # type: ignore[attr-defined]
-    threading.Thread(target=run_workflow_bg, args=(self, wf, project_path),
+    threading.Thread(target=worker, args=(self, wf, project_path),
                      daemon=True).start()
     self._poll_wf_queue()
 
@@ -137,20 +173,41 @@ def _poll_wf_queue(self) -> None:  # noqa: D401
         while True:
             ev = self._wf_queue.get_nowait()
             self._log_box.configure(state="normal")
+            real = getattr(self, "_wf_real", False)
             if ev[0] == "node":
-                _, i, total, label, ok = ev
-                tag, prefix = ("success", "[通過]") if ok else ("step", "[測試略過]")
+                _, i, total, label, ok, node_result = ev
+                preview_only = bool(node_result.get("result", {}).get("preview_only"))
+                if ok:
+                    tag, prefix = "success", "[預覽完成]" if preview_only else "[通過]"
+                elif real:
+                    tag, prefix = "error", "[失敗]"       # 真跑失敗＝真的錯誤
+                else:
+                    tag, prefix = "step", "[測試略過]"     # 示範：非錯誤
                 self._log_box.insert("end", prefix + " " + label + "\n", tag)
+                if preview_only:
+                    preview = node_result.get("result", {}).get("preview", {})
+                    token = preview.get("change_token", "")
+                    summary = preview.get("diff_summary", "")
+                    self._log_box.insert("end", "  待人工批准；token=" + token + "\n", "step")
+                    if summary:
+                        self._log_box.insert("end", "  " + summary + "\n", "step")
                 ratio = max(0, min(1, i / max(1, total)))
                 w = self._progress_bar.winfo_width()
                 if w <= 1:
                     w = self._progress_bar.winfo_reqwidth()
-                self._progress_bar.coords(self._progress_fill, 2, 2, 2 + (w - 4) * ratio, 12)
+                self._progress_bar.coords(self._progress_fill, 2, 2, 2 + (w - 4) * ratio, 14)
                 self._step_label.configure(text=label)
                 self._step_counter.configure(text=str(i) + " / " + str(total))
             elif ev[0] == "done":
                 _, all_ok, sc, fc = ev
-                if all_ok:
+                if real:
+                    if all_ok:
+                        self._log_box.insert("end", "✅ 執行完成：所有節點成功！\n", "success")
+                    else:
+                        self._log_box.insert("end",
+                                             "⚠️ 執行完成：" + str(sc) + " 個節點成功、" + str(fc)
+                                             + " 個失敗，請看上方標「[失敗]」的節點訊息。\n", "error")
+                elif all_ok:
                     self._log_box.insert("end", "✅ 測試示範完成：所有節點通過！\n", "success")
                 else:
                     self._log_box.insert("end",
@@ -187,4 +244,4 @@ def _wf_finish(self) -> None:  # noqa: D401
     w = self._progress_bar.winfo_width()
     if w <= 1:
         w = self._progress_bar.winfo_reqwidth()
-    self._progress_bar.coords(self._progress_fill, 2, 2, 2, 12)
+    self._progress_bar.coords(self._progress_fill, 2, 2, 2, 14)

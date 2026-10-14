@@ -177,7 +177,7 @@ def reset_progress(root_gui) -> None:
     對話框會錯誤地附上第一次殘留的錯誤摘要。這裡一併歸零。
     """
     root_gui._step_label.configure(text="請先選擇任務")
-    root_gui._progress_bar.coords(root_gui._progress_fill, 2, 2, 2, 12)
+    root_gui._progress_bar.coords(root_gui._progress_fill, 2, 2, 2, 14)
     root_gui._step_counter.configure(text="")
     root_gui._pending_errors = None
 
@@ -191,7 +191,7 @@ def _set_step(root_gui, index: int, label: str) -> None:
     width = bar.winfo_width()
     if width <= 1:  # 尚未 map 到畫面時 winfo_width() 回傳 1
         width = bar.winfo_reqwidth()
-    bar.coords(root_gui._progress_fill, 2, 2, 2 + (width - 4) * ratio, 12)
+    bar.coords(root_gui._progress_fill, 2, 2, 2 + (width - 4) * ratio, 14)
     root_gui._step_counter.configure(text=f"步驟 {index} / {root_gui._total_steps}")
 
 

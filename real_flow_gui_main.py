@@ -24,6 +24,7 @@ from gui_widgets import _StructuredLog, refresh_sources_display
 from arcgis_automation.gui_presets import HELP_TEXTS, STEP_MARKERS, TASK_FIELDS, TASKS
 from arcgis_automation.llm_clients.agent_registry import LLMAgent
 from arcgis_automation.structured_logger import StructuredLogger
+from arcmap_mcp_server.diagnostics import collect_diagnostics
 from gui_workflow import attach_workflow_methods
 
 
@@ -119,7 +120,6 @@ class SmokeTestGUI:
             visible_fields.append("image")
         visible_fields += ["output", "description"]
         hints = [HELP_TEXTS.get(f, "") for f in visible_fields]
-        self._help_detail = "\n\n".join(hints)
         summary = "；".join(h.split("\n", 1)[0] for h in hints if h)
         self._help_var.set(summary)
         # 使用者主動選任務後，自動捲到輸入區——否則輸入欄被 12 張卡片壓在下方、
@@ -142,7 +142,7 @@ class SmokeTestGUI:
     def _build_tab_bar(self) -> None:
         """在標題與內容區之間插入工作模式切換列（Neumorphism 圓角 tab）。"""
         from gui_theme import ACCENT as _ACC, MUTED as _MUT, SHADOW_DARK as _S_DK, SHADOW_LIGHT as _S_LT
-        from gui_widgets import _neu_card as _draw_neu
+        from gui_draw import _neu_card as _draw_neu
         tab_bar = tk.Frame(self._root, bg=_BG, height=36)
         tab_bar.pack(fill="x", before=self._scroll_canvas)
         tab_bar.pack_propagate(False)
@@ -161,11 +161,12 @@ class SmokeTestGUI:
     def _redraw_tabs(self) -> None:
         """依 _current_tab 重繪 Canvas 上的 Neumorphism 圓角 tab。"""
         from gui_theme import ACCENT as _ACC, MUTED as _MUT, FG as _FG, SHADOW_DARK as _S_DK, SHADOW_LIGHT as _S_LT
-        from gui_widgets import _neu_card as _draw_neu
+        from gui_draw import _neu_card as _draw_neu
         cv = getattr(self, "_tab_canvas", None)
         if cv is None:
             return
         cv.delete("all")
+        self._tab_btns = []
         x = 8
         for name, label in getattr(self, "_tab_items", []):
             w = 26 + 13 * len(label)
@@ -250,3 +251,7 @@ class SmokeTestGUI:
         self._agent_var.set(LLMAgent.OPENAI_COMPATIBLE.value)
         reset_progress(self)
         self._status_var.set("已清除 — 請重新選擇任務")
+
+    def _create_diagnostics(self) -> None:
+        path = collect_diagnostics(os.path.join(os.getcwd(), "diagnostics"))
+        messagebox.showinfo("診斷包已產生", "請將此檔案提供給支援人員：\n%s" % path)

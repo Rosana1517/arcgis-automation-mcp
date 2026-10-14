@@ -7,8 +7,9 @@ from tkinter import filedialog, messagebox
 
 from arcgis_automation.workflow.models import Workflow, WorkflowNode, WorkflowEdge
 from arcgis_automation.workflow.store import WorkflowStore
-from gui_workflow_form import add_edge_row, add_node_row, remove_node_row
+from gui_workflow_form import add_edge_row, add_node_row
 from gui_theme import (
+    FONT_CJK as _F_CJK, FONT_MONO as _F_MONO,
     ACCENT as _ACC, BG as _BG, BORDER as _BDR, DARK as _DARK, FG as _FG,
     LIGHT as _LIT, MUTED as _MUT, RUST as _RUST, SURFACE as _SURFACE,
 )
@@ -20,7 +21,7 @@ def build_custom_tab(self) -> None:  # noqa: D401
     meta = tk.Frame(tab, bg=_BG)
     meta.pack(fill="x", padx=16, pady=(4, 4))
     tk.Label(meta, text="基本資訊",
-             font=("Georgia", 10, "bold"), fg=_ACC, bg=_BG, anchor="w"
+             font=(_F_CJK, 10, "bold"), fg=_ACC, bg=_BG, anchor="w"
              ).pack(anchor="w")
 
     def _meta_row(label, var, width_hint=14):
@@ -30,7 +31,7 @@ def build_custom_tab(self) -> None:  # noqa: D401
                  font=("Microsoft JhengHei", 9), fg=_MUT, bg=_BG
                  ).pack(side="left")
         ent = tk.Entry(fr, textvariable=var,
-                       font=("Courier New", 10), bg=_SURFACE, fg=_FG,
+                       font=(_F_MONO, 10), bg=_SURFACE, fg=_FG,
                        relief="solid", bd=1, highlightthickness=0)
         ent.pack(side="left", fill="x", expand=True, padx=(6, 4))
         return ent
@@ -57,7 +58,7 @@ def build_custom_tab(self) -> None:  # noqa: D401
     node_hdr = tk.Frame(tab, bg=_BG)
     node_hdr.pack(fill="x", padx=16, pady=(10, 4))
     tk.Label(node_hdr, text="節點",
-             font=("Georgia", 10, "bold"), fg=_ACC, bg=_BG, anchor="w"
+             font=(_F_CJK, 10, "bold"), fg=_ACC, bg=_BG, anchor="w"
              ).pack(side="left")
     tk.Button(node_hdr, text="\u23ea  新增節點",
               command=lambda: add_node_row(self),
@@ -72,7 +73,7 @@ def build_custom_tab(self) -> None:  # noqa: D401
     edge_hdr = tk.Frame(tab, bg=_BG)
     edge_hdr.pack(fill="x", padx=16, pady=(10, 4))
     tk.Label(edge_hdr, text="連接（節點間的執行順序）",
-             font=("Georgia", 10, "bold"), fg=_ACC, bg=_BG, anchor="w"
+             font=(_F_CJK, 10, "bold"), fg=_ACC, bg=_BG, anchor="w"
              ).pack(side="left")
     tk.Button(edge_hdr, text="\u23ea  新增連接",
               command=lambda: on_add_edge_clicked(self),
@@ -88,7 +89,7 @@ def build_custom_tab(self) -> None:  # noqa: D401
     btn_row.pack(fill="x", padx=16, pady=(12, 16))
     tk.Button(btn_row, text="\U0001f4be  儲存工作流",
               command=lambda: on_save_custom_clicked(self),
-              font=("Georgia", 11, "bold"), fg="#ffffff", bg=_ACC,
+              font=(_F_CJK, 11, "bold"), fg="#ffffff", bg=_ACC,
               relief="flat", padx=20, pady=6, cursor="hand2",
               activebackground=_DARK, activeforeground="#ffffff"
               ).pack(side="left")
@@ -115,29 +116,12 @@ def build_custom_tab(self) -> None:  # noqa: D401
     self._custom_tab = tab  # type: ignore[attr-defined]
 
 
-def on_add_node_clicked(self) -> None:  # noqa: D401
-    add_node_row(self)
-
-
-def on_remove_node_clicked(self) -> None:  # noqa: D401
-    if self._cw_nodes:  # type: ignore[attr-defined]
-        last = self._cw_nodes[-1]
-        last["frame"].destroy()
-        self._cw_nodes.pop()  # type: ignore[attr-defined]
-
-
 def on_add_edge_clicked(self) -> None:  # noqa: D401
     node_ids = [n["id_var"].get() for n in self._cw_nodes]  # type: ignore[attr-defined]
     if len(node_ids) < 2:
         messagebox.showwarning("提醒", "請先新增至少兩個節點，才能建立連接。")
         return
     add_edge_row(self)
-
-
-def on_remove_edge_clicked(self) -> None:  # noqa: D401
-    if self._cw_edges:
-        self._cw_edges[-1]["frame"].destroy()
-        self._cw_edges.pop()  # type: ignore[attr-defined]
 
 
 def on_save_custom_clicked(self) -> None:  # noqa: D401

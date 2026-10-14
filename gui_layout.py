@@ -20,8 +20,9 @@ from arcgis_automation.llm_clients.agent_registry import LLMAgent
 
 from gui_theme import (  # noqa: E402 -- 色票常數，見 gui_theme.py
     ACCENT as _ACC, BG as _BG, DARK as _DARK, FG as _FG,
-    LIGHT as _LIT, MUTED as _MUT, RUST as _RUST,
+    LIGHT as _LIT, MUTED as _MUT, RUST as _RUST, LED_ON as _LED, RULE as _RULE,
     SHADOW_DARK as _S_DK, SHADOW_LIGHT as _S_LT, SURFACE as _SURFACE,
+    FONT_CJK as _F_CJK, FONT_MONO as _F_MONO,
 )
 from gui_layout_detail import (  # noqa: E402 -- 詳細方法分開，便於拆檔控管行數
     _build_agent_selector,
@@ -91,28 +92,33 @@ def _init_container(self) -> None:  # noqa: D401
 
 
 def _build_header(self) -> None:  # noqa: D401
-    header = tk.Frame(self._root, bg=_BG, height=56)
+    header = tk.Frame(self._root, bg=_BG, height=62)
     header.pack(fill="x", before=self._scroll_canvas)
     header.pack_propagate(False)
-    tk.Label(header, text="\u2693  ARC / AUTOMATION",
-             font=("Courier New", 9), fg=_MUT, bg=_BG).pack(
-        side="left", padx=(20, 6), pady=(16, 0))
-    tk.Label(header, text="ArcGIS 自動化助手",
-             font=("Georgia", 16, "bold"), fg=_FG, bg=_BG).pack(
-        side="left", pady=10)
-    tk.Label(header, text="把想法交給 AI，專注在最後的地圖成果",
-             font=("Microsoft JhengHei", 9), fg=_MUT, bg=_BG).pack(
-        side="right", padx=20, pady=16)
-    # Neumorphism 底部陰影分隔線（外凸卡片的下緣深陰影）
-    tk.Frame(self._root, bg=_S_LT, height=1,
-             highlightthickness=0, bd=0).pack(fill="x", before=self._scroll_canvas)
-    tk.Frame(self._root, bg=_S_DK, height=2,
+    # 左：標題 + 副標（簡潔清楚，全 JhengHei）
+    left = tk.Frame(header, bg=_BG)
+    left.pack(side="left", padx=20, pady=9)
+    tk.Label(left, text="ArcGIS 自動化助手",
+             font=(_F_CJK, 16, "bold"), fg=_FG, bg=_BG, anchor="w").pack(anchor="w")
+    tk.Label(left, text="把想法交給 AI，專注在最後的地圖成果",
+             font=(_F_CJK, 9), fg=_MUT, bg=_BG, anchor="w").pack(anchor="w")
+    # 右：系統就緒狀態燈
+    status = tk.Frame(header, bg=_BG)
+    status.pack(side="right", padx=20)
+    led = tk.Canvas(status, width=10, height=10, bg=_BG,
+                    highlightthickness=0, bd=0)
+    led.create_oval(1, 1, 9, 9, fill=_LED, outline="")
+    led.pack(side="left", padx=(0, 6))
+    tk.Label(status, text="系統就緒",
+             font=(_F_CJK, 9), fg=_MUT, bg=_BG).pack(side="left")
+    # 柔和單線分隔（簡潔）
+    tk.Frame(self._root, bg=_RULE, height=1,
              highlightthickness=0, bd=0).pack(fill="x", before=self._scroll_canvas)
 
 
 def _init_action_bar(self) -> None:  # noqa: D401
     """固定在視窗底部的操作列（進度條 + 執行按鈕）。"""
-    tk.Canvas(self._root, height=1, bg=_S_DK, highlightthickness=0,
+    tk.Canvas(self._root, height=1, bg=_RULE, highlightthickness=0,
               bd=0).pack(fill="x", side="bottom")
     self._action_bar = tk.Frame(self._root, bg=_BG)
     self._action_bar.pack(fill="x", side="bottom")

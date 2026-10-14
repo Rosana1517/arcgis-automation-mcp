@@ -22,7 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from flask import Flask, jsonify, request, send_from_directory
 
-from arcgis_automation.workflow.models import Workflow, WorkflowNode, WorkflowEdge
+from arcgis_automation.application_service import (
+    ApplicationService,
+    HumanApproval,
+)
+from arcgis_automation.contracts import CapabilityProfile, ToolRequest
+from arcgis_automation.tool_registry import ToolRegistry
+from arcgis_automation.workflow.models import Workflow, WorkflowNode
 from arcgis_automation.workflow.executor import execute_workflow, validate_workflow_dag
 from arcgis_automation.workflow.presets import get_builtin_workflows
 from arcgis_automation.workflow.store import WorkflowStore
@@ -129,6 +135,93 @@ def validate_workflow():
     })
 
 
+def _build_application_service(project_path: str):
+    """建立單次 API 呼叫使用的 Application Service。
+
+    真實環境才會呼叫 environment detector；本函式不執行 ArcPy，
+    直到 preview／commit 端點明確進入既有 MCP adapter。
+    """
+    from arcgis_automation.composition_root import build_mcp_tools
+    from arcgis_automation import engine_router, jobs_store
+
+    store = jobs_store.open_or_restore()
+    env = engine_router.detect_environment()
+    job_id = store.create_job(project_path, env.adapter_used, {})
+    mcp_tools = build_mcp_tools(store=store, detect_environment=lambda: env)
+    backend = "arcmap" if env.adapter_used == "arcpy_legacy" else "arcgis_pro"
+    profile = CapabilityProfile(
+        backend=backend,
+        product="ArcGIS Desktop" if backend == "arcmap" else "ArcGIS Pro",
+        version="unknown",
+        runtime_type=backend,
+        python_executable=env.python_exe,
+        status="ready",
+        arcpy_available=True,
+        evidence_level="real_machine",
+    )
+    return job_id, ApplicationService(mcp_tools, ToolRegistry(), profile)
+
+
+@app.route("/api/tool/preview", methods=["POST"])
+@_token_required
+def preview_tool():
+    """提出受控工具預覽；此端點不提交 ArcGIS 變更。"""
+    data = request.get_json(silent=True) or {}
+    project_path = data.get("project_path", "")
+    tool = data.get("tool", "")
+    arguments = data.get("arguments", {})
+    request_id = data.get("request_id", "")
+    if not project_path or not tool or not isinstance(arguments, dict) or not request_id:
+        return jsonify({"ok": False, "error": "project_path、tool、arguments、request_id 為必填"}), 400
+    try:
+        job_id, service = _build_application_service(project_path)
+        preview = service.preview_tool(job_id, ToolRequest(tool, arguments, request_id))
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"ok": True, "job_id": job_id, "preview": preview.to_dict()})
+
+
+@app.route("/api/tool/commit", methods=["POST"])
+@_token_required
+def commit_tool():
+    """提交已預覽的工具；必須附帶人工批准資料。"""
+    data = request.get_json(silent=True) or {}
+    project_path = data.get("project_path", "")
+    preview_data = data.get("preview", {})
+    request_data = data.get("request", {})
+    approval_data = data.get("approval", {})
+    required_preview = ("job_id", "request_id", "tool", "preview_token", "request_digest")
+    if not project_path or any(not preview_data.get(key) for key in required_preview):
+        return jsonify({"ok": False, "error": "缺少完整 preview 資料"}), 400
+    try:
+        job_id, service = _build_application_service(project_path)
+        # 使用預覽本身的 job_id；此請求只重建 service，不替換既有 pending change。
+        service._mcp_tools._store.get_job(preview_data["job_id"])
+        request_model = ToolRequest(
+            request_data["tool"], request_data.get("arguments", {}), request_data["request_id"]
+        )
+        from arcgis_automation.application_service import PreviewRecord
+        preview = PreviewRecord(
+            job_id=preview_data["job_id"],
+            request_id=preview_data["request_id"],
+            tool=preview_data["tool"],
+            preview_token=preview_data["preview_token"],
+            request_digest=preview_data["request_digest"],
+            preview_path=preview_data.get("preview_path"),
+            diff_summary=preview_data.get("diff_summary", ""),
+        )
+        approval = HumanApproval(
+            bool(approval_data.get("approved")),
+            str(approval_data.get("approved_by", "")),
+            str(approval_data.get("preview_token", "")),
+            str(approval_data.get("request_digest", "")),
+        )
+        result = service.commit_tool(request_model, preview, approval)
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"ok": True, "result": result})
+
+
 @app.route("/api/workflow/run", methods=["POST"])
 @_token_required
 def run_workflow():
@@ -145,20 +238,37 @@ def run_workflow():
     # 否則使用 fake_mcp（適合測試與無 ArcGIS 環境的開發階段）
     if os.environ.get("ARCGIS_USE_REAL_MCP", "").strip().lower() in ("1", "true", "yes"):
         from arcgis_automation.composition_root import build_mcp_tools
-        real_mcp = build_mcp_tools()
+        from arcgis_automation import jobs_store
+        from arcgis_automation import engine_router
+        store = jobs_store.open_or_restore()
+        real_mcp = build_mcp_tools(store=store)
+        env = engine_router.detect_environment()
+        job_id = store.create_job(project_path, env.adapter_used, {})
+        # 工作識別碼只用於固定審計與 MCP job scope；ArcMap executor 必須收到實際 .mxd 路徑。
+        workflow_mcp = real_mcp.for_job(job_id)
+        execution_project = project_path
     else:
         from unittest import mock
         real_mcp = mock.Mock()
         real_mcp.read_state.return_value = {"layers": [], "supported_actions": []}
         real_mcp.propose_change.return_value = {"change_token": "test-token", "preview_path": None, "diff_summary": "test"}
         real_mcp.confirm_commit.return_value = {"success": True, "revision_id": 1}
+        real_mcp._is_mock = True
+        real_mcp.llm_client = mock.Mock()
+        real_mcp.llm_client.chat_json.return_value = {"issues": [], "findings": []}
+        store = None
+        workflow_mcp = real_mcp
+        execution_project = project_path
 
-    result = execute_workflow(wf, real_mcp, project_path)
+    audit_callback = (lambda audit: store.record_agent_audit(job_id, audit)) if store is not None else None
+    result = execute_workflow(wf, workflow_mcp, execution_project, audit_callback=audit_callback)
     return jsonify({
         "ok": True,
         "success": result.all_succeeded,
         "success_count": result.success_count,
         "failure_count": result.failure_count,
+        "job_id": job_id if store is not None else None,
+        "agent_audits": store.get_agent_audits(job_id) if store is not None else [],
         "steps": [
             {
                 "node_id": s["node_id"],
@@ -167,6 +277,10 @@ def run_workflow():
                 "success": s.get("success", False),
                 "error": s.get("error", ""),
                 "skipped": s.get("skipped", False),
+                # preview-only 工作流必須把 token 與摘要交回呼叫端，
+                # 由 Application Service 的 commit endpoint 接受人工批准。
+                "preview_only": s.get("result", {}).get("preview_only", False),
+                "preview": s.get("result", {}).get("preview"),
             }
             for s in result.step_results
         ],
@@ -187,13 +301,22 @@ def run_single_node():
 
     if os.environ.get("ARCGIS_USE_REAL_MCP", "").strip().lower() in ("1", "true", "yes"):
         from arcgis_automation.composition_root import build_mcp_tools
+        from arcgis_automation import engine_router, jobs_store
         real_mcp = build_mcp_tools()
+        store = jobs_store.open_or_restore()
+        env = engine_router.detect_environment()
+        job_id = store.create_job(project_path, env.adapter_used, {})
+        # 真實工作流節點只能產生預覽；提交必須由 Application Service
+        # 收到人工批准後處理。這裡使用 job scope 以阻擋節點直接 commit。
+        real_mcp = real_mcp.for_job(job_id)
     else:
         from unittest import mock
         real_mcp = mock.Mock()
         real_mcp.read_state.return_value = {"layers": [], "supported_actions": []}
         real_mcp.propose_change.return_value = {"change_token": "test-token", "preview_path": None, "diff_summary": "test"}
         real_mcp.confirm_commit.return_value = {"success": True, "revision_id": 1}
+        store = None
+        job_id = None
 
     from arcgis_automation.workflow.executor import execute_single_node
     result = execute_single_node(node, real_mcp, project_path)
@@ -203,6 +326,8 @@ def run_single_node():
         "node_id": result.get("node_id"),
         "label": result.get("label", ""),
         "error": result.get("error", ""),
+        "preview_only": result.get("result", {}).get("preview_only", False),
+        "preview": result.get("result", {}).get("preview"),
     })
 
 

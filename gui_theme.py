@@ -1,41 +1,58 @@
 # -*- coding: utf-8 -*-
-"""GUI 配色常數（Neumorphism 風格，柔和薰衣草色系）。
+"""GUI 設計 token —— Painting the Past「Soft Loft」柔和色卡。
 
-Neumorphism 核心：
-- 所有元素底色與背景相同（_BG），靠雙色陰影製造立體感
-- Raised（外凸）：左下白亮高光 + 右上深灰陰影 → 元素「浮起」
-- Inset（內凹）：左上深灰 + 右下白亮 → 元素「壓入」
-- 圓角卡片用 Canvas 繪製（tkinter Frame 無圓角）
+設計原則：
+- 低彩度、柔和、明亮的紙灰底色，卡片以微亮白浮起，靠柔和陰影分層。
+- 唯一強調色＝鼠尾草綠（取自色卡 Cottage Green / Green Tea 之間），不搶眼。
+- 全介面文字一律 Microsoft JhengHei。
+- 版面簡潔：少裝飾、文字不越界、留白清楚。
+
+色卡對照（Painting the Past SOFT LOFT）：
+  Pure White / Old White / Monument Grey / Pearl Grey / Cape Cod Grey / Loft
+  Muslin / Canvas / Hampton Grey / Lime White / Green Tea / Cottage Green
+
+⚠️ 相容性：本檔匯出的常數名稱不可刪除（多檔 import），僅可調整色值或新增。
 """
 
 # ── 基底色 ───────────────────────────────────────────────────────────────────
-BG      = "#EDF0F5"  # 視窗底色（柔和薰衣草白）
-SURFACE = "#EDF0F5"  # 卡片／按鈕底色（與 BG 相同，靠陰影區分層級）
+BG      = "#E7E4D7"  # 視窗底色（Old White，溫暖紙灰）
+SURFACE = "#F4F2EA"  # 卡片／按鈕底色（近 Pure White，浮於背景）
+PANEL   = "#F4F2EA"  # 面板
+RECESS  = "#DEDBCE"  # 內凹槽底（輸入框、log）
 
 # ── 文字色 ───────────────────────────────────────────────────────────────────
-FG    = "#2C3A4B"  # 主要文字（深藍灰）
-MUTED = "#7A8A9E"  # 次要文字（中灰藍）
+FG    = "#474C49"  # 主要文字（柔炭綠灰，非純黑）
+MUTED = "#8A8F87"  # 次要文字／標籤
 
-# ── 強調色 ───────────────────────────────────────────────────────────────────
-ACCENT      = "#5B7DEE"  # 主要按鈕／選取態（藍紫）
-ACCENT_DARK = "#4A65CC"  # 按下／hover 深色
+# ── 強調色（柔和鼠尾草綠）────────────────────────────────────────────────────
+ACCENT      = "#8E9A82"  # 主要按鈕／選取態（Cottage / Green Tea 之間）
+ACCENT_DARK = "#75826A"  # 按下／hover 深色
+ACCENT_GLOW = "#A6B195"  # 高光
 
-# ── Neumorphism 陰影色（比 BG 深／淺 1-2 個色階）──────────────────────────
-# Raised（外凸）：左上高光 + 右下陰影
-SHADOW_LIGHT = "#F8FAFD"  # 左上白亮高光
-SHADOW_DARK  = "#C5CDD9"  # 右下深灰陰影
-# Inset（內凹）：左上陰影 + 右下高光
-INSET_LIGHT = "#F8FAFD"
-INSET_DARK  = "#B8C0CC"
+# ── 柔和陰影色（光源左上 45°）────────────────────────────────────────────────
+SHADOW_LIGHT = "#FFFFFF"  # 左上高光
+SHADOW_DARK  = "#CFCCBE"  # 右下柔和暖灰陰影
+INSET_LIGHT  = "#FBFAF4"  # 內凹右下高光
+INSET_DARK   = "#C4C1B2"  # 內凹左上陰影
 
-# ── 狀態色 ───────────────────────────────────────────────────────────────────
-DARK   = "#3A4A5E"  # 頁首深色底
-LIGHT  = "#DEE3ED"  # 次要按鈕底色
-RULE   = "#D0D5E0"  # 分隔線
-RUST   = "#C05050"  # 破壞性操作（清除）
-MOSS   = "#4A9B6E"  # 次強調綠
-BORDER = "#C5CDD9"  # 描邊／分隔線
+# ── 深色面板（狀態列，柔和不刺眼）────────────────────────────────────────────
+DARK       = "#565B54"  # 深鼠尾灰
+DARK_SLATE = "#4E534E"
+
+# ── 次要 / 分隔 / 狀態 ────────────────────────────────────────────────────────
+LIGHT  = "#DEDBCE"  # 次要按鈕底色
+RULE   = "#CFCCBE"  # 分隔線
+BORDER = "#BDBAAB"  # 較深分隔線
+RUST   = "#9C8468"  # 破壞性操作（柔和暖褐，取自 Canvas 加深）
+MOSS   = "#8E9A82"  # 成功／運作中（＝鼠尾草綠）
+SCREW  = "#C4C1B2"  # （保留）
+LED_ON = "#8E9A82"  # 狀態燈（綠）
 
 # ── 進度條色 ─────────────────────────────────────────────────────────────────
-PROGRESS_BG   = "#DEE3ED"  # 進度槽底色
-PROGRESS_FILL = "#5B7DEE"  # 進度填滿色
+PROGRESS_BG   = "#DEDBCE"  # 進度槽底色
+PROGRESS_FILL = "#8E9A82"  # 進度填滿色（鼠尾草綠）
+
+# ── 字型 token（全介面統一 Microsoft JhengHei）──────────────────────────────
+FONT_CJK  = "Microsoft JhengHei"
+FONT_SANS = "Microsoft JhengHei"
+FONT_MONO = "Microsoft JhengHei"

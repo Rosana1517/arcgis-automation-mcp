@@ -5,7 +5,9 @@ import tkinter as tk
 from arcgis_automation.workflow.models import Workflow
 from arcgis_automation.workflow.node_types import NODE_TYPE_INFO
 
+from gui_draw import _rounded, _neu_card
 from gui_theme import (
+    FONT_CJK as _F_CJK, FONT_MONO as _F_MONO,
     ACCENT as _ACC, BG as _BG, FG as _FG, MUTED as _MUT,
     RUST as _RUST, SHADOW_DARK as _S_DK, SHADOW_LIGHT as _S_LT,
     SURFACE as _SURFACE,
@@ -28,28 +30,6 @@ def make_node_type_options() -> list:
     return items
 
 
-def _rounded(canvas, x, y, w, h, r, fill="", outline="", width=0) -> None:
-    """在 canvas 上繪製圓角矩形。"""
-    pts = [
-        x + r, y,  x + w - r, y,  x + w, y,  x + w, y + r,
-        x + w, y + h - r,  x + w, y + h,  x + w - r, y + h,
-        x + r, y + h,  x, y + h,  x, y + h - r,
-        x, y + r,  x, y,
-    ]
-    canvas.create_polygon(pts, smooth=True, fill=fill, outline=outline,
-                          width=width)
-
-
-def _neu_card(canvas, x, y, w, h, r=10, selected=False) -> None:
-    """Neumorphism 外凸卡片：左上高光 + 右下陰影 + 主體 + 選取框線。"""
-    off = 3
-    _rounded(canvas, x + off, y + off, w, h, r, fill=_S_DK)
-    _rounded(canvas, x - off, y - off, w, h, r, fill=_S_LT)
-    _rounded(canvas, x, y, w, h, r, fill=_SURFACE)
-    if selected:
-        _rounded(canvas, x, y, w, h, r, outline=_ACC, width=2)
-
-
 class WorkflowCard(tk.Frame):
     """工作流卡片：Canvas 繪製的 Neumorphism 圓角卡片，文字不壓縮。"""
 
@@ -68,7 +48,9 @@ class WorkflowCard(tk.Frame):
         self._selected = False
         self._canvas: tk.Canvas | None = None
         self.bind("<Configure>", self.on_configure)
-        self.bind("<Button-1>", self._on_canvas_click)
+        # ⚠️ 點擊必須綁在 canvas，不能綁 Frame：canvas 覆蓋整張卡會攔截點擊，
+        # 綁在 Frame 的 <Button-1> 永遠收不到 → 手冊/自訂卡片點了沒反應
+        # （與 _TaskCard 相同的坑，見 commit 180bf19）。實際綁定在 on_configure。
 
     def _select(self) -> None:
         self._select_cb(self._wf.id)
@@ -103,7 +85,7 @@ class WorkflowCard(tk.Frame):
         self._canvas.create_text(ix, ty + 22, anchor="w", text=self._desc(),
                                  font=("Microsoft JhengHei", 8), fill=_MUT)
         self._canvas.create_text(ix, ty + 42, anchor="w", text=self._nodes_text(),
-                                 font=("Courier New", 8), fill=_MUT)
+                                 font=(_F_MONO, 8), fill=_MUT)
 
         sep_y = ty + 62
         self._canvas.create_line(ix, sep_y, ix + iw, sep_y, fill=_S_DK)
@@ -112,7 +94,7 @@ class WorkflowCard(tk.Frame):
         bx, bw = ix, 90
         _neu_card(self._canvas, bx, btn_y, bw, 28, r=8)
         self._canvas.create_text(bx + bw / 2, btn_y + 14, text="▶ 執行",
-                                 font=("Georgia", 9, "bold"), fill=_ACC)
+                                 font=(_F_CJK, 9, "bold"), fill=_ACC)
         if not self._is_builtin:
             tx = ix + iw - 56
             _neu_card(self._canvas, tx, btn_y, 56, 28, r=8)
@@ -155,6 +137,7 @@ class WorkflowCard(tk.Frame):
         self._canvas = tk.Canvas(self, width=w, height=self._H,
                                  bg=_BG, highlightthickness=0, bd=0)
         self._canvas.pack(fill="x")
+        self._canvas.bind("<Button-1>", self._on_canvas_click)
         self._redraw()
 
     def set_selected(self, selected: bool) -> None:

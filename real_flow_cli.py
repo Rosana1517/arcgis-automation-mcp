@@ -20,7 +20,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from real_flow_core import FlowOutcome, _error_summary, run_flow
+from arcgis_automation.application_service import HumanApproval
 from arcgis_automation.structured_logger import StructuredLogger
+from arcmap_mcp_server.diagnostics import collect_diagnostics
 
 
 def _validate_project(args: argparse.Namespace) -> None:
@@ -62,15 +64,38 @@ def _on_results(outcome: FlowOutcome, errors: list) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="ArcGIS 自動化核心流程冒煙測試（不走 MCP，直接呼叫組裝根）")
-    parser.add_argument("project_path", help="目標 .mxd / .aprx 路徑")
+    parser.add_argument("project_path", nargs="?", help="目標 .mxd / .aprx 路徑")
     parser.add_argument("--text", help="需求描述文字，會真的送去 LLM API 分析")
     parser.add_argument("--image", help="範例圖面路徑（可跟 --text 一起給，也可單獨給")
+    parser.add_argument("--approve", action="store_true",
+                        help="每個預覽步驟逐一要求人工確認後才提交")
+    parser.add_argument("--diagnostics", metavar="DIR", help="產生診斷 ZIP 到指定目錄後結束")
     args = parser.parse_args()
+    if args.diagnostics:
+        print(f"診斷包：{collect_diagnostics(args.diagnostics, include_arcmap=True)}")
+        return 0
+    if not args.project_path:
+        parser.error("未指定 project_path；或使用 --diagnostics DIR")
     if not args.text and not args.image:
         parser.error("--text 與 --image 至少要給一個")
     _validate_project(args)
 
+    print("[模式] 真實 ArcGIS")
     logger = StructuredLogger(print)
+    def approval_callback(preview):
+        if not args.approve:
+            return None
+        print("\n=== 待人工批准的預覽 ===")
+        print(f"工具：{preview.tool}")
+        print(f"差異：{preview.diff_summary}")
+        print(f"預覽檔：{preview.preview_path or '(無)'}")
+        answer = input("輸入 APPROVE 提交，其他內容取消：").strip()
+        if answer != "APPROVE":
+            return None
+        approved_by = input("請輸入批准者識別：").strip()
+        if not approved_by:
+            return None
+        return HumanApproval(True, approved_by, preview.preview_token, preview.request_digest)
     try:
         success = run_flow(
             args.project_path,
@@ -78,6 +103,7 @@ def main() -> int:
             args.image,
             log=logger,
             results_callback=_on_results,
+            approval_callback=approval_callback,
         )
     finally:
         logger.close()

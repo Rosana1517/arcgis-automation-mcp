@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from gui_workflow_models import make_node_type_options
 from gui_theme import BG as _BG, FG as _FG, LIGHT as _LIT, MUTED as _MUT, RUST as _RUST, SURFACE as _SURFACE
+from gui_theme import FONT_CJK as _F_CJK, FONT_MONO as _F_MONO
 from arcgis_automation.workflow.node_types import NODE_TYPE_INFO
 
 from gui_workflow_form_params import (
@@ -20,9 +21,10 @@ class DynamicParamForm:
     """節點參數動態表單：下拉選單選動作 → 顯示相對應參數輸入欄位，
     並保留原始 JSON 編輯器作為進階備用。"""
 
-    def __init__(self, parent: tk.Frame) -> None:
+    def __init__(self, parent: tk.Frame,
+                 ntype_var: Optional[tk.StringVar] = None) -> None:
         self._parent = parent
-        self._ntype_var = tk.StringVar()
+        self._ntype_var = ntype_var if ntype_var is not None else tk.StringVar()
         self._mode_var = tk.StringVar(value="form")
         self._field_vars: dict[str, tk.StringVar] = {}
         self._param_frames: list[tk.Frame] = []
@@ -116,7 +118,7 @@ class DynamicParamForm:
             lbl.pack(side="left")
 
             var = tk.StringVar()
-            ent = tk.Entry(row, textvariable=var, font=("Courier New", 8),
+            ent = tk.Entry(row, textvariable=var, font=(_F_MONO, 8),
                             bg=_SURFACE, fg=_FG, relief="solid", bd=1,
                             highlightthickness=0)
             ent.pack(side="left", fill="x", expand=True, padx=(4, 0))
@@ -132,7 +134,7 @@ class DynamicParamForm:
         tk.Label(self._json_frame, text="原始 JSON（進階）", font=("Microsoft JhengHei", 8),
                  fg=_MUT, bg=_BG).pack(anchor="w")
         self._json_text = tkst.ScrolledText(self._json_frame, height=4,
-                                             font=("Courier New", 8),
+                                             font=(_F_MONO, 8),
                                              bg=_SURFACE, fg=_FG,
                                              relief="solid", bd=1,
                                              highlightthickness=0)
@@ -159,7 +161,6 @@ class DynamicParamForm:
         nd = node_data or {}
         ntype = nd.get("type", "add_layer")
         self._ntype_var.set(ntype)
-        self._on_type_changed()
         raw_json = nd.get("params_json", "{}")
         try:
             params = json.loads(raw_json) if raw_json else {}
@@ -180,16 +181,17 @@ def add_node_row(self: Any, data: Optional[Dict[str, str]] = None) -> None:
     frame = tk.Frame(self._nodes_frame, bg=_BG)
     frame.pack(fill="x", pady=3)
 
-    id_var = tk.StringVar()
-    type_var = tk.StringVar()
-    label_var = tk.StringVar()
-
     opts = make_node_type_options()
     type_vals = [o[0] for o in opts]
 
+    id_var = tk.StringVar()
+    default_type = "add_layer" if "add_layer" in type_vals else type_vals[0]
+    type_var = tk.StringVar(value=default_type)
+    label_var = tk.StringVar()
+
     tk.Label(frame, text="ID", font=("Microsoft JhengHei", 8),
              fg=_MUT, bg=_BG, width=6, anchor="w").pack(side="left")
-    tk.Entry(frame, textvariable=id_var, font=("Courier New", 8),
+    tk.Entry(frame, textvariable=id_var, font=(_F_MONO, 8),
              bg=_SURFACE, fg=_FG, relief="solid", bd=1,
              highlightthickness=0, width=14).pack(side="left", padx=(0, 4))
 
@@ -206,12 +208,7 @@ def add_node_row(self: Any, data: Optional[Dict[str, str]] = None) -> None:
              bg=_SURFACE, fg=_FG, relief="solid", bd=1,
              highlightthickness=0, width=14).pack(side="left", padx=(0, 4))
 
-    params_form = DynamicParamForm(frame)
-    params_form._ntype_var = type_var  # noqa: SLF001  同步類型下拉選單
-
-    tk.Button(frame, text="\u2715", font=("Microsoft JhengHei", 8),
-              fg=_RUST, bg=_SURFACE, relief="solid", bd=1, cursor="hand2",
-              command=lambda: remove_node_row(self)).pack(side="left", padx=(8, 0))
+    params_form = DynamicParamForm(frame, type_var)
 
     item: Dict[str, Any] = {
         "frame": frame,
@@ -220,6 +217,11 @@ def add_node_row(self: Any, data: Optional[Dict[str, str]] = None) -> None:
         "label_var": label_var,
         "params_form": params_form,
     }
+    tk.Button(frame, text="\u2715", font=("Microsoft JhengHei", 8),
+              fg=_RUST, bg=_SURFACE, relief="solid", bd=1, cursor="hand2",
+              command=lambda node_item=item: remove_node_row(self, node_item)).pack(
+                  side="left", padx=(8, 0)
+              )
     getattr(self, "_cw_nodes", []).append(item)  # type: ignore[attr-defined]
     if data:
         id_var.set(data.get("id", ""))
@@ -257,22 +259,30 @@ def add_edge_row(self: Any, data: Optional[Dict[str, str]] = None) -> None:
                      activebackground=_LIT, activeforeground=_FG, width=14)
     tgt_cb.pack(side="left", padx=(0, 4))
 
+    item: Dict[str, Any] = {"frame": frame, "src_var": src_var, "tgt_var": tgt_var}
     tk.Button(frame, text="\u2715", font=("Microsoft JhengHei", 8),
               fg=_RUST, bg=_SURFACE, relief="solid", bd=1, cursor="hand2",
-              command=lambda: getattr(self, "_cw_edges", []).pop() or  # type: ignore[attr-defined]
-                              getattr(self, "_cw_edges", []).pop()["frame"].destroy()  # type: ignore[attr-defined]
+              command=lambda edge_item=item: remove_edge_row(self, edge_item)
               ).pack(side="left", padx=(8, 0))
-
-    item: Dict[str, Any] = {"frame": frame, "src_var": src_var, "tgt_var": tgt_var}
     getattr(self, "_cw_edges", []).append(item)  # type: ignore[attr-defined]
     if data:
         src_var.set(data.get("source", node_ids[0] if node_ids else ""))
         tgt_var.set(data.get("target", node_ids[-1] if len(node_ids) > 1 else ""))
 
 
-def remove_node_row(self: Any) -> None:
-    """移除最後一個節點列。"""
+def remove_node_row(self: Any, item: Optional[Dict[str, Any]] = None) -> None:
+    """移除指定節點列；未指定時保留移除最後一列的相容行為。"""
     nodes: List[Dict[str, Any]] = getattr(self, "_cw_nodes", [])  # type: ignore[attr-defined]
     if nodes:
-        nodes[-1]["frame"].destroy()
-        nodes.pop()
+        target = item if item in nodes else nodes[-1]
+        target["frame"].destroy()
+        nodes.remove(target)
+
+
+def remove_edge_row(self: Any, item: Optional[Dict[str, Any]] = None) -> None:
+    """移除指定連接列；未指定時保留移除最後一列的相容行為。"""
+    edges: List[Dict[str, Any]] = getattr(self, "_cw_edges", [])  # type: ignore[attr-defined]
+    if edges:
+        target = item if item in edges else edges[-1]
+        target["frame"].destroy()
+        edges.remove(target)

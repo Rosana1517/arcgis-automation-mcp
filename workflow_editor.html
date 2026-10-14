@@ -437,19 +437,31 @@ function getNodeAtPosition(x, y) {
   return null;
 }
 
+function selectEdge(edgeId, e) {
+  if (e) e.stopPropagation();
+  selectedEdgeId = edgeId;
+  selectedNodeId = null;
+  showProps(null);
+  render();
+}
+
 function removeEdge(edgeId) {
   workflow.edges = workflow.edges.filter(e => e.id !== edgeId);
+  if (selectedEdgeId === edgeId) selectedEdgeId = null;
   log(`[刪除] 連線 ${edgeId}`, "warn");
   render();
 }
 
-function buildEdgePath(x1, y1, x2, y2, color, dashed) {
+function buildEdgePath(x1, y1, x2, y2, color, dashed, edgeId = "") {
   const dx = Math.abs(x2 - x1) * 0.5;
   const c1x = x1 + dx, c1y = y1;
   const c2x = x2 - dx, c2y = y2;
   const d = `M${x1},${y1} C${c1x},${c1y} ${c2x},${c2y} ${x2},${y2}`;
   const style = dashed ? `stroke-dasharray="6,4"` : "";
-  return `<path d="${d}" stroke="${color}" stroke-width="2" fill="none" ${style} class="edge-path" data-edge-id="${edgeId || ''}"/>`;
+  const edgeAttrs = edgeId
+    ? `data-edge-id="${edgeId}" onclick="selectEdge('${edgeId}', event)"`
+    : "";
+  return `<path d="${d}" stroke="${color}" stroke-width="2" fill="none" ${style} class="edge-path" ${edgeAttrs}/>`;
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -467,7 +479,7 @@ function render() {
     const tx = tgt.position.x + 80;
     const ty = tgt.position.y;
     const selected = selectedEdgeId === edge.id;
-    edgesHtml += buildEdgePath(sx, sy, tx, ty, selected ? "#fff" : "#0f3460", false);
+    edgesHtml += buildEdgePath(sx, sy, tx, ty, selected ? "#fff" : "#0f3460", false, edge.id);
   }
   svgLayer.innerHTML = edgesHtml;
 
