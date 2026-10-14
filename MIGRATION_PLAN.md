@@ -97,7 +97,7 @@
   1. **KF-015 / SA-01**：~~workspace 路徑白名單缺失~~ → **已實作（unit + real_machine 5/5 PASS，主理人獨立驗收）**：`workspace_paths.py` 共用 helper + 三處 enforcement（worker input/output、`FileCommitStrategy.promote`、`ensure_legacy_mxd_path`/`ensure_pro_aprx_path`），`ARCGIS_WORKSPACE_ROOT` 未設定預設拒絕。剩餘：提交待使用者授權（D-017）；6 個環境變數 consumer 接線為追蹤後續項；`contracts.py`/`execution_service.py` 契約層路徑正規化未做（preview 期友善拒絕屬後續）。
   2. **SA-02**：~~距離單位/數值未驗證~~ → **已實作（unit + real_machine 5/5 PASS，主理人獨立驗收）**：`distance_contract.py` canonical dict + 邊界轉換器接受舊字串形式；單位白名單 meter/kilometer；缺鍵→VALIDATION_FAILED。剩餘：提交待使用者授權（D-020 同款）；舊棧四個字串產出端（LLM prompt/presets/adapters/MCP）不改，由 worker 轉換器在邊界接受。
   3. **KF-016 / G-06**：~~取消語意未實作~~ → **已實作（unit + integration，主理人獨立驗收）**：worker 檢查點取消（GP 前/後）+ daemon stdin watcher；transport 雙向（send_cancel/wait_finished/kill）；runtime cancel_run 完整階梯（合作→寬限→強制 kill→RUN_CANCEL_TIMEOUT→部分輸出清理）；KF-018 狀態推導一併修正（FINISHED 讀 payload.status）。真機取消演練如實記為不可取得（無長時 GP 作業）。剩餘：提交待授權；worker 被 kill 時半行輸出殘留的 recovery scan 為追蹤後續項。
-  4. **KF-008**：~~v2.5 原始碼未進 git~~ → **代碼+測試已於 `71af322` 提交**（經授權 --no-verify）；剩根目錄 7 檔 + 文件 + test_assets 裁示後第二批。KF-015 兩筆提交（A：11 檔測試遷移；B：政策本體）同待授權。
+  4. **KF-008**：~~v2.5 原始碼未進 git~~ → **全清**：代碼+測試 `71af322`（2026-10-13）；第二批六筆 `927c2a6`/`9e9e79e`/`d982928`/`151e906`/`f885944`/`00791fd`（2026-10-14：gitignore 排除+治理文件+root 產品碼+舊棧狀態+測試資產+deliverables 證據鏈）；**`git status --porcelain` 完成後為空**（D-023）。
   5. **KF-012**：契約層未接線進產品（presentation 零引用）。
 - Next Goal：① 依 D-018/D-019 實作路徑邊界與 distance 契約——**兩者皆已完成待提交**；② 依 `GUI_POC_VALIDATION_REPORT.md` 檢查表逐項取得 real_machine 證據；③ 重跑 SPEC §66 的 22 項 Gate。
 - 品質任務（D-014/D-016）：`ARCH.md` §11 改為全 repo 掃描敘述，8 個超限檔排拆檔（不收窄測試）；`.gitignore` 補 `.tmp/` 已完成。
