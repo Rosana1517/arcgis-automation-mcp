@@ -46,7 +46,7 @@ def test_create_feature_class_calls_management_and_adds_to_map(tmp_path):
     out_path = str(tmp_path / "zones.shp")
 
     result = adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {
             "action": "create_feature_class",
             "output_path": out_path,
@@ -65,25 +65,25 @@ def test_create_feature_class_calls_management_and_adds_to_map(tmp_path):
     active_map.addDataFromPath.assert_called_once_with(out_path)
 
 
-def test_create_feature_class_rejects_non_shp():
+def test_create_feature_class_rejects_non_shp(tmp_path):
     fake_arcpy, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
 
     with pytest.raises(ValueError, match="必須是 .shp 或 .gdb"):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "create_feature_class", "output_path": r"C:\out\zones.xyz"},
             "C:\\tmp\\p.png",
         )
 
 
-def test_create_feature_class_rejects_invalid_geometry_type():
+def test_create_feature_class_rejects_invalid_geometry_type(tmp_path):
     fake_arcpy, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
 
     with pytest.raises(ValueError, match="不支援"):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "create_feature_class", "output_path": r"C:\out\z.shp", "geometry_type": "CUBE"},
             "C:\\tmp\\p.png",
         )
@@ -95,7 +95,7 @@ def test_start_editing_calls_management_start_editing(tmp_path):
     layers[0].dataSource = r"C:\data\districts.shp"
 
     result = adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "start_editing", "layer": "districts"},
         str(tmp_path / "p.png"),
     )
@@ -111,7 +111,7 @@ def test_start_editing_layer_not_found_raises(tmp_path):
 
     with pytest.raises(LayerNotFoundError, match="missing"):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "start_editing", "layer": "missing"},
             str(tmp_path / "p.png"),
         )
@@ -123,7 +123,7 @@ def test_add_field_calls_management_and_returns_success(tmp_path):
     layers[0].dataSource = r"C:\data\districts.shp"
 
     result = adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {
             "action": "add_field",
             "layer": "districts",
@@ -140,7 +140,7 @@ def test_add_field_calls_management_and_returns_success(tmp_path):
     assert add_field_call[0][2] == "DOUBLE"
 
 
-def test_add_field_rejects_invalid_field_type():
+def test_add_field_rejects_invalid_field_type(tmp_path):
     fake_arcpy, *_ = _make_fake_arcpy(["districts"], ["Layout1"])
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
     layers = fake_arcpy.mp.ArcGISProject.return_value.listMaps.return_value[0].listLayers.return_value
@@ -148,7 +148,7 @@ def test_add_field_rejects_invalid_field_type():
 
     with pytest.raises(ValueError, match="不支援"):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "add_field", "layer": "districts", "fields": [{"name": "x", "type": "FLOAT"}]},
             "C:\\tmp\\p.png",
         )
@@ -162,7 +162,7 @@ def test_export_to_excel_calls_conversion_and_returns_row_count(tmp_path):
     out_path = str(tmp_path / "out.xlsx")
 
     result = adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "export_to_excel", "layer": "districts", "output_path": out_path},
         str(tmp_path / "p.png"),
     )
@@ -173,13 +173,13 @@ def test_export_to_excel_calls_conversion_and_returns_row_count(tmp_path):
     fake_arcpy.conversion.TableToExcel.assert_called_once()
 
 
-def test_export_to_excel_rejects_non_excel_extension():
+def test_export_to_excel_rejects_non_excel_extension(tmp_path):
     fake_arcpy, *_ = _make_fake_arcpy(["districts"], ["Layout1"])
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
 
     with pytest.raises(ValueError, match="必須是 .xls 或 .xlsx"):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "export_to_excel", "layer": "districts", "output_path": r"C:\out\out.csv"},
             "C:\\tmp\\p.png",
         )
@@ -196,7 +196,7 @@ def test_add_feature_inserts_geometry(tmp_path):
     fake_arcpy.da.InsertCursor.return_value = mock_cursor
 
     result = adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {
             "action": "add_feature",
             "layer": "districts",
@@ -219,7 +219,7 @@ def test_add_feature_missing_layer_raises(tmp_path):
 
     with pytest.raises(LayerNotFoundError, match="missing"):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "add_feature", "layer": "missing", "points": [[1, 2]]},
             "C:\\tmp\\p.png",
         )
@@ -231,7 +231,7 @@ def test_calculate_field_calls_management(tmp_path):
     layers[0].dataSource = r"C:\data\districts.shp"
 
     result = adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {
             "action": "calculate_field",
             "layer": "districts",
@@ -255,7 +255,7 @@ def test_add_legend_returns_unsupported_on_pro(tmp_path):
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
 
     result = adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "add_legend"},
         str(tmp_path / "p.png"),
     )

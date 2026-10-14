@@ -42,7 +42,7 @@ def test_buffer_action_calls_analysis_buffer_and_adds_output_layer(tmp_path):
     fake_mapping.ListLayers.return_value = [mock.Mock(name="schools", dataSource=r"C:\data\schools.shp")]
 
     result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "buffer", "input_layer": "schools", "output_path": r"C:\out\buffer.shp", "distance": "500 Meters"},
         str(tmp_path / "p.png"),
     )
@@ -63,7 +63,7 @@ def test_buffer_passes_optional_dissolve_arguments_without_duplicate_output_path
     fake_mapping.ListLayers.return_value = [mock.Mock(dataSource=r"C:\data\roads.shp")]
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {
             "action": "buffer",
             "input_layer": "roads",
@@ -89,7 +89,7 @@ def test_clip_action_calls_analysis_clip_and_adds_output_layer(tmp_path):
     fake_mapping.ListLayers.side_effect = lambda mxd, name, df=None: [pop_layer] if name == "population" else ([bound_layer] if name == "boundary" else [])
 
     result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "clip", "input_features": "population", "clip_features": "boundary", "output_path": r"C:\out\clipped.shp"},
         str(tmp_path / "p.png"),
     )
@@ -110,7 +110,7 @@ def test_intersection_action_calls_analysis_intersect_and_adds_output_layer(tmp_
     fake_mapping.ListLayers.side_effect = lambda mxd, name, df=None: [fz_layer] if name == "flood_zone" else ([b_layer] if name == "buildings" else [])
 
     result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "intersection", "input_features": "flood_zone", "join_features": "buildings", "output_path": r"C:\out\inter.shp"},
         str(tmp_path / "p.png"),
     )
@@ -128,7 +128,7 @@ def test_buffer_missing_input_layer_raises_layer_not_found(tmp_path):
 
     with pytest.raises(LayerNotFoundError, match="schools"):
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {"action": "buffer", "input_layer": "schools", "output_path": r"C:\out\buffer.shp"},
             str(tmp_path / "p.png"),
         )
@@ -143,7 +143,7 @@ def test_unknown_action_raises_unsupported_action_error(tmp_path):
 
     with pytest.raises(UnsupportedActionError, match="unknown_stretch"):
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {"action": "unknown_stretch", "layer": "roads"},
             str(tmp_path / "p.png"),
         )
@@ -171,7 +171,7 @@ def test_set_legend_repositions_existing_legend(tmp_path):
     fake_mapping.ListLayoutElements.return_value = [legend]
 
     result = adapter.propose_change(
-        r"C:\proj\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "set_legend", "params": {"x": 0.1, "y": 0.5, "title": "圖例"}},
         str(tmp_path / "p.png"),
     )
@@ -190,7 +190,7 @@ def test_set_legend_never_calls_the_nonexistent_arcmap_apis(tmp_path):
     fake_mapping.ListLayoutElements.return_value = [_layout_element("Legend")]
 
     adapter.propose_change(
-        r"C:\proj\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "set_legend", "params": {"x": 0.1}},
         str(tmp_path / "p.png"),
     )
@@ -205,7 +205,7 @@ def test_set_legend_no_legend_returns_unsupported_options(tmp_path):
     fake_mapping.ListLayoutElements.return_value = []
 
     result = adapter.propose_change(
-        r"C:\proj\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "set_legend", "params": {"x": 0.1}},
         str(tmp_path / "p.png"),
     )
@@ -226,7 +226,7 @@ def test_mapsurround_actions_match_by_keyword(tmp_path, action, element_name):
     fake_mapping.ListLayoutElements.return_value = [_layout_element("其他"), target]
 
     result = adapter.propose_change(
-        r"C:\proj\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": action, "params": {"x": 2.5, "width": 1.5}},
         str(tmp_path / "p.png"),
     )
@@ -245,7 +245,7 @@ def test_mapsurround_action_honours_explicit_element_name(tmp_path):
     fake_mapping.ListLayoutElements.return_value = [decoy, wanted]
 
     adapter.propose_change(
-        r"C:\proj\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "set_north_arrow", "element_name": "我的指北針", "params": {"y": 9.0}},
         str(tmp_path / "p.png"),
     )
@@ -261,7 +261,7 @@ def test_mapsurround_missing_element_reports_available_names(tmp_path):
     fake_mapping.ListLayoutElements.return_value = [_layout_element("Data Frame")]
 
     result = adapter.propose_change(
-        r"C:\proj\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "set_scale_bar", "params": {"x": 1.0}},
         str(tmp_path / "p.png"),
     )
@@ -277,7 +277,7 @@ def test_unknown_layout_param_is_reported_not_silently_ignored(tmp_path):
     fake_mapping.ListLayoutElements.return_value = [_layout_element("Legend")]
 
     result = adapter.propose_change(
-        r"C:\proj\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "set_legend", "params": {"style": "Simple Arrow"}},
         str(tmp_path / "p.png"),
     )

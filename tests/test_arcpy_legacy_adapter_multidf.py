@@ -56,11 +56,11 @@ def _make_fake_arcpy_multi_df(layer_names, df_names):
     return fake_arcpy, fake_mapping, dfs, all_layers
 
 
-def test_read_state_returns_all_dataframes():
+def test_read_state_returns_all_dataframes(tmp_path):
     """read_state 應回傳所有 data frame 清單（含名稱與投影），不再只取第一個。"""
     fake_arcpy, fake_mapping, *_ = _make_fake_arcpy_multi_df(["roads"], ["DataFrame1", "DataFrame2"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
-    result = adapter.read_state("C:\\proj\\a.mxd")
+    result = adapter.read_state(str(tmp_path / "a.mxd"))
 
     assert len(result["data_frames"]) == 2
     names = [df["name"] for df in result["data_frames"]]
@@ -74,7 +74,7 @@ def test_multiple_dataframes_select_correct_df_in_propose_change(tmp_path):
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
 
     result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "buffer", "data_frame": "Bottom", "input_layer": "Bottom:roads", "output_path": r"C:\out\buf.shp"},
         str(tmp_path / "p.png"),
     )
@@ -93,7 +93,7 @@ def test_multiple_dataframes_missing_df_raises(tmp_path):
 
     with pytest.raises(LayerNotFoundError, match="NonExistent"):
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {"action": "add_layer", "data_frame": "NonExistent", "data_path": r"C:\data\roads.shp"},
             str(tmp_path / "p.png"),
         )
@@ -104,13 +104,13 @@ def test_add_layer_without_data_frame_uses_first_df(tmp_path, monkeypatch):
     fake_arcpy, fake_mapping, dfs, _ = _make_fake_arcpy_multi_df(["roads"], ["Top", "Bottom"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
     def _exists(path):
-        return path in (r"C:\data\roads.shp", "C:\\proj\\a.mxd", "C:\\")
+        return path in (r"C:\data\roads.shp", str(tmp_path / "a.mxd"), "C:\\")
     monkeypatch.setattr("arcgis_automation.adapters.arcpy_legacy_adapter.os.path.exists", _exists)
     monkeypatch.setattr("arcgis_automation.adapters.arcpy_legacy_data_sources.os.path.exists", _exists)
     monkeypatch.setattr("arcgis_automation.adapters.arcpy_adapter_utils.os.path.exists", _exists)
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "add_layer", "data_path": r"C:\data\roads.shp"},
         str(tmp_path / "p.png"),
     )

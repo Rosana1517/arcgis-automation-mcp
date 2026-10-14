@@ -37,7 +37,7 @@ def test_add_xy_table_requires_spatial_reference(tmp_path):
 
     with pytest.raises(SpatialReferenceRequiredError):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {
                 "action": "add_xy_table",
                 "layer": "pts",
@@ -59,7 +59,7 @@ def test_add_xy_table_with_csv_creates_point_layer(tmp_path):
     out_fc = str(tmp_path / "_xy_converted" / "pts.shp")
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {
             "action": "add_xy_table",
             "layer": "pts",
@@ -84,7 +84,7 @@ def test_add_xy_table_with_nonexistent_workbook_raises(tmp_path):
 
     with pytest.raises(FileNotFoundError):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {
                 "action": "add_xy_table",
                 "layer": "pts",
@@ -107,7 +107,7 @@ def test_add_xy_table_with_unsupported_extension_rejected(tmp_path):
 
     with pytest.raises(ValueError):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {
                 "action": "add_xy_table",
                 "layer": "pts",

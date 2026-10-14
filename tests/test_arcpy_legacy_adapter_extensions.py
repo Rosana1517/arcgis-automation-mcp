@@ -46,7 +46,7 @@ def test_add_layer_accepts_gdb_mdb_accdb_directly(tmp_path):
         gdb_path.mkdir()
 
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {"action": "add_layer", "data_path": str(gdb_path)},
             str(tmp_path / "p.png"),
         )
@@ -68,7 +68,7 @@ def test_export_layout_with_jpeg_output_path_calls_export_to_jpeg(tmp_path):
         fake_mapping.ExportToJPEG.reset_mock()
         fake_mapping.ExportToPDF.reset_mock()
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {"action": "export_layout", "output_path": "C:\\out\\d" + ext},
             str(tmp_path / "p.png"),
         )
@@ -88,7 +88,7 @@ def test_export_layout_with_tiff_output_path_calls_export_to_tiff(tmp_path):
         fake_mapping.ExportToTIFF.reset_mock()
         fake_mapping.ExportToPDF.reset_mock()
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {"action": "export_layout", "output_path": "C:\\out\\d" + ext},
             str(tmp_path / "p.png"),
         )
@@ -125,7 +125,7 @@ def test_add_layer_accepts_gdb_fc_path(tmp_path):
     (tmp_path / "roads.gdb" / "roads").mkdir(parents=True)
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "add_layer", "data_path": fc_path},
         str(tmp_path / "p.png"),
     )
@@ -140,7 +140,7 @@ def test_calibrate_raster_calls_define_projection_management(tmp_path):
     layers[0].dataSource = r"C:\data\aerial_photo.jpg"
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
     result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "calibrate_raster", "layer": "aerial_photo.jpg", "spatial_reference": 3826},
         str(tmp_path / "p.png"),
     )
@@ -162,7 +162,7 @@ def test_calibrate_raster_missing_spatial_reference_raises(tmp_path):
 
     with pytest.raises(RasterCalibrateError, match="spatial_reference"):
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {"action": "calibrate_raster", "layer": "aerial_photo.jpg"},
             str(tmp_path / "p.png"),
         )
@@ -177,7 +177,7 @@ def test_set_label_with_empty_label_classes_returns_unsupported_options(tmp_path
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
 
     result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "set_label", "layer": "roads", "params": {"expression": "[NAME]"}},
         str(tmp_path / "p.png"),
     )

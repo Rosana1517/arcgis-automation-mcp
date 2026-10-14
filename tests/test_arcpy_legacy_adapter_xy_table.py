@@ -41,7 +41,7 @@ def test_add_xy_table_requires_spatial_reference(tmp_path):
 
     with pytest.raises(SpatialReferenceRequiredError):
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {
                 "action": "add_xy_table",
                 "layer": "pts",
@@ -66,7 +66,7 @@ def test_add_xy_table_with_csv_creates_point_layer(tmp_path):
     out_fc = out_dir / "pts.shp"
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {
             "action": "add_xy_table",
             "layer": "pts",
@@ -101,7 +101,7 @@ def test_add_xy_table_csv_preserves_extra_columns_as_fields(tmp_path):
         "id,name,X,Y\n7,\u53f0\u5317,121.5,25.05\n".encode("utf-8"))
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {
             "action": "add_xy_table", "layer": "pts", "data_path": str(csv_path),
             "x_field": "X", "y_field": "Y", "spatial_reference": 4326,
@@ -126,7 +126,7 @@ def test_add_xy_table_with_excel_sheet_suffix_checks_workbook_existence(tmp_path
     qualified_path = str(xlsx_path) + "\\Sheet1$"
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {
             "action": "add_xy_table",
             "layer": "pts",
@@ -151,7 +151,7 @@ def test_add_xy_table_with_nonexistent_workbook_raises(tmp_path):
 
     with pytest.raises(IOError):
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {
                 "action": "add_xy_table",
                 "layer": "pts",
@@ -178,7 +178,7 @@ def test_bridge_csv_output_stays_outside_cleaned_temp_directory(tmp_path):
     expected_out_dir = source_dir / "_xy_converted"
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {
             "action": "add_xy_table",
             "layer": "pts",
@@ -206,7 +206,7 @@ def test_add_xy_table_with_unsupported_extension_rejected(tmp_path):
 
     with pytest.raises(IOError):
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {
                 "action": "add_xy_table",
                 "layer": "pts",

@@ -40,7 +40,7 @@ def _make_fake_arcpy(layer_names: list[str], layout_names: list[str]):
     return fake_arcpy, project, active_map, layers, layouts
 
 
-def test_read_state_returns_layer_and_layout_names():
+def test_read_state_returns_layer_and_layout_names(tmp_path):
     fake_arcpy, *_ = _make_fake_arcpy(["roads", "parcels"], ["Layout1"])
     map_sr = mock.Mock()
     map_sr.latestWkid = 3826
@@ -50,7 +50,7 @@ def test_read_state_returns_layer_and_layout_names():
         layer.spatialReference = None
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
 
-    state = adapter.read_state("C:\\proj\\a.aprx")
+    state = adapter.read_state(str(tmp_path / "a.aprx"))
 
     assert state["layers"] == ["roads", "parcels"]
     assert state["layouts"] == ["Layout1"]
@@ -66,7 +66,7 @@ def test_propose_change_never_saves_the_project(tmp_path, monkeypatch):
     monkeypatch.setattr("os.path.exists", lambda _: True)
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\x.pdf"},
         str(tmp_path / "preview_x.png"),
     )
@@ -97,13 +97,13 @@ def test_confirm_commit_writes_via_temp_file_then_atomic_replace(tmp_path):
     assert target.read_bytes() == b"new content"
 
 
-def test_unsupported_action_raises():
+def test_unsupported_action_raises(tmp_path):
     fake_arcpy, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
 
     with pytest.raises(UnsupportedActionError):
         adapter.propose_change(
-            "C:\\proj\\a.aprx", {"action": "delete_everything"}, "C:\\tmp\\p.png"
+            str(tmp_path / "a.aprx"), {"action": "delete_everything"}, "C:\\tmp\\p.png"
         )
 
 
@@ -114,7 +114,7 @@ def test_add_layer_calls_add_data_from_path(tmp_path):
     data_path.write_bytes(b"fake lyr file")
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "add_layer", "data_path": str(data_path)},
         str(tmp_path / "p.png"),
     )
@@ -130,7 +130,7 @@ def test_add_layer_with_nonexistent_path_raises_instead_of_calling_arcpy(tmp_pat
 
     with pytest.raises(FileNotFoundError):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "add_layer", "data_path": str(tmp_path / "does-not-exist.lyr")},
             str(tmp_path / "p.png"),
         )
@@ -145,7 +145,7 @@ def test_set_symbology_with_unknown_layer_raises_layer_not_found_error(tmp_path)
 
     with pytest.raises(LayerNotFoundError, match="parcels"):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "set_symbology", "layer": "parcels", "params": {}},
             "C:\\tmp\\p.png",
         )
@@ -157,7 +157,7 @@ def test_export_layout_with_unknown_layout_raises_layout_not_found_error(tmp_pat
 
     with pytest.raises(LayoutNotFoundError, match="DoesNotExist"):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "export_layout", "layout": "DoesNotExist", "output_path": "C:\\out\\x.pdf"},
             "C:\\tmp\\p.png",
         )
@@ -171,7 +171,7 @@ def test_propose_change_return_shape_includes_success_and_unsupported_options(tm
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
 
     result = adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\x.pdf"},
         str(tmp_path / "p.png"),
     )
@@ -185,7 +185,7 @@ def test_set_symbology_updates_named_layer(tmp_path):
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "set_symbology", "layer": "roads", "params": {"renderer": "graduated"}},
         str(tmp_path / "p.png"),
     )
@@ -199,7 +199,7 @@ def test_export_layout_finds_layout_by_name_and_exports_pdf(tmp_path):
     layouts = project.listLayouts.return_value
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "export_layout", "layout": "Detail", "output_path": "C:\\out\\d.pdf"},
         str(tmp_path / "p.png"),
     )
@@ -215,7 +215,7 @@ def test_export_layout_with_png_output_path_calls_export_to_png_not_pdf(tmp_path
     layouts = project.listLayouts.return_value
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\d.png"},
         str(tmp_path / "p.png"),
     )
@@ -231,7 +231,7 @@ def test_export_layout_with_unsupported_extension_raises(tmp_path):
 
     with pytest.raises(ValueError):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\d.bmp"},
             str(tmp_path / "p.png"),
         )
@@ -248,7 +248,7 @@ def test_export_layout_with_jpeg_output_path_calls_export_to_jpeg(tmp_path):
     for ext in (".jpg", ".jpeg"):
         layouts[0].reset_mock()
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\d" + ext},
             str(tmp_path / "p.png"),
         )
@@ -265,7 +265,7 @@ def test_export_layout_with_tiff_output_path_calls_export_to_tiff(tmp_path):
     for ext in (".tiff", ".tif"):
         layouts[0].reset_mock()
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "export_layout", "layout": "Layout1", "output_path": "C:\\out\\d" + ext},
             str(tmp_path / "p.png"),
         )
@@ -281,7 +281,7 @@ def test_export_layout_without_layout_field_defaults_to_first_layout(tmp_path):
     layouts = project.listLayouts.return_value
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "export_layout", "output_path": "C:\\out\\d.pdf"},
         str(tmp_path / "p.png"),
     )

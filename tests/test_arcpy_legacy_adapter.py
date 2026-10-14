@@ -38,7 +38,7 @@ def _make_fake_arcpy(layer_names: list[str]):
     return fake_arcpy, fake_mapping, df, layers
 
 
-def test_read_state_returns_layer_and_data_frame_names():
+def test_read_state_returns_layer_and_data_frame_names(tmp_path):
     fake_arcpy, fake_mapping, df, layers = _make_fake_arcpy(["roads"])
     df.name = "Layers"
     df_sr = mock.Mock()
@@ -48,7 +48,7 @@ def test_read_state_returns_layer_and_data_frame_names():
         layer.spatialReference = None
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
 
-    state = adapter.read_state("C:\\proj\\a.mxd")
+    state = adapter.read_state(str(tmp_path / "a.mxd"))
 
     assert state["layers"] == ["roads"]
     assert state["data_frames"] == [{"name": "Layers", "spatial_reference": 3826}]
@@ -65,7 +65,7 @@ def test_propose_change_never_saves_the_project(tmp_path, monkeypatch):
     monkeypatch.setattr(os.path, "exists", lambda _: True)
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "export_layout", "output_path": "C:\\out\\x.pdf"},
         str(tmp_path / "p.png"),
     )
@@ -103,7 +103,7 @@ def test_add_layer_with_nonexistent_lyr_path_raises_instead_of_calling_arcpy(tmp
 
     with pytest.raises(IOError):
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {"action": "add_layer", "data_path": str(tmp_path / "does-not-exist.lyr")},
             str(tmp_path / "p.png"),
         )
@@ -120,7 +120,7 @@ def test_add_layer_accepts_raw_shapefile(tmp_path):
     raw_shp.write_bytes(b"fake shapefile")
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "add_layer", "data_path": str(raw_shp)},
         str(tmp_path / "p.png"),
     )
@@ -148,7 +148,7 @@ def test_add_layer_converts_kml_to_layer_first(tmp_path):
     fake_arcpy.conversion.KMLToLayer.side_effect = fake_kml_to_layer
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "add_layer", "data_path": str(kml_path)},
         str(tmp_path / "p.png"),
     )
@@ -167,7 +167,7 @@ def test_add_layer_with_unsupported_extension_rejected(tmp_path):
 
     with pytest.raises(IOError):
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {"action": "add_layer", "data_path": str(unsupported)},
             str(tmp_path / "p.png"),
         )
@@ -175,13 +175,13 @@ def test_add_layer_with_unsupported_extension_rejected(tmp_path):
     fake_mapping.Layer.assert_not_called()
 
 
-def test_unsupported_action_raises():
+def test_unsupported_action_raises(tmp_path):
     fake_arcpy, *_ = _make_fake_arcpy(["roads"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
 
     with pytest.raises(UnsupportedActionError):
         adapter.propose_change(
-            "C:\\proj\\a.mxd", {"action": "delete_everything"}, "C:\\tmp\\p.png"
+            str(tmp_path / "a.mxd"), {"action": "delete_everything"}, "C:\\tmp\\p.png"
         )
 
 
@@ -191,7 +191,7 @@ def test_set_symbology_with_unsupported_param_fails_whole_call_and_does_not_touc
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
 
     result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {
             "action": "set_symbology",
             "layer": "roads",
@@ -211,7 +211,7 @@ def test_set_symbology_with_supported_param_calls_update_layer(tmp_path):
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
 
     result = adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {
             "action": "set_symbology",
             "layer": "roads",
@@ -235,7 +235,7 @@ def test_set_label_with_unknown_layer_raises_layer_not_found_error(tmp_path):
 
     with pytest.raises(LayerNotFoundError, match="parcels"):
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {"action": "set_label", "layer": "parcels", "params": {}},
             str(tmp_path / "p.png"),
         )
@@ -247,7 +247,7 @@ def test_export_layout_calls_export_to_pdf(tmp_path):
     mxd = fake_mapping.MapDocument.return_value
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "export_layout", "output_path": "C:\\out\\d.pdf"},
         str(tmp_path / "p.png"),
     )
@@ -265,7 +265,7 @@ def test_export_layout_with_png_output_path_calls_export_to_png_not_pdf(tmp_path
     mxd = fake_mapping.MapDocument.return_value
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {"action": "export_layout", "output_path": "C:\\out\\d.png"},
         str(tmp_path / "p.png"),
     )
@@ -280,7 +280,7 @@ def test_export_layout_with_unsupported_extension_raises(tmp_path):
 
     with pytest.raises(ValueError):
         adapter.propose_change(
-            "C:\\proj\\a.mxd",
+            str(tmp_path / "a.mxd"),
             {"action": "export_layout", "output_path": "C:\\out\\d.bmp"},
             str(tmp_path / "p.png"),
         )

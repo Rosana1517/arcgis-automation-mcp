@@ -60,7 +60,7 @@ def test_legacy_add_feature_writes_attributes_into_cursor_row(tmp_path):
     adapter, fake_arcpy, mock_cursor = _legacy_adapter_with_layer("stations", r"C:\data\stations.shp")
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {
             "action": "add_feature",
             "layer": "stations",
@@ -81,7 +81,7 @@ def test_pro_add_feature_writes_attributes_into_cursor_row(tmp_path):
     adapter, fake_arcpy, mock_cursor = _pro_adapter_with_layer("stations", r"C:\data\stations.shp")
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {
             "action": "add_feature",
             "layer": "stations",
@@ -103,7 +103,7 @@ def test_legacy_add_feature_polygon_field_count_matches_row_length(tmp_path):
     adapter, fake_arcpy, mock_cursor = _legacy_adapter_with_layer("zones", r"C:\data\zones.shp")
 
     adapter.propose_change(
-        "C:\\proj\\a.mxd",
+        str(tmp_path / "a.mxd"),
         {
             "action": "add_feature",
             "layer": "zones",
@@ -122,7 +122,7 @@ def test_pro_add_feature_polygon_field_count_matches_row_length(tmp_path):
     adapter, fake_arcpy, mock_cursor = _pro_adapter_with_layer("zones", r"C:\data\zones.shp")
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {
             "action": "add_feature",
             "layer": "zones",

@@ -50,7 +50,7 @@ def test_add_layer_accepts_raw_shapefile(tmp_path):
     raw_shp.write_bytes(b"fake shapefile")
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "add_layer", "data_path": str(raw_shp)},
         str(tmp_path / "p.png"),
     )
@@ -74,7 +74,7 @@ def test_add_layer_converts_kml_to_layer_first(tmp_path):
     fake_arcpy.conversion.KMLToLayer.side_effect = fake_kml_to_layer
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "add_layer", "data_path": str(kml_path)},
         str(tmp_path / "p.png"),
     )
@@ -91,7 +91,7 @@ def test_add_layer_with_unsupported_extension_rejected(tmp_path):
 
     with pytest.raises(ValueError):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "add_layer", "data_path": str(unsupported)},
             str(tmp_path / "p.png"),
         )
@@ -109,7 +109,7 @@ def test_add_layer_accepts_gdb_mdb_accdb_directly(tmp_path):
         gdb_path.mkdir()  # 目錄存在即可，addDataFromPath 接受地理資料庫路徑
 
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "add_layer", "data_path": str(gdb_path)},
             str(tmp_path / "p.png"),
         )
@@ -148,7 +148,7 @@ def test_add_layer_accepts_gdb_fc_path(tmp_path):
     (tmp_path / "roads.gdb" / "roads").mkdir(parents=True)
 
     adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "add_layer", "data_path": fc_path},
         str(tmp_path / "p.png"),
     )
@@ -163,7 +163,7 @@ def test_calibrate_raster_calls_define_projection_management(tmp_path):
     adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
 
     result = adapter.propose_change(
-        "C:\\proj\\a.aprx",
+        str(tmp_path / "a.aprx"),
         {"action": "calibrate_raster", "layer": "aerial_photo.jpg", "spatial_reference": 3826},
         str(tmp_path / "p.png"),
     )
@@ -185,7 +185,7 @@ def test_calibrate_raster_missing_spatial_reference_raises(tmp_path):
 
     with pytest.raises(RasterCalibrateError, match="spatial_reference"):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "calibrate_raster", "layer": "aerial_photo.jpg"},
             str(tmp_path / "p.png"),
         )
@@ -202,7 +202,7 @@ def test_set_symbology_with_unsupported_param_raises(tmp_path):
 
     with pytest.raises(ValueError, match="不支援的參數"):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "set_symbology", "layer": "roads", "params": {"unknown_param": "value"}},
             str(tmp_path / "p.png"),
         )
@@ -218,7 +218,7 @@ def test_set_label_with_empty_label_classes_raises(tmp_path):
 
     with pytest.raises(ValueError, match="labelClasses"):
         adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {"action": "set_label", "layer": "roads", "params": {"expression": "[NAME]"}},
             str(tmp_path / "p.png"),
         )
