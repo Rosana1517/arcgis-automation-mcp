@@ -12,6 +12,14 @@ _BOUNDARY_ERROR_CODES = {
     "output_path": "OUTPUT_PATH_OUTSIDE_WORKSPACE",
 }
 
+# D-019：DistanceError.reason → 正規化錯誤碼；缺鍵是 schema 違反（不是語意
+# 違反）故對應 VALIDATION_FAILED；未知 reason 同樣回落 VALIDATION_FAILED。
+_DISTANCE_ERROR_CODES = {
+    "missing_key": "VALIDATION_FAILED",
+    "invalid_value": "INVALID_DISTANCE_VALUE",
+    "invalid_unit": "INVALID_DISTANCE_UNIT",
+}
+
 if sys.version_info[0] < 3:
     _STRING_TYPES = (str, unicode)  # noqa: F821 -- Python 2.7 相容：unicode 只在 Py2 存在
 else:
@@ -33,6 +41,15 @@ def _workspace_paths():
         return importlib.import_module("workspace_paths")
 
 
+def _distance_contract():
+    """取用 distance 契約 helper；ArcMap 腳本模式下退回同目錄的 distance_contract。"""
+    import importlib
+    try:
+        return importlib.import_module("arcgis_automation.distance_contract")
+    except ImportError:
+        return importlib.import_module("distance_contract")
+
+
 def _boundary_error_code(error):
     """WorkspaceBoundaryError → 正規化錯誤碼（對齊 QA 測試計畫）。"""
     if error.reason == "root_unset":
@@ -45,6 +62,9 @@ def execute_request(request, arcpy_module, workspace_root=None):
 
     workspace_root 為 None 時讀 ARCGIS_WORKSPACE_ROOT；未設定即預設拒絕
     （fail closed，WORKSPACE_ROOT_UNSET）。邊界檢查在任何 arcpy 呼叫之前。
+    distance 在邊界檢查後、Exists 前 canonicalize（D-019）：dict 缺鍵 →
+    VALIDATION_FAILED（schema 違反），值域／單位違反 → INVALID_DISTANCE_*，
+    舊字串形式 "500 Meters" 由轉換器接受。
     """
     run_id = request.get("run_id", "")
     payload = request.get("payload", {})
@@ -72,13 +92,20 @@ def execute_request(request, arcpy_module, workspace_root=None):
         return events + [
             _event("ERROR", run_id, start + 1, {"normalized_error": _boundary_error_code(error)}),
             _event("FINISHED", run_id, start + 2, {"status": "failed"})]
+    contract = _distance_contract()
+    try:
+        distance = contract.canonicalize_distance(args["distance"])
+    except contract.DistanceError as error:
+        code = _DISTANCE_ERROR_CODES.get(error.reason, "VALIDATION_FAILED")
+        return events + [
+            _event("ERROR", run_id, start + 1, {"normalized_error": code}),
+            _event("FINISHED", run_id, start + 2, {"status": "failed"})]
     if arcpy_module.Exists(args["output_path"]):
         return events + [_event("ERROR", run_id, start + 1, {"normalized_error": "OUTPUT_EXISTS"}),
                          _event("FINISHED", run_id, start + 2, {"status": "failed"})]
     events.append(_event("STARTED", run_id, start + 1, {}))
     events.append(_event("PROGRESS", run_id, start + 2, {"kind": "STEP_BASED", "completed": 0, "total": 1}))
     try:
-        distance = args["distance"]
         value = "%s %s" % (distance["value"], distance["unit"])
         arcpy_module.Buffer_analysis(args["input_layer"], args["output_path"], value)
         events.append(_event("RESULT", run_id, start + 3, {"outputs": [{"path": args["output_path"]}]}))
