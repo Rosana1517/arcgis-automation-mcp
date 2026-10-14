@@ -37,33 +37,57 @@ class ToolExecutionService:
         self._run_store = run_store
         self._profile = profile
 
-    def accept(self, command: ApplicationCommand) -> ExecutionPlan:
+    def _validate_command(self, command: ApplicationCommand, require_approval: bool) -> list[str]:
+        """accept/preview 共用的驗證譜系；回傳 registry 錯誤清單（空=通過）。
+
+        require_approval=False（preview）時不檢查 approved_by／preview_digest——
+        預覽還沒有核准；其餘結構檢查（command_type、tool_id、arguments 形態、
+        registry 合約與 profile 就緒）完全一致。
+        """
         if command.command_type != "ExecuteToolCommand":
             raise ExecutionValidationError("command must be ExecuteToolCommand")
         payload = command.payload
         if payload.get("tool_id") != "buffer":
             raise ExecutionValidationError("first vertical slice only accepts buffer")
-        if not payload.get("approved_by") or not payload.get("preview_digest"):
+        if require_approval and (not payload.get("approved_by") or not payload.get("preview_digest")):
             raise ExecutionValidationError("buffer execution requires approved_by and preview_digest")
         arguments = payload.get("arguments")
         if not isinstance(arguments, dict):
             raise ExecutionValidationError("arguments must be an object")
-        request = ToolRequest("buffer", arguments, command.command_id, execution_mode="execute")
-        errors = self._registry.validate_tool_call(request, self._profile)
+        mode = "execute" if require_approval else "preview"
+        request = ToolRequest("buffer", arguments, command.command_id, execution_mode=mode)
+        return self._registry.validate_tool_call(request, self._profile)
+
+    def accept(self, command: ApplicationCommand) -> ExecutionPlan:
+        errors = self._validate_command(command, require_approval=True)
         if errors:
             raise ExecutionValidationError("; ".join(errors))
-        digest = _digest(command)
+        payload = command.payload
+        digest = command_digest(command)
         if payload["preview_digest"] != digest:
             raise ExecutionValidationError("preview_digest does not match immutable command")
         runtime_id = payload.get("runtime_id") or self._profile.backend
         run_id = self._run_store.create_run(command.project_id, digest, runtime_id)
         event = ApplicationEvent(str(uuid4()), run_id, "RunAccepted", utc_now(), {"tool_id": "buffer"}, 1, run_id)
         self._run_store.append_event(event)
-        return ExecutionPlan(run_id, "buffer", "1.0", arguments, runtime_id, digest)
+        return ExecutionPlan(run_id, "buffer", "1.0", payload["arguments"], runtime_id, digest)
+
+    def preview(self, command: ApplicationCommand) -> dict:
+        """與 accept 相同的驗證譜系，但不建 run、不寫事件（零副作用）。"""
+        errors = self._validate_command(command, require_approval=False)
+        return {"digest": command_digest(command), "errors": errors}
 
 
-def _digest(command: ApplicationCommand) -> str:
+def command_digest(command: ApplicationCommand) -> str:
+    """command 的不可變指紋（不含核准欄位）。
+
+    preview_digest 與 approved_by 都是核准面欄位，不參與指紋：預覽時還沒有
+    核准者，執行時才補上——兩者必須算出同一個指紋，否則 preview→execute 鏈
+    永遠無法通過 digest 閘。其餘欄位（command_id、issued_at、actor、
+    project_id、tool_id、arguments、runtime_id）任一變動都會改指紋。
+    """
     payload = command.to_dict().copy()
     payload["payload"] = dict(payload["payload"])
     payload["payload"].pop("preview_digest", None)
+    payload["payload"].pop("approved_by", None)
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()

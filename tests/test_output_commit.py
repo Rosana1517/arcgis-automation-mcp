@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from arcgis_automation.output_commit import FileCommitStrategy, OutputCommitError
-from arcgis_automation.workspace_paths import WorkspaceBoundaryError
+from arcgis_automation.workspace_paths import WorkspaceBoundaryError, is_path_within
 
 
 def test_file_commit_promotes_valid_temporary_output_without_overwrite(tmp_path):
@@ -67,3 +67,17 @@ def test_promote_allows_output_inside_injected_root(tmp_path):
     result = FileCommitStrategy(workspace_root=str(root)).promote(temporary, output)
     assert result.status == "promoted"
     assert output.read_bytes() == b"result"
+
+
+def test_boundary_comparison_accepts_bytes_root_with_text_candidate():
+    """型別一致性迴歸（KF-012 真機 case2 由來）。
+
+    Py2.7 的 os.environ 是位元組 str；與 JSON 來的 unicode 路徑比對若不做
+    型別正規化，隱式 ASCII 解碼會讓中文路徑 Crash（UnicodeDecodeError）
+    而不是拒絕。這裡以 bytes 根 + 文字候選釘住「比對兩側型別永遠一致」：
+    相等的字面必須判為包含，不是例外、也不是靜默拒絕。
+    """
+    assert is_path_within("C:\\ws", u"C:\\ws\\out.shp") is True
+    assert is_path_within(b"C:\\ws", u"C:\\ws\\out.shp") is True
+    assert is_path_within(u"C:\\ws", b"C:\\ws\\out.shp") is True
+    assert is_path_within(b"C:\\ws", u"C:\\wsx\\out.shp") is False

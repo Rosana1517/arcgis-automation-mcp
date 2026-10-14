@@ -6,10 +6,14 @@ from unittest import mock
 import pytest
 
 from arcgis_automation import composition_root
+from arcgis_automation.buffer_orchestrator import BufferOrchestrator
 from arcgis_automation.engine_router import DetectedEnvironment
+from arcgis_automation.execution_runtime import ExecutionRuntime
+from arcgis_automation.execution_service import ToolExecutionService
 from arcgis_automation.jobs_store import ADAPTER_ARCPY_LEGACY, ADAPTER_ARCPY_PRO, JobsStore
 from arcgis_automation.mcp_tools import MCPTools
 from arcgis_automation.requirement_intake import RequirementIntake
+from arcgis_automation.worker_process import ArcGISWorkerProcess
 
 
 def test_pro_environment_wires_arcpy_pro_adapter(tmp_path):
@@ -222,3 +226,52 @@ def test_build_requirement_intake_raises_on_invalid_llm_agent(tmp_path, monkeypa
                 preview_dir=tmp_path / "previews",
                 detect_environment=lambda: fake_env,
             )
+
+
+# ── v2.5 契約層切片入口（D-015 / KF-012）─────────────────────────────────
+
+
+def test_build_buffer_orchestrator_wires_v25_slice(tmp_path, monkeypatch):
+    monkeypatch.delenv("ARCGIS_RUN_STORE", raising=False)
+    monkeypatch.delenv("ARCGIS_BRIDGE_TIMEOUT_SECONDS", raising=False)
+    fake_env = DetectedEnvironment(
+        adapter_used=ADAPTER_ARCPY_LEGACY, python_exe="C:\\Python27\\ArcGIS10.3\\python.exe"
+    )
+    store_path = tmp_path / "nested" / "runs.db"
+
+    orchestrator = composition_root.build_buffer_orchestrator(
+        detect_environment=lambda: fake_env, run_store_path=store_path
+    )
+
+    assert isinstance(orchestrator, BufferOrchestrator)
+    assert isinstance(orchestrator._runtime, ExecutionRuntime)
+    assert isinstance(orchestrator._service, ToolExecutionService)
+    assert orchestrator._profile.backend == "arcmap"  # adapter id → 產品 backend 翻譯
+    assert orchestrator._profile.status == "ready"
+    assert orchestrator._profile.arcpy_available is True
+    assert orchestrator._profile.python_executable == "C:\\Python27\\ArcGIS10.3\\python.exe"
+    worker = orchestrator._runtime._worker  # noqa: SLF001 - 組裝結果斷言需看到零件
+    assert isinstance(worker, ArcGISWorkerProcess)
+    assert worker._python_exe == "C:\\Python27\\ArcGIS10.3\\python.exe"  # noqa: SLF001
+    assert str(worker._worker_script).endswith("arcmap_buffer_worker.py")  # noqa: SLF001
+    assert worker._timeout == 60  # noqa: SLF001 - 未設橋接逾時時的預設
+    assert orchestrator._run_store._path == store_path  # noqa: SLF001 - 注入值落地
+    assert store_path.parent.is_dir()  # parent 不存在會先建好
+
+
+def test_build_buffer_orchestrator_reads_run_store_from_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCGIS_RUN_STORE", str(tmp_path / "env-store" / "runs.db"))
+    fake_env = DetectedEnvironment(adapter_used=ADAPTER_ARCPY_PRO, python_exe="C:\\fake\\pro.exe")
+
+    orchestrator = composition_root.build_buffer_orchestrator(detect_environment=lambda: fake_env)
+
+    assert orchestrator._run_store._path == tmp_path / "env-store" / "runs.db"  # noqa: SLF001
+
+
+def test_build_buffer_orchestrator_default_detect_environment():
+    import inspect
+
+    from arcgis_automation import engine_router
+
+    sig = inspect.signature(composition_root.build_buffer_orchestrator)
+    assert sig.parameters["detect_environment"].default is engine_router.detect_environment

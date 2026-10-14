@@ -62,8 +62,30 @@ else:
     _STRING_TYPES = (str,)
 
 
+if sys.version_info[0] < 3:
+    def _decode_bytes(value):
+        """Py2 的 os.environ 是位元組 str（fs 編碼，Windows 上是 cp950 之類）；
+        解碼成 unicode 才能與 JSON 來的 unicode 路徑比對。解碼失敗退回
+        replace——寧可拿到近似字串讓邊界判斷拒絕，也不是 Crash。"""
+        try:
+            return value.decode(sys.getfilesystemencoding() or "utf-8")
+        except (UnicodeDecodeError, LookupError):
+            return value.decode("utf-8", "replace")
+else:
+    def _decode_bytes(value):
+        """Py3 防禦：bytes 路徑值統一轉 str，讓比對兩側型別永遠一致。"""
+        return value.decode("utf-8", "replace")
+
+
 def _as_text(value):
-    """把路徑值轉成字串；Py3 走 os.fspath 支援 path-like，其餘退回 str()。"""
+    """把路徑值轉成一致的字串形態（Py2 unicode／Py3 str）。
+
+    型別不一致是硬傷：Py2 拿 env 的位元組根目錄與 JSON 的 unicode 候選路徑
+    比對，會觸發隱式 ASCII 解碼——中文路徑直接 UnicodeDecodeError，邊界
+    檢查在真機上是 Crash 而不是拒絕（realmachine case2 抓到的就是這個）。
+    """
+    if isinstance(value, bytes):
+        return _decode_bytes(value)
     if isinstance(value, _STRING_TYPES):
         return value
     if value is None:
