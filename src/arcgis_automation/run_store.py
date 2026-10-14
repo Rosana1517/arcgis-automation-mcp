@@ -85,10 +85,17 @@ class RunStoreRepository:
                 (event.event_id, event.run_id, event.sequence, event.schema_version, event.event_type,
                  event.timestamp, json.dumps(event.payload, ensure_ascii=False, sort_keys=True)),
             )
-            status = _status_from_event(event.event_type)
+            status = _status_from_event(event.event_type, event.payload)
             if status:
                 connection.execute("UPDATE runs SET status = ?, updated_at = ? WHERE run_id = ?", (status, utc_now(), event.run_id))
         return True
+
+    def next_sequence(self, run_id: str) -> int:
+        """該 run 下一個可用 sequence（MAX+1；無事件 → 1）。"""
+        with self._transaction() as connection:
+            return connection.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 FROM run_events WHERE run_id = ?", (run_id,)
+            ).fetchone()[0]
 
     def replay_events(self, run_id: str, after_sequence: int = 0) -> list[dict]:
         with self._transaction() as connection:
@@ -110,5 +117,19 @@ class RunStoreRepository:
         return dict(row) if row else None
 
 
-def _status_from_event(event_type: str) -> str | None:
-    return {"RunStarted": "running", "RunFinished": "succeeded", "Error": "failed", "CancelAcknowledged": "cancelled"}.get(event_type)
+_TERMINAL_STATUSES = ("succeeded", "failed", "cancelled", "partial")
+
+
+def _status_from_event(event_type: str, payload: dict | None = None) -> str | None:
+    """事件 → run 狀態推導。
+
+    KF-018 修正：RunFinished 舊寫法一律推導 "succeeded"，會把
+    FINISHED{status:"cancelled"} 翻回 succeeded——取消鏈最後一格失真。
+    現在 RunFinished 讀 payload.status，落在合法終態集合內原樣回傳，
+    未知或缺省回落 "failed"（比舊的恆 succeeded 安全：寧可把沒報告成功的
+    結果視為失敗，也不把取消偽裝成成功）。
+    """
+    if event_type == "RunFinished":
+        status = (payload or {}).get("status")
+        return status if status in _TERMINAL_STATUSES else "failed"
+    return {"RunStarted": "running", "Error": "failed", "CancelAcknowledged": "cancelled"}.get(event_type)

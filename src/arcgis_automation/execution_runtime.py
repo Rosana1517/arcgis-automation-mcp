@@ -1,24 +1,101 @@
 """將 approved ExecutionPlan 接到 worker transport 與 supervisor。"""
 from __future__ import annotations
 
+import os
+import threading
+
 from arcgis_automation.execution_service import ExecutionPlan
 from arcgis_automation.execution_supervisor import ExecutionSupervisor
-from arcgis_automation.worker_process import ArcGISWorkerProcess
+from arcgis_automation.worker_process import ArcGISWorkerProcess, WorkerProcessError
+
+
+class ActiveRunRegistry:
+    """執行中 run 的取消通道登記處（threading.Lock 保護）。
+
+    cancel_run 需要從任意執行緒找到該 run 的 worker handle 與 output_path；
+    execute 開始時 register、finally unregister，取消只對還活著的 run 有效。
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._runs: dict[str, tuple] = {}
+
+    def register(self, run_id: str, handle: ArcGISWorkerProcess, output_path: str | None) -> None:
+        with self._lock:
+            self._runs[run_id] = (handle, output_path)
+
+    def unregister(self, run_id: str) -> None:
+        with self._lock:
+            self._runs.pop(run_id, None)
+
+    def get(self, run_id: str) -> tuple | None:
+        with self._lock:
+            return self._runs.get(run_id)
 
 
 class ExecutionRuntime:
     def __init__(self, worker: ArcGISWorkerProcess, supervisor: ExecutionSupervisor) -> None:
         self._worker, self._supervisor = worker, supervisor
+        self._registry = ActiveRunRegistry()
+
+    @property
+    def registry(self) -> ActiveRunRegistry:
+        return self._registry
 
     def execute(self, plan: ExecutionPlan) -> int:
         request = self._worker.request(plan.run_id, {
             "tool_id": plan.tool_id, "arguments": plan.arguments, "start_sequence": 2,
         })
-        count = 0
-        for event in self._worker.run(request):
-            self._supervisor.ingest(event_to_jsonl(event))
-            count += 1
-        return count
+        self._registry.register(plan.run_id, self._worker, plan.arguments.get("output_path"))
+        try:
+            count = 0
+            for event in self._worker.run(request):
+                self._supervisor.ingest(event_to_jsonl(event))
+                count += 1
+            return count
+        finally:
+            self._registry.unregister(plan.run_id)
+
+    def cancel_run(self, run_id: str, grace_seconds: int = 30) -> str:
+        """SPEC §17/§30 取消階梯：合作 → graceful cleanup → wait timeout → forced kill。
+
+        回傳四種語義：
+        - "not_active"：registry 無此 run（從未執行或已反註冊）
+        - "already_finished"：send_cancel 時程序已退出——正常收尾與取消的
+          競態，無需也不該再取消
+        - "cancelled_cooperatively"：grace 內收到 FINISHED
+        - "cancelled_forced"：wait 逾時 → kill → 補記 RUN_CANCEL_TIMEOUT 鏈
+
+        競態防護：wait_finished 逾時後、kill 之前重查 handle.finished——FINISHED
+        若剛好在此窗口抵達，仍走合作分支，不誤殺已正常收尾的 run。
+        """
+        entry = self._registry.get(run_id)
+        if entry is None:
+            return "not_active"
+        handle, output_path = entry
+        sequence = self._supervisor.next_sequence(run_id)
+        try:
+            handle.send_cancel(run_id, sequence)
+        except WorkerProcessError:
+            return "already_finished"
+        if handle.wait_finished(grace_seconds) or handle.finished:
+            return "cancelled_cooperatively"
+        handle.kill()
+        # send_cancel 的控制 sequence 未進 store，Error 直接落在該格（相鄰兩格補記）。
+        self._supervisor.record_forced_cancellation(run_id, sequence, grace_seconds)
+        _remove_quietly(output_path)
+        return "cancelled_forced"
+
+
+def _remove_quietly(path: str | None) -> None:
+    """盡力刪除強制取消後的部分輸出；不存在或刪除失敗都靜默（recovery scan 會再掃）。"""
+    if not path:
+        return
+    try:
+        if os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
 
 
 def event_to_jsonl(event: dict) -> bytes:

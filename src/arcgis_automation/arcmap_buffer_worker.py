@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""ArcMap Python 2.7 compatible 的白名單 Buffer JSONL worker。"""
+"""ArcMap Python 2.7 compatible 的白名單 Buffer JSONL worker（含取消語意）。"""
 from __future__ import print_function
 
 import json
+import os
 import sys
+import threading
 
 PROTOCOL_VERSION = "1.0"
 
@@ -57,7 +59,59 @@ def _boundary_error_code(error):
     return _BOUNDARY_ERROR_CODES.get(error.role, "OUTPUT_PATH_OUTSIDE_WORKSPACE")
 
 
-def execute_request(request, arcpy_module, workspace_root=None):
+def _discard_partial_output(output_path):
+    """取消後盡力刪除部分輸出，回傳 removed 清單；刪除失敗不掩蓋取消事件本身。"""
+    removed = []
+    try:
+        if os.path.exists(output_path):
+            os.remove(output_path)
+            removed.append(output_path)
+    except OSError:
+        pass
+    return removed
+
+
+class _CancelWatch(object):
+    """取消旗標物件；watcher 執行緒只設旗標，事件一律由主執行緒在檢查點發出。
+
+    架構限制（如實記錄，不是實作偏好）：Py2.7 Windows 管線無非阻塞讀取
+    （select 只支援 socket），arcpy 阻塞中無法被中斷——CANCEL_ACK 最早只能在
+    GP 呼叫返回後的檢查點發出。
+    """
+
+    def __init__(self):
+        self._cancelled = threading.Event()
+
+    def cancel_requested(self):
+        return self._cancelled.is_set()
+
+    def request_cancel(self):
+        self._cancelled.set()
+
+
+def _start_cancel_watcher(run_id, watch):
+    """daemon 執行緒逐行讀 stdin；CANCEL_REQUEST（run_id 相符或空）→ 設旗標。"""
+    def _listen():
+        while True:
+            line = sys.stdin.readline()
+            if not line:
+                return
+            try:
+                message = json.loads(line.decode("utf-8") if hasattr(line, "decode") else line)
+            except ValueError:
+                continue
+            if message.get("event_type") != "CANCEL_REQUEST":
+                continue
+            if run_id and message.get("run_id") not in (run_id, ""):
+                continue
+            watch.request_cancel()
+    thread = threading.Thread(target=_listen)
+    thread.daemon = True
+    thread.start()
+    return thread
+
+
+def execute_request(request, arcpy_module, workspace_root=None, cancel_watch=None):
     """回傳 events；測試可注入 fake arcpy，正式入口才 import arcpy。
 
     workspace_root 為 None 時讀 ARCGIS_WORKSPACE_ROOT；未設定即預設拒絕
@@ -65,6 +119,10 @@ def execute_request(request, arcpy_module, workspace_root=None):
     distance 在邊界檢查後、Exists 前 canonicalize（D-019）：dict 缺鍵 →
     VALIDATION_FAILED（schema 違反），值域／單位違反 → INVALID_DISTANCE_*，
     舊字串形式 "500 Meters" 由轉換器接受。
+
+    cancel_watch：有 .cancel_requested() -> bool 的物件（None=無取消支援）。
+    兩個檢查點：GP 之前（什麼都沒做→nothing_to_clean）與 GP 成功之後
+    （刪部分輸出→cleaned）。arcpy 阻塞中無法中斷，見 _CancelWatch 說明。
     """
     run_id = request.get("run_id", "")
     payload = request.get("payload", {})
@@ -103,11 +161,24 @@ def execute_request(request, arcpy_module, workspace_root=None):
     if arcpy_module.Exists(args["output_path"]):
         return events + [_event("ERROR", run_id, start + 1, {"normalized_error": "OUTPUT_EXISTS"}),
                          _event("FINISHED", run_id, start + 2, {"status": "failed"})]
+    if cancel_watch is not None and cancel_watch.cancel_requested():
+        return events + [
+            _event("CANCEL_ACK", run_id, start + 1, {}),
+            _event("CLEANUP", run_id, start + 2,
+                   {"status": "nothing_to_clean", "removed": [], "retained": []}),
+            _event("FINISHED", run_id, start + 3, {"status": "cancelled"})]
     events.append(_event("STARTED", run_id, start + 1, {}))
     events.append(_event("PROGRESS", run_id, start + 2, {"kind": "STEP_BASED", "completed": 0, "total": 1}))
     try:
         value = "%s %s" % (distance["value"], distance["unit"])
         arcpy_module.Buffer_analysis(args["input_layer"], args["output_path"], value)
+        if cancel_watch is not None and cancel_watch.cancel_requested():
+            removed = _discard_partial_output(args["output_path"])
+            return events + [
+                _event("CANCEL_ACK", run_id, start + 3, {}),
+                _event("CLEANUP", run_id, start + 4,
+                       {"status": "cleaned", "removed": removed, "retained": []}),
+                _event("FINISHED", run_id, start + 5, {"status": "cancelled"})]
         events.append(_event("RESULT", run_id, start + 3, {"outputs": [{"path": args["output_path"]}]}))
         events.append(_event("FINISHED", run_id, start + 4, {"status": "succeeded"}))
     except Exception as exc:
@@ -135,7 +206,9 @@ def main():
     try:
         request = json.loads(raw.decode("utf-8") if hasattr(raw, "decode") else raw)
         import arcpy
-        events = execute_request(request, arcpy)
+        watch = _CancelWatch()
+        _start_cancel_watcher(request.get("run_id", ""), watch)
+        events = execute_request(request, arcpy, cancel_watch=watch)
     except Exception as exc:
         run_id = locals().get("request", {}).get("run_id", "")
         events = [_event("ERROR", run_id, 1, {"normalized_error": "WORKER_REQUEST_ERROR", "raw_error": repr(exc)}),

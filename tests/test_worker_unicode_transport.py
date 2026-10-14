@@ -115,8 +115,17 @@ def test_end_to_end_main_with_chinese_path_exits_cleanly(arcpy_in_sys_modules, m
     payload = json.dumps(_request(input_layer, output_path), ensure_ascii=False)
 
     class _Stdin:
+        """KF-016：REQUEST 只發一次，之後 EOF——main() 的 stdin watcher
+        daemon（逐行讀取）需要 EOF 才會結束，否則永遠空轉同一行。"""
+
+        def __init__(self):
+            self._served = False
+
         def readline(self) -> bytes:
-            return payload.encode("utf-8")
+            if not self._served:
+                self._served = True
+                return payload.encode("utf-8")
+            return b""
 
     monkeypatch.setattr(worker.sys, "stdin", _Stdin())
     worker.main()
