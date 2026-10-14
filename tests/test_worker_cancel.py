@@ -105,6 +105,32 @@ def test_cancel_after_arcpy_removes_partial_output(tmp_path):
     assert len(arcpy.calls) == 1
 
 
+def test_cancel_after_arcpy_removes_output_family(tmp_path):
+    """POC 5.4：shapefile 是一整組——只刪 .shp 會留孤兒 .shx/.dbf（ArcMap 誤載）。"""
+    input_layer, output_path = _paths(tmp_path)
+    watch = worker._CancelWatch()
+
+    class _CancellingArcPy(_FakeArcPy):
+        def Buffer_analysis(self, source, output, distance):
+            for suffix in (".shp", ".shx", ".dbf", ".prj", ".cpg"):
+                with open(os.path.splitext(output)[0] + suffix, "w") as handle:
+                    handle.write("partial")
+            watch.request_cancel()  # 取消在 GP 返回後的檢查點才生效
+            self.calls.append((source, output, distance))
+
+    arcpy = _CancellingArcPy()
+    events = worker.execute_request(
+        _request({"input_layer": input_layer, "output_path": output_path,
+                  "distance": _distance()}),
+        arcpy, workspace_root=str(tmp_path), cancel_watch=watch)
+    stem = os.path.splitext(output_path)[0]
+    for suffix in (".shp", ".shx", ".dbf", ".prj", ".cpg"):
+        assert os.path.exists(stem + suffix) is False
+    assert sorted(events[4]["payload"]["removed"]) == sorted(
+        [output_path] + [stem + ext for ext in (".shx", ".dbf", ".prj", ".cpg")])
+    assert len(arcpy.calls) == 1
+
+
 def test_watch_without_cancel_keeps_normal_success_sequence(tmp_path):
     input_layer, output_path = _paths(tmp_path)
     arcpy = _FakeArcPy()

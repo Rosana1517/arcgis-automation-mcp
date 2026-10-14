@@ -59,15 +59,27 @@ def _boundary_error_code(error):
     return _BOUNDARY_ERROR_CODES.get(error.role, "OUTPUT_PATH_OUTSIDE_WORKSPACE")
 
 
+# shapefile 的輸出是一整組（主檔 .shp + sidecar），只刪主檔會留下孤兒
+# .shx/.dbf——ArcMap 會把它當破損 shapefile 誤載（POC 5.4：四件一組狀態
+# 必須一致，不得留孤兒）。取消後的 graceful cleanup 要連家族一起刪。
+_SIDECAR_EXTENSIONS = (".shx", ".dbf", ".prj", ".cpg")
+
+
 def _discard_partial_output(output_path):
-    """取消後盡力刪除部分輸出，回傳 removed 清單；刪除失敗不掩蓋取消事件本身。"""
+    """取消後刪除輸出家族（主檔 + shapefile sidecar），回傳 removed 清單。
+
+    GP 後取消時 arcpy 其實已把整組產出寫完（取消在使用者請求層生效）——
+    留一半比不留更危險，所以整組一起清。刪除失敗不掩蓋取消事件本身。
+    """
     removed = []
-    try:
-        if os.path.exists(output_path):
-            os.remove(output_path)
-            removed.append(output_path)
-    except OSError:
-        pass
+    stem = os.path.splitext(output_path)[0]
+    for candidate in [output_path] + [stem + ext for ext in _SIDECAR_EXTENSIONS]:
+        try:
+            if os.path.exists(candidate):
+                os.remove(candidate)
+                removed.append(candidate)
+        except OSError:
+            pass
     return removed
 
 

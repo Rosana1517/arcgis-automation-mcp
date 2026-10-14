@@ -87,15 +87,25 @@ class ExecutionRuntime:
         return "cancelled_forced"
 
 
+# 與 worker 端同一組：只刪主檔會留下孤兒 .shx/.dbf（POC 5.4 禁止）
+_SIDECAR_EXTENSIONS = (".shx", ".dbf", ".prj", ".cpg")
+
+
 def _remove_quietly(path: str | None) -> None:
-    """盡力刪除強制取消後的部分輸出；不存在或刪除失敗都靜默（recovery scan 會再掃）。"""
+    """盡力刪除強制取消後的部分輸出家族（主檔 + shapefile sidecar）。
+
+    不存在或刪除失敗都靜默（recovery scan 會再掃）；取消事件本身已由
+    supervisor 記錄，清理失敗不應掩蓋它。
+    """
     if not path:
         return
-    try:
-        if os.path.exists(path):
-            os.remove(path)
-    except OSError:
-        pass
+    stem = os.path.splitext(path)[0]
+    for candidate in [path] + [stem + ext for ext in _SIDECAR_EXTENSIONS]:
+        try:
+            if os.path.exists(candidate):
+                os.remove(candidate)
+        except OSError:
+            pass
 
 
 def event_to_jsonl(event: dict) -> bytes:

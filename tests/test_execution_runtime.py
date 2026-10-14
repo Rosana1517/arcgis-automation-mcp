@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from pathlib import Path
 from uuid import uuid4
 
 from arcgis_automation.execution_runtime import ExecutionRuntime
@@ -217,6 +218,25 @@ def test_cancel_run_when_worker_already_exited_is_already_finished(tmp_path):
         runtime.registry.unregister(run_id)
     assert handle.wait_calls == 0 and handle.kill_calls == 0
     assert store.replay_events(run_id) == []  # 不補記任何事件
+
+
+def test_forced_cancel_removes_output_family(tmp_path):
+    """POC 5.4：強制取消後不留孤兒 sidecar（與 worker 端同一個家族定義）。"""
+    store = RunStoreRepository(tmp_path / "runs.db")
+    run_id = store.create_run(str(uuid4()), "plan", "arcmap")
+    output_path = tmp_path / "partial.shp"
+    stem = str(tmp_path / "partial")
+    for suffix in (".shp", ".shx", ".dbf", ".prj", ".cpg"):
+        Path(stem + suffix).write_bytes(b"partial")
+    handle = _StubbornHandle()
+    runtime = ExecutionRuntime(FakeWorker(), ExecutionSupervisor(store))
+    runtime.registry.register(run_id, handle, str(output_path))
+    try:
+        assert runtime.cancel_run(run_id, grace_seconds=1) == "cancelled_forced"
+    finally:
+        runtime.registry.unregister(run_id)
+    for suffix in (".shp", ".shx", ".dbf", ".prj", ".cpg"):
+        assert os.path.exists(stem + suffix) is False
 
 
 def test_cancel_run_unknown_run_is_not_active(tmp_path):
