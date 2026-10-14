@@ -94,7 +94,7 @@ def install(request, checkpoint, safe_text, safe_repr):
         if os.environ.get("ARCGIS_DIAGNOSTIC_ASCII_PATHS") == "1":
             converted = []
             for arg in args:
-                if isinstance(arg, unicode):
+                if isinstance(arg, unicode):  # noqa: F821 -- 本模組跑在 ArcMap 內建 Python 2.7（install 內 import arcpy）
                     converted.append(arg.encode("ascii"))
                 else:
                     converted.append(arg)

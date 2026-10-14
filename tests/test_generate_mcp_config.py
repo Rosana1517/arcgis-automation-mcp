@@ -1,8 +1,6 @@
 import json
 from pathlib import Path
 
-import pytest
-
 from generate_mcp_config import build_config
 
 

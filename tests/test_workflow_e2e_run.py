@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import shutil
+import tempfile
 from pathlib import Path
 from unittest import mock
 
@@ -115,13 +116,15 @@ class TestDAGValidation:
 
 class TestWorkflowAPIRoutes:
     def setup_method(self):
-        ws.store = WorkflowStore(base_dir=Path(__import__("tempfile").gettempdir()) / "arcgis_wf_test")
+        # mkdtemp 唯一目錄：舊寫法固定 %TEMP%/arcgis_wf_test，並發 pytest
+        # session 會互相摧毀（KF-019：teardown rmtree 誤刪同路徑目錄）
+        self._store_dir = Path(tempfile.mkdtemp(prefix="arcgis_wf_test_"))
+        ws.store = WorkflowStore(base_dir=self._store_dir)
         self.client = ws.app.test_client()
 
     def teardown_method(self):
-        store_dir = ws.store._base_dir
-        if store_dir.exists():
-            shutil.rmtree(store_dir)
+        if self._store_dir.exists():
+            shutil.rmtree(self._store_dir, ignore_errors=True)
 
     def test_save_and_load_roundtrip(self):
         resp = self.client.post("/api/workflow/save", json={"workflow": _make_wf("api_rt").to_dict()})

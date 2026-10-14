@@ -251,12 +251,8 @@ GUI 真實模式列為第三條入口；若 GUI 仍只能走 mock，必須明確
 
 ### 9.4 驗收條件
 
-- [x] 正式模式呼叫 raw tool 回傳明確拒絕。
-- [x] raw ArcPy 必須使用明確的 `ARCMAP_RAW_WORKSPACE_ROOT` 與其下的 `ARCMAP_RAW_WORKSPACE`；正式環境仍需由部署設定建立專用目錄。
-- [x] workspace root 外部路徑、root 本身與已列出的危險 API 會被拒絕；完整靜態／OS 層級沙箱仍未完成。
-- [x] runner timeout 路徑已驗證：`TimeoutExpired` 後呼叫 `kill()`、再次 `communicate()`，並進入暫存目錄清理；已用 ArcGIS 10.4.1 Python 2.7 執行 `import arcpy; time.sleep(10)`、設定 1 秒 timeout，實際回傳 `TimeoutError`、exit code `-1`，且暫存目錄已清除。Windows WMI 程序列舉受權限拒絕，故不宣稱完成獨立程序清單驗證。
-- [x] 每次明確開啟的 L3 呼叫都有 code hash 與 status audit record；已補上存在的 `ARCMAP_RAW_WORKSPACE` 強制要求與危險 API token 阻擋，並由伺服器測試驗證。完整沙箱、程序隔離、timeout/終止後清理與更細緻的 workspace 白名單仍未完成。
-- [x] raw ArcPy 預設拒絕，且 workspace、危險 API 檢查在 runner 前執行；危險輸入測試確認不進入執行路徑。
+- **廢止（KF-021 更正，2026-10-14）**：本節原五項 raw ArcPy 相關勾選（正式模式呼叫拒絕／`ARCMAP_RAW_WORKSPACE_ROOT` 白名單／root 外路徑與危險 API 拒絕／L3 code hash／raw 預設拒絕）**描述的控制在碼上已不存在**——raw ArcPy 公開出口已於 KF-005 完整移除，`ARCMAP_RAW_WORKSPACE_ROOT` 全 repo grep 零命中。這些勾選是移除時未同步更新的文件殘留，不構成任何現行防護，原樣保留會誤導交付審閱。現行對應控制：路徑邊界為 `ARCGIS_WORKSPACE_ROOT`（KF-015/SA-01：共用 helper、三處 enforcement、真機穿越驗收 5/5 PASS）；危險輸入阻擋由 adapter 層 `_validate_where_clause`／`_validate_calc_expression` 承擔（tests/test_security_and_utils.py）。
+- [x] runner timeout 路徑已驗證：`TimeoutExpired` 後呼叫 `kill()`、再次 `communicate()`，並進入暫存目錄清理；已用 ArcGIS 10.4.1 Python 2.7 執行 `import arcpy; time.sleep(10)`、設定 1 秒 timeout，實際回傳 `TimeoutError`、exit code `-1`，且暫存目錄已清除。Windows WMI 程序列舉受權限拒絕，故不宣稱完成獨立程序清單驗證。（KF-020 已順帶硬化：暫存目錄改 `mkdtemp` 原子建立，消除同秒並發互毀。）
 
 ## 10. 其餘 P1 項目
 

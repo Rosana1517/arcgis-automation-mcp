@@ -10,16 +10,20 @@ from pathlib import Path
 MAX_LINES = 300
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+# 具名排除集合（D-016）：非產品碼，不受 300 行上限約束——虛擬環境、
+# 位元組碼快取、gitignore 的暫存腳本。未列進本集合的 .py 一律掃描：
+# 收窄掃描範圍等於對未列目錄變相豁免（違反 D-010/D-014 的不豁免原則）。
+EXCLUDED_DIR_NAMES = ("venv", "__pycache__", ".tmp")
+
+
+def _is_excluded(path: Path) -> bool:
+    return any(
+        part in EXCLUDED_DIR_NAMES or part.startswith(".venv") for part in path.parts
+    )
+
 
 def _all_python_files() -> list[Path]:
-    return [
-        p
-        for p in PROJECT_ROOT.rglob("*.py")
-        if not any(
-            part == "venv" or part.startswith(".venv") or part == "__pycache__"
-            for part in p.parts
-        )
-    ]
+    return [p for p in PROJECT_ROOT.rglob("*.py") if not _is_excluded(p)]
 
 
 def test_no_python_file_exceeds_300_lines():

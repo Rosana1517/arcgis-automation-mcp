@@ -25,8 +25,8 @@
 - 已嘗試 Windows 8.3 short-path fallback，相關單元測試 `15 passed`，但中文路徑真機重跑仍為 `CreateFeatureclass ERROR 999999`；fallback 尚未解決問題，維持 P0 未關閉。
 - CSV workaround 真機通過：保留中文 MXD／中文 CSV，透過既有 `_arcgis_bridge_xy_output_dir` 將 shapefile 輸出導向 ASCII workspace；`read_state → propose_change → confirm_commit` 成功、`revision_id=1`，產出 `.shp/.dbf/.prj/.shx/.cpg`。因此「中文來源 + ASCII 輸出 workspace」可用，但預設中文輸出目錄仍不可用。
 - CLI 正式入口驗證：以隔離 `test_assets\blank_seed.mxd` 與需求文字啟動 `real_flow_cli.py`，在第 0 步因缺少 `license.key` 明確阻擋並以 exit code 1 結束；即使 `.env` 有 `ARCGIS_TEST_MODE=1` 也未繞過授權，未呼叫 LLM 或 ArcMap 變更。
-- raw ArcPy 安全閘門驗證：在 `ARCMAP_ALLOW_RAW_ARCPY=1` 下，`execute_raw_arcpy` 現在必須指定存在的 `ARCMAP_RAW_WORKSPACE`，並拒絕 `__import__`、`subprocess`、`os.system`、`Popen`、刪除與遞迴刪除等危險 API；相關伺服器與檔案行數測試通過 `23 passed`。這是第一層防護，不等同完整沙箱或任意程式執行風險已消除。
-- raw workspace 白名單驗證：新增 `ARCMAP_RAW_WORKSPACE_ROOT`，只有其下的實際 workspace 可進入 raw runner；root 本身與 root 外路徑均拒絕。
+- raw ArcPy 安全閘門驗證：在 `ARCMAP_ALLOW_RAW_ARCPY=1` 下，`execute_raw_arcpy` 現在必須指定存在的 `ARCMAP_RAW_WORKSPACE`，並拒絕 `__import__`、`subprocess`、`os.system`、`Popen`、刪除與遞迴刪除等危險 API；相關伺服器與檔案行數測試通過 `23 passed`。這是第一層防護，不等同完整沙箱或任意程式執行風險已消除。**（KF-021 更正 2026-10-14：raw ArcPy 公開出口已於 KF-005 完整移除，本項描述的控制在現行碼上已不存在——`ARCMAP_RAW_WORKSPACE_ROOT` 全 repo grep 零命中。此紀錄為移除前的歷史事實，不得引用為現行防護。）**
+- raw workspace 白名單驗證：新增 `ARCMAP_RAW_WORKSPACE_ROOT`，只有其下的實際 workspace 可進入 raw runner；root 本身與 root 外路徑均拒絕。**（KF-021 更正 2026-10-14：同上一併廢止——raw runner 已移除。現行的路徑邊界政策為 `ARCGIS_WORKSPACE_ROOT`：KF-015/SA-01，共用 helper + 三處 enforcement + 真機穿越驗收 5/5 PASS。）**
 - timeout 驗證：新增 runner 測試確認 `TimeoutExpired → kill() → communicate()`、`TimeoutError` 結果與暫存清理路徑；完整回歸 `764 passed, 3 skipped`。這是 runner 控制流證據，真實 ArcMap 卡死與 OS 子程序樹仍需現場驗收。
 - ArcGIS 真機 timeout 驗證：使用 `C:\Python27\ArcGIS10.4\python.exe` 執行 `import arcpy; time.sleep(10)`，設定 1 秒 timeout，實際回傳 `TimeoutError`、exit code `-1`，runner 完成後沒有 `arcmap-mcp-*` 暫存目錄。WMI 程序列舉被 Windows 拒絕存取，因此未宣稱有獨立 PID 清單證據。
 - CSV 中文預設路徑修復嘗試：新增 ASCII staging，暫存輸入 CSV 與輸出 shapefile，再複製 sidecar 回中文工作目錄；單元測試與檔案行數測試 `8 passed`，但 ArcGIS 10.4.1 真機 `propose_change(add_xy_table)` 仍回報 `ERROR 999999`，因此 P0 CSV 項目維持未通過，這次修改不能視為修復完成。

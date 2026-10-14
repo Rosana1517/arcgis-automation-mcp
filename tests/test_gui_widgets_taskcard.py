@@ -21,12 +21,28 @@ from gui_widgets import _TaskCard
 _TASK = {"id": "t1", "icon": "◆", "label": "測試任務", "desc": "描述文字"}
 
 
-@pytest.fixture
-def root():
+@pytest.fixture(scope="session")
+def _tk_available():
+    """Session 級 Tk 可用性探測（KF-009 根因 2）。
+
+    舊寫法每個測試各自 try tk.Tk()→skip：負載高時 Tk 初始化偶發失敗，
+    使 skipped 數在 3↔4 之間浮動、套件結果不可復現。改為每個 session
+    只探測一次——不可用時全部 GUI 元件測試一致地 skip（-rs 可查原因），
+    不會再出現「同一次執行中部分測試跳、部分不跳」的非確定性。
+    """
     try:
-        r = tk.Tk()
+        probe = tk.Tk()
     except tk.TclError:
+        return False
+    probe.destroy()
+    return True
+
+
+@pytest.fixture
+def root(_tk_available):
+    if not _tk_available:
         pytest.skip("此環境沒有可用的 Tk 顯示，略過 GUI 元件測試")
+    r = tk.Tk()
     r.withdraw()
     yield r
     r.destroy()

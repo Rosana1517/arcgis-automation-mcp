@@ -155,8 +155,9 @@ def run_in_arcmap(
     5. 讀取 result.json，清理暫存目錄
     """
     temp_root = Path(tempfile.gettempdir())
-    temp_dir = temp_root / f"arcmap-mcp-{os.getpid()}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
-    temp_dir.mkdir(parents=True, exist_ok=True)
+    # mkdtemp 原子建立唯一目錄：舊寫法用 getpid()+秒級時間戳，同一秒內的
+    # 並發呼叫會互相摧毀對方的暫存目錄（KF-020：teardown rmtree 誤刪同秒目錄）
+    temp_dir = Path(tempfile.mkdtemp(prefix="arcmap-mcp-", dir=str(temp_root)))
 
     payload_path = temp_dir / "payload.json"
     result_path = temp_dir / "result.json"

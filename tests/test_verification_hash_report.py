@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 
 from verification_hash_report import collect, compare

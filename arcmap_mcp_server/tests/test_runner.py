@@ -116,7 +116,7 @@ def test_run_in_arcmap_returns_success_result_when_subprocess_succeeds(tmp_path)
         "arcmap_mcp_server.runner.subprocess.Popen",
         return_value=mock_process,
     ), mock.patch("arcmap_mcp_server.runner.shutil.rmtree"), mock.patch(
-        "arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)
+        "arcmap_mcp_server.runner.tempfile.mkdtemp", return_value=str(work_dir)
     ):
         result = run_in_arcmap(
             "set_result({'ok': True})",
@@ -147,7 +147,7 @@ def test_run_in_arcmap_returns_error_result_when_subprocess_fails(tmp_path):
         "arcmap_mcp_server.runner.subprocess.Popen",
         return_value=mock_process,
     ), mock.patch("arcmap_mcp_server.runner.shutil.rmtree"), mock.patch(
-        "arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)
+        "arcmap_mcp_server.runner.tempfile.mkdtemp", return_value=str(work_dir)
     ):
         result = run_in_arcmap("bad code", python_exe="C:\\fake\\python.exe")
     assert result.status == "error"

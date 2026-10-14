@@ -177,7 +177,8 @@ def add_xy_table(arcpy_module, df, change_spec):
     staging_dir = None
     if os.name == "nt" and any(ord(c) > 127 for c in out_fc):
         staging_root = os.environ.get("ARCGIS_XY_STAGING_DIR") or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "ArcGISAutomation", "xy-staging")
-        if not os.path.isdir(staging_root): os.makedirs(staging_root)
+        if not os.path.isdir(staging_root):
+            os.makedirs(staging_root)
         staging_dir = tempfile.mkdtemp(prefix="arcmap-xy-", dir=staging_root)
     arcgis_out_fc = os.path.join(staging_dir, os.path.basename(out_fc)) if staging_dir else out_fc
     arcgis_out_fc = _arcgis_gp_path(arcgis_out_fc)
@@ -203,7 +204,8 @@ def add_xy_table(arcpy_module, df, change_spec):
         if staging_dir:
             for suffix in (".shp", ".dbf", ".shx", ".prj", ".cpg"):
                 source = os.path.splitext(arcgis_out_fc)[0] + suffix
-                if os.path.exists(source): shutil.copy2(source, os.path.splitext(out_fc)[0] + suffix)
+                if os.path.exists(source):
+                    shutil.copy2(source, os.path.splitext(out_fc)[0] + suffix)
     finally:
         if staging_dir:
             shutil.rmtree(staging_dir, ignore_errors=True)
@@ -227,13 +229,14 @@ def _arcgis_path(path):
     if os.name != "nt" or not any(ord(char) > 127 for char in path):
         return path
     try:
-        import ctypes; buf = ctypes.create_unicode_buffer(32768)
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
         size = ctypes.windll.kernel32.GetShortPathNameW(path, buf, len(buf))
         return buf.value if size else path
     except Exception:
         return path
 def _arcgis_gp_path(path):
-    if sys.version_info[0] < 3 and isinstance(path, unicode):
+    if sys.version_info[0] < 3 and isinstance(path, unicode):  # noqa: F821 -- Python 2.7 相容：unicode 只在 Py2 存在
         try:
             return path.encode("ascii").replace(chr(92), chr(47))
         except UnicodeEncodeError:

@@ -140,7 +140,9 @@ Job 狀態全部落在 SQLite（`jobs`、`revisions`、`pending_changes`），�
 ## 11. 檔案上限規則
 
 - 單一檔案不超過 300 行，快到上限就拆出獨立檔案
-- 掃描範圍含 `src/` 與 `tests/` 底下所有 `.py`，寫成自動化測試釘住（見 `tests/test_file_size_limit.py`）
+- 掃描範圍為**整個專案根目錄下所有 `.py`**（`tests/test_file_size_limit.py` 以 `PROJECT_ROOT.rglob("*.py")` 機械化釘住）——刻意含根目錄與 `arcmap_mcp_server/`，避免「漏掃根目錄」類事故
+- 具名排除集合（`EXCLUDED_DIR_NAMES`）：`venv`、`.venv*`、`__pycache__`、`.tmp`——排除者皆為非產品碼（虛擬環境、位元組碼快取、gitignore 的暫存腳本）；**未列進排除集合的 `.py` 一律受 300 行上限約束**，不因所在目錄而變相豁免（D-016：收窄掃描範圍＝放寬品質護欄）
+- 超限檔不豁免、不移除測試：依 Migration Plan 排拆檔（D-014/D-016），先保持公開 API 與回歸測試
 
 ## 12. Deployment Notes
 
