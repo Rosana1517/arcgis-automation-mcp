@@ -9,6 +9,7 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 .venv/
+.venv-*/
 venv/
 build/
 dist/
@@ -53,3 +54,22 @@ src/arcgis_automation/adapters/assets/
 # 每次執行產生的暫時性 log，不進版控
 src/arcgis_automation/logs/
 logs/*.log.*
+
+# 調查/除錯過程的暫存腳本與實驗產物（如 KF-009/010 根因調查的 .tmp/flake/），
+# 不是專案的一部分；同時對齊 tests/test_file_size_limit.py 的具名排除集合
+# （D-016：未列進排除集合的 .py 不得靠它觸發 300 行護欄失敗）。
+.tmp/
+
+# KF-008 第二批：執行期產物與工具狀態（2026-10-14）
+# 資料庫備份：JobsStore 每次寫入都產生（既有 *.db 規則不含 .bak）
+*.db.bak
+# 匯出預覽與驗收截圖：每次真機跑都會重生，含 UUID 檔名與秒級時間戳
+test_assets/**/previews/
+test_assets/out/
+test_assets/api_run/*.pdf
+test_assets/**/jobs.db*
+# 空白專案種子：全 repo 一律不入庫（Esri 範本衍生資產，見上方 /blank_seed.mxd 政策）
+test_assets/blank_seed.mxd
+# 工具本機狀態與 runtime log：非產品碼
+.workbuddy-ai/
+logs/
