@@ -31,6 +31,14 @@ from arcgis_automation.adapters.arcpy_legacy_editing import (
     _apply_start_editing,
 )
 
+from arcgis_automation.adapters.arcpy_legacy_adapter_ops import (
+    apply_symbology,
+    calibrate_raster,
+)
+# KF-001 拆檔：RasterCalibrateError 定義搬到 arcpy_legacy_adapter_ops，
+# 這裡重新匯出維持 bridge adapter / 測試的原有匯入路徑不變。
+from arcgis_automation.adapters.arcpy_legacy_adapter_ops import RasterCalibrateError  # noqa: F401
+
 # ⚠️ 這份清單會透過 read_state() 回報給 plan_operations 的 LLM prompt，
 # 讓它只規劃本機引擎真的做得到的 action。Legacy 比 Pro 多了 arcpy.mapping
 # 的三個版面元素 action，兩邊清單本來就不會一樣。
@@ -52,8 +60,6 @@ _EXPORT_FUNCS_BY_EXTENSION = {
     ".tif": "ExportToTIFF",
 }
 
-_SUPPORTED_SYMBOLOGY_PARAM = "symbology_layer_file"
-
 
 def _import_arcpy():
     import arcpy
@@ -69,10 +75,6 @@ class CommitWriteError(Exception):
 
 
 class LayerNotFoundError(Exception):
-    pass
-
-
-class RasterCalibrateError(Exception):
     pass
 
 
@@ -269,10 +271,10 @@ class ArcMapLegacyAdapter(object):
         layer = layers[0]
 
         if action == "set_symbology":
-            return self._apply_symbology(df, layer, change_spec)
+            return apply_symbology(self._arcpy, df, layer, change_spec)
 
         if action == "calibrate_raster":
-            return self._calibrate_raster(layer, change_spec)
+            return calibrate_raster(self._arcpy, layer, change_spec)
 
         if action == "definition_query":
             return _data_sources.apply_definition_query(layer, change_spec)
@@ -284,32 +286,5 @@ class ArcMapLegacyAdapter(object):
             setattr(layer.labelClasses[0], key, value)
         return {
             "summary": "set_label on %s: %s" % (change_spec["layer"], change_spec["params"]),
-            "unsupported_options": [],
-        }
-
-    def _apply_symbology(self, df, layer, change_spec):
-        params = change_spec["params"]
-        unsupported = sorted(k for k in params if k != _SUPPORTED_SYMBOLOGY_PARAM)
-        if unsupported:
-            return {"summary": "", "unsupported_options": unsupported}
-        source_layer = self._arcpy.mapping.Layer(params[_SUPPORTED_SYMBOLOGY_PARAM])
-        self._arcpy.mapping.UpdateLayer(df, layer, source_layer, True)
-        return {
-            "summary": "set_symbology on %s via %s"
-            % (change_spec["layer"], params[_SUPPORTED_SYMBOLOGY_PARAM]),
-            "unsupported_options": [],
-        }
-
-    def _calibrate_raster(self, layer, change_spec):
-        spatial_reference = change_spec.get("spatial_reference")
-        if not spatial_reference:
-            raise RasterCalibrateError(
-                "calibrate_raster 必須指定 spatial_reference（座標系統 WKID，例如 4326=WGS84、3826=TWD97 TM2），不接受預設值：%s"
-                % change_spec
-            )
-        self._arcpy.management.DefineProjection(layer.dataSource, spatial_reference)
-        return {
-            "summary": "calibrate_raster on %s with WKID %s"
-            % (change_spec["layer"], spatial_reference),
             "unsupported_options": [],
         }
