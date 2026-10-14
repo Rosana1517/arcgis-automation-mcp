@@ -2,6 +2,8 @@
 """測試全域夾具（pytest 會自動載入，不需要在各測試檔案匯入）。"""
 from __future__ import annotations
 
+import os
+
 import pytest
 
 
@@ -24,3 +26,16 @@ def _blank_mxd_seed(tmp_path_factory, monkeypatch):
     seed_path = seed_dir / "blank_seed.mxd"
     seed_path.write_bytes(b"")
     monkeypatch.setenv("ARCGIS_BLANK_MXD_SEED", str(seed_path))
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _workspace_root_env(tmp_path_factory):
+    """KF-015/SA-01：為整個 session 設定工作區路徑邊界政策根。
+
+    ARCGIS_WORKSPACE_ROOT 未設定時預設拒絕（fail closed），沒有這個 fixture
+    整個 suite 會被預設拒絕全擋。pytest 的 tmp_path 一律位於 basetemp 之下，
+    因此所有以 tmp_path 為基礎的測試路徑都在政策根內。
+    """
+    os.environ["ARCGIS_WORKSPACE_ROOT"] = str(tmp_path_factory.getbasetemp())
+    yield
+    os.environ.pop("ARCGIS_WORKSPACE_ROOT", None)

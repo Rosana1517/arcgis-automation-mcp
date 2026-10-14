@@ -18,9 +18,42 @@ from arcgis_automation.adapters.arcpy_adapter_utils import (
     ensure_pro_aprx_path,
     find_layer_assets,
 )
+from arcgis_automation.workspace_paths import WorkspaceBoundaryError
 
 # tests/conftest.py 的 autouse fixture 已經把 ARCGIS_BLANK_MXD_SEED 指到一份
 # 存在的空白種子檔案——這裡的測試都是在那個基礎上再各自覆寫或驗證細節。
+# 另有一個 session-scoped autouse fixture 把 ARCGIS_WORKSPACE_ROOT 指到
+# pytest basetemp（SA-01/KF-015 預設拒絕政策）；本檔的測試路徑都在其下。
+
+
+def test_legacy_rejects_project_path_outside_workspace_root(tmp_path, monkeypatch):
+    """SA-01/KF-015：政策根之外的 project_path 一律 WorkspaceBoundaryError，
+    不得建目錄、不得複製種子（邊界檢查在 exists 捷徑與 mkdir 之前）。"""
+    monkeypatch.setenv("ARCGIS_WORKSPACE_ROOT", str(tmp_path))
+    outside = tmp_path / ".." / "outside"
+    fake_arcpy = mock.Mock()
+
+    with pytest.raises(WorkspaceBoundaryError) as exc_info:
+        ensure_legacy_mxd_path(fake_arcpy, str(outside / "a.mxd"))
+
+    assert exc_info.value.reason == "outside_workspace"
+    assert exc_info.value.role == "project_path"
+    assert not outside.exists()
+    fake_arcpy.mapping.MapDocument.assert_not_called()
+
+
+def test_pro_rejects_project_path_outside_workspace_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCGIS_WORKSPACE_ROOT", str(tmp_path))
+    outside = tmp_path / ".." / "outside"
+    fake_arcpy = mock.Mock()
+
+    with pytest.raises(WorkspaceBoundaryError) as exc_info:
+        ensure_pro_aprx_path(fake_arcpy, str(outside / "a.aprx"))
+
+    assert exc_info.value.reason == "outside_workspace"
+    assert exc_info.value.role == "project_path"
+    assert not outside.exists()
+    fake_arcpy.mp.ArcGISProject.assert_not_called()
 
 
 def test_does_nothing_when_project_already_exists(tmp_path):

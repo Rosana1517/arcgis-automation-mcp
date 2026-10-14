@@ -8,6 +8,9 @@ ArcMap Python 2.7 的 stdout 在 pipe 下預設編碼是 ascii，任何含非 AS
 
 本測試以 fake arcpy + 假 stdout（`sys.stdout` 沒有 `.buffer`）模擬 Py2 的 ascii 寫出行為，
 釘住「輸出必須是合法 UTF-8 位元組、且中文路徑完整保留」。
+
+KF-015/SA-01 後記：中文目錄改為建在 tmp_path 之下（session fixture 的
+ARCGIS_WORKSPACE_ROOT 政策根內），邊界政策與中文路徑迴歸兩個目的都守住。
 """
 from __future__ import annotations
 
@@ -21,7 +24,6 @@ import pytest
 from arcgis_automation import arcmap_buffer_worker as worker
 
 RUN_ID = "33333333-4444-4555-8666-777777777777"
-ZH_DIR = "C:/Users/Tong/AppData/Local/Temp/中文路徑測試_緩衝區"
 
 
 class _AsciiOnlyStdout(io.TextIOBase):
@@ -59,7 +61,13 @@ def arcpy_in_sys_modules(monkeypatch):
     return module
 
 
-def _request(output_path: str) -> dict:
+def _zh_paths(tmp_path):
+    """中文目錄＋中文檔名的輸入/輸出路徑（位於 session 工作區政策根內）。"""
+    zh_dir = tmp_path / "中文路徑測試_緩衝區"
+    return str(zh_dir / "trace_points3.shp"), str(zh_dir / "緩衝輸出.shp")
+
+
+def _request(input_layer, output_path):
     return {
         "protocol_version": "1.0",
         "event_type": "REQUEST",
@@ -68,7 +76,7 @@ def _request(output_path: str) -> dict:
         "payload": {
             "tool_id": "buffer",
             "arguments": {
-                "input_layer": "%s/trace_points3.shp" % ZH_DIR,
+                "input_layer": input_layer,
                 "output_path": output_path,
                 "distance": {"value": 100, "unit": "meter"},
             },
@@ -77,14 +85,14 @@ def _request(output_path: str) -> dict:
     }
 
 
-def test_ascii_stdout_emits_utf8_bytes_without_crashing(arcpy_in_sys_modules, monkeypatch):
+def test_ascii_stdout_emits_utf8_bytes_without_crashing(arcpy_in_sys_modules, monkeypatch, tmp_path):
     """中文路徑不得讓 worker 崩潰；輸出必須是合法 UTF-8 位元組。"""
     fake_out = _AsciiOnlyStdout()
     monkeypatch.setattr(worker.sys, "stdout", fake_out)
+    input_layer, output_path = _zh_paths(tmp_path)
 
-    worker._write_events(
-        worker.execute_request(_request("%s/緩衝輸出.shp" % ZH_DIR), arcpy_in_sys_modules)
-    )
+    events = worker.execute_request(_request(input_layer, output_path), arcpy_in_sys_modules)
+    worker._write_events(events)
 
     raw = b"".join(fake_out.chunks)
     # 必須是合法 UTF-8（舊版會在 ascii 寫入時直接拋 UnicodeEncodeError）
@@ -94,16 +102,17 @@ def test_ascii_stdout_emits_utf8_bytes_without_crashing(arcpy_in_sys_modules, mo
         "ACCEPTED", "STARTED", "PROGRESS", "RESULT", "FINISHED",
     ]
     result = lines[3]["payload"]["outputs"][0]["path"]
-    assert result == "%s/緩衝輸出.shp" % ZH_DIR
+    assert result == output_path
     assert lines[-1]["payload"]["status"] == "succeeded"
 
 
-def test_end_to_end_main_with_chinese_path_exits_cleanly(arcpy_in_sys_modules, monkeypatch):
+def test_end_to_end_main_with_chinese_path_exits_cleanly(arcpy_in_sys_modules, monkeypatch, tmp_path):
     """完整走 main()：stdin 為 UTF-8 位元組（Py2 行為），stdout 為 ascii-only。"""
     fake_out = _AsciiOnlyStdout()
     monkeypatch.setattr(worker.sys, "stdout", fake_out)
+    input_layer, output_path = _zh_paths(tmp_path)
 
-    payload = json.dumps(_request("%s/緩衝輸出.shp" % ZH_DIR), ensure_ascii=False)
+    payload = json.dumps(_request(input_layer, output_path), ensure_ascii=False)
 
     class _Stdin:
         def readline(self) -> bytes:
@@ -113,5 +122,5 @@ def test_end_to_end_main_with_chinese_path_exits_cleanly(arcpy_in_sys_modules, m
     worker.main()
 
     text = b"".join(fake_out.chunks).decode("utf-8")
-    types = [json.loads(line)["event_type"] for line in text.splitlines()]
-    assert types == ["ACCEPTED", "STARTED", "PROGRESS", "RESULT", "FINISHED"]
+    types_ = [json.loads(line)["event_type"] for line in text.splitlines()]
+    assert types_ == ["ACCEPTED", "STARTED", "PROGRESS", "RESULT", "FINISHED"]

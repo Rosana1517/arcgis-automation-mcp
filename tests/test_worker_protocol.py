@@ -20,3 +20,12 @@ def test_protocol_rejects_unknown_event_and_invalid_input():
 def test_sanitized_environment_does_not_forward_path_or_gdal_variables():
     clean = sanitized_worker_environment({"SYSTEMROOT": "C:/Windows", "PATH": "bad", "GDAL_DATA": "bad"})
     assert clean == {"SYSTEMROOT": "C:/Windows"}
+
+
+def test_sanitized_environment_forwards_workspace_root():
+    """KF-015/SA-01：政策根必須放行（worker 端邊界檢查靠它），其餘照舊排除。"""
+    clean = sanitized_worker_environment({
+        "SYSTEMROOT": "C:/Windows", "PATH": "bad", "GDAL_DATA": "bad",
+        "ARCGIS_WORKSPACE_ROOT": "C:/ws",
+    })
+    assert clean == {"SYSTEMROOT": "C:/Windows", "ARCGIS_WORKSPACE_ROOT": "C:/ws"}

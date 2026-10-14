@@ -43,7 +43,12 @@ def decode_message(raw: bytes | str) -> dict[str, Any]:
 
 
 def sanitized_worker_environment(base: dict[str, str] | None = None) -> dict[str, str]:
-    """保留 Windows 所需最小環境，排除主程序 GIS native runtime 注入。"""
+    """保留 Windows 所需最小環境，排除主程序 GIS native runtime 注入。
+
+    ARCGIS_WORKSPACE_ROOT（第 7 個變數）必須放行：worker 端的工作區路徑
+    邊界政策（SA-01/KF-015）靠它決定合法根目錄，未設定即預設拒絕。
+    """
     source = base if base is not None else os.environ
-    allowed = ("SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE")
+    allowed = ("SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE",
+               "ARCGIS_WORKSPACE_ROOT")
     return {key: source[key] for key in allowed if source.get(key)}

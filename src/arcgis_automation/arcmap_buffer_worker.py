@@ -3,10 +3,19 @@
 from __future__ import print_function
 
 import json
-import os
 import sys
 
 PROTOCOL_VERSION = "1.0"
+
+_BOUNDARY_ERROR_CODES = {
+    "input_layer": "INPUT_PATH_OUTSIDE_WORKSPACE",
+    "output_path": "OUTPUT_PATH_OUTSIDE_WORKSPACE",
+}
+
+if sys.version_info[0] < 3:
+    _STRING_TYPES = (str, unicode)  # noqa: F821 -- Python 2.7 相容：unicode 只在 Py2 存在
+else:
+    _STRING_TYPES = (str,)
 
 
 def _event(event_type, run_id, sequence, payload):
@@ -14,8 +23,29 @@ def _event(event_type, run_id, sequence, payload):
             "run_id": run_id, "sequence": sequence, "payload": payload}
 
 
-def execute_request(request, arcpy_module):
-    """回傳 events；測試可注入 fake arcpy，正式入口才 import arcpy。"""
+def _workspace_paths():
+    """取用工作區邊界 helper；ArcMap 腳本模式（sys.path[0]=本檔目錄）下
+    arcgis_automation 套件不可見，退回匯入同目錄的 workspace_paths。"""
+    import importlib
+    try:
+        return importlib.import_module("arcgis_automation.workspace_paths")
+    except ImportError:
+        return importlib.import_module("workspace_paths")
+
+
+def _boundary_error_code(error):
+    """WorkspaceBoundaryError → 正規化錯誤碼（對齊 QA 測試計畫）。"""
+    if error.reason == "root_unset":
+        return "WORKSPACE_ROOT_UNSET"
+    return _BOUNDARY_ERROR_CODES.get(error.role, "OUTPUT_PATH_OUTSIDE_WORKSPACE")
+
+
+def execute_request(request, arcpy_module, workspace_root=None):
+    """回傳 events；測試可注入 fake arcpy，正式入口才 import arcpy。
+
+    workspace_root 為 None 時讀 ARCGIS_WORKSPACE_ROOT；未設定即預設拒絕
+    （fail closed，WORKSPACE_ROOT_UNSET）。邊界檢查在任何 arcpy 呼叫之前。
+    """
     run_id = request.get("run_id", "")
     payload = request.get("payload", {})
     start = int(payload.get("start_sequence", 1))
@@ -28,6 +58,20 @@ def execute_request(request, arcpy_module):
     if any(key not in args for key in required):
         return events + [_event("ERROR", run_id, start + 1, {"normalized_error": "VALIDATION_FAILED"}),
                          _event("FINISHED", run_id, start + 2, {"status": "failed"})]
+    boundary = _workspace_paths()
+    root = workspace_root if workspace_root is not None else boundary.resolve_workspace_root()
+    input_layer, output_path = args["input_layer"], args["output_path"]
+    if not isinstance(input_layer, _STRING_TYPES) or not isinstance(output_path, _STRING_TYPES):
+        return events + [_event("ERROR", run_id, start + 1, {"normalized_error": "VALIDATION_FAILED"}),
+                         _event("FINISHED", run_id, start + 2, {"status": "failed"})]
+    try:
+        boundary.ensure_path_within_workspace(
+            input_layer, root=root, role="input_layer", require_path_like=True)
+        boundary.ensure_path_within_workspace(output_path, root=root, role="output_path")
+    except boundary.WorkspaceBoundaryError as error:
+        return events + [
+            _event("ERROR", run_id, start + 1, {"normalized_error": _boundary_error_code(error)}),
+            _event("FINISHED", run_id, start + 2, {"status": "failed"})]
     if arcpy_module.Exists(args["output_path"]):
         return events + [_event("ERROR", run_id, start + 1, {"normalized_error": "OUTPUT_EXISTS"}),
                          _event("FINISHED", run_id, start + 2, {"status": "failed"})]

@@ -143,7 +143,7 @@ class TestEnsureOutputDir:
 # ── end-to-end：where_clause 驗證在 adapter 層確實觸發 ──────────────────────────
 
 class TestEndToEndDefinitionQuery:
-    def test_pro_definition_query_rejects_injection(self):
+    def test_pro_definition_query_rejects_injection(self, tmp_path):
         fake_arcpy = mock.Mock()
         project = mock.Mock()
         active_map = mock.Mock()
@@ -158,7 +158,7 @@ class TestEndToEndDefinitionQuery:
 
         with pytest.raises(ValueError, match="disallowed SQL pattern"):
             adapter.propose_change(
-                "C:\\proj\\a.aprx",
+                str(tmp_path / "a.aprx"),
                 {
                     "action": "definition_query",
                     "layer": "roads",
@@ -167,7 +167,7 @@ class TestEndToEndDefinitionQuery:
                 "C:\\tmp\\preview.png",
             )
 
-    def test_pro_definition_query_allows_normal_clause(self):
+    def test_pro_definition_query_allows_normal_clause(self, tmp_path):
         fake_arcpy = mock.Mock()
         project = mock.Mock()
         active_map = mock.Mock()
@@ -181,7 +181,7 @@ class TestEndToEndDefinitionQuery:
         adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
 
         result = adapter.propose_change(
-            "C:\\proj\\a.aprx",
+            str(tmp_path / "a.aprx"),
             {
                 "action": "definition_query",
                 "layer": "roads",

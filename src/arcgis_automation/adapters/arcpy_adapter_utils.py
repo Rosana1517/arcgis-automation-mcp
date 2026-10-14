@@ -12,6 +12,8 @@ import locale
 import os
 import shutil
 
+from arcgis_automation.workspace_paths import ensure_path_within_workspace
+
 # 種子檔案的預設位置：跟本檔案放在同一個目錄下的 assets/ 子目錄。
 # ⚠️ 這裡刻意用 os.path.dirname(__file__) 而不是寫死路徑或用 sys.frozen 特判——
 # PyInstaller 打包時 build_exe.ps1 用 --add-data 把同目錄的檔案攤平到
@@ -112,7 +114,12 @@ def ensure_legacy_mxd_path(arcpy_module, project_path):
     arcpy.mapping.MapDocument("NEW") 在 ArcMap 上不合法（見
     MissingSeedProjectError 的說明），所以這裡改成複製使用者自備的種子
     .mxd，而不是嘗試用 arcpy 生成。父目錄不存在時會自動建立。
+
+    SA-01/KF-015：project_path 必須位於 ARCGIS_WORKSPACE_ROOT 政策根內
+    （未設定即預設拒絕）；違規拋 WorkspaceBoundaryError，不做任何建目錄或
+    複製。檢查放在 exists 捷徑之前——邊界是位置政策，與檔案是否存在無關。
     """
+    ensure_path_within_workspace(project_path, role="project_path")
     if os.path.exists(project_path):
         return
     seed_path = _seed_mxd_path()
@@ -178,7 +185,11 @@ def ensure_pro_aprx_path(arcpy_module, project_path):
     我們要另外供應範本檔案。本機沒有 ArcGIS Pro 授權可驗證，這個假設尚未
     在真機上實測過——如果之後有 Pro 授權的機器，這裡也該比照 Legacy 補上
     真機驗證。
+
+    SA-01/KF-015：與 ensure_legacy_mxd_path 同樣在 exists 捷徑前先做
+    project_path 工作區邊界檢查（同一支檔案、同一種 mkdir+寫入型態）。
     """
+    ensure_path_within_workspace(project_path, role="project_path")
     if os.path.exists(project_path):
         return
     parent = os.path.dirname(project_path)

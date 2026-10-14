@@ -5,6 +5,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from arcgis_automation.workspace_paths import ensure_path_within_workspace, resolve_workspace_root
+
 
 class OutputCommitError(RuntimeError):
     pass
@@ -18,9 +20,20 @@ class CommitResult:
 
 
 class FileCommitStrategy:
-    """同一 volume 內以 os.replace promotion；不允許覆寫既有 persistent output。"""
+    """同一 volume 內以 os.replace promotion；不允許覆寫既有 persistent output。
+
+    SA-01/KF-015：output_path 必須位於 ARCGIS_WORKSPACE_ROOT 政策根內
+    （建構時可注入 root，未注入則讀環境變數；未設定即預設拒絕）。
+    temporary_path 是應用程式內部暫存路徑，不做邊界檢查。
+    """
+
+    def __init__(self, workspace_root: str | None = None) -> None:
+        self._workspace_root = (
+            workspace_root if workspace_root is not None else resolve_workspace_root()
+        )
 
     def promote(self, temporary_path: Path | str, output_path: Path | str) -> CommitResult:
+        ensure_path_within_workspace(output_path, root=self._workspace_root, role="output_path")
         temporary, output = Path(temporary_path), Path(output_path)
         if not temporary.is_file():
             raise OutputCommitError("temporary output is missing")
