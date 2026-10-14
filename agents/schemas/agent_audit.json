@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ArcGIS Automation Agent Audit Record",
+  "type": "object",
+  "required": ["role", "policy_sha256", "input_sha256", "success", "blocked"],
+  "properties": {
+    "role": {"type": "string", "minLength": 1},
+    "policy_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "input_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "success": {"type": "boolean"},
+    "blocked": {"type": "boolean"}
+  },
+  "additionalProperties": false
+}

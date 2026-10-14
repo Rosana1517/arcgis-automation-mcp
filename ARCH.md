@@ -3,7 +3,8 @@
 ## 1. 積木清單（本專案勾選）
 
 ### 入口層
-- [x] 展示積木：CLI / GUI（`real_flow_cli.py`/`real_flow_gui.py` 正式化為產品介面，**2026-08-25 決定：這輪不接 MCP/AI client 協定層**，CLI/GUI 就是唯一對外介面，之後有需要再加不衝突）
+- [x] 展示積木：CLI / GUI（`real_flow_cli.py`/`real_flow_gui.py`）
+- [x] MCP server：`arcmap_mcp_server`（stdio、10 tools、`ping`、`health_check` 已驗證；ArcMap 10.4.1 export、CSV staging 與 `.xls` worker 工作流已真機驗證；Pro、乾淨部署與完整 EXE workflow 仍未驗證）
 - [ ] 排程積木：不需要
 
 ### 守門+調度層
@@ -24,7 +25,7 @@
 
 ## 2. 形態與邊界
 
-- **形態**：Python 套件 + CLI/GUI（**2026-08-25 更新**：原規劃是 MCP Server／stdio，但這層協定從未真正實作過，2026-08-25 決定這輪先把既有的 CLI/GUI 正式化當作對外介面，MCP Server 移到「將來再說」，見 PRD.md），不是網頁或桌面 App
+- **形態**：Python 套件 + CLI/GUI + MCP stdio server，不是網頁或 SaaS；ArcMap 操作仍在本機完成。
 - **運行位置**：本機（使用者的 Windows 機器，需已安裝 ArcGIS Pro 或 ArcMap）
 - **定位**：v1 驗證核心流程可行性，非完整商業化產品
 
@@ -49,7 +50,7 @@
 |---|---|---|
 | 執行環境 | Python 3.9+（ArcPy Pro Adapter）／Python 2.7（ArcMap Legacy Adapter，受限於 arcpy.mapping） | Legacy Adapter 綁定 ArcMap 內建直譯器，無法統一版本 |
 | 資料庫 | SQLite | 單機輕量，不依賴額外服務，符合「不依賴複雜環境」目標 |
-| 對外介面 | CLI/GUI（**2026-08-25 更新，原規劃 MCP stdio 從未實作，改列將來再說**） | 先把已存在且真機驗證過的 `real_flow_cli.py`/`real_flow_gui.py` 正式化，比從零做協定層更快有能用的產品；MCP/Claude Desktop 整合留給之後 |
+| 對外介面 | CLI/GUI + MCP stdio | CLI/GUI 提供人員操作；MCP server 提供 AI client 整合。MCP handshake 已驗證，完整 `.mxd` 工作流與乾淨安裝仍未完成 |
 | LLM | 雲端多模態 API（GPT-4V 或 Claude，實作時二選一鎖定） | v1 明確排除 Ollama，避免額外 GPU/環境依賴 |
 | 測試 | pytest | Python 生態標準選擇 |
 | Lint/型別 | ruff + mypy（Python 3 部分；Python 2.7 的 Legacy Adapter 檔案排除在 mypy 掃描外） | 快速、標準 |

@@ -1,5 +1,51 @@
 # project\_state — 當前狀態文檔
 
+## 2026-10-04：SPEC 16 商用交付優先項目第一輪
+
+- 已完成：正式啟動批次檔不再強制 `ARCGIS_TEST_MODE=1`；mock 仍由 GUI 明確示範路徑使用。
+- 已完成：`.mcp.json` 加入 `arcmap` server，使用 `.venv-mcp` Python 3.11.9。
+- 已完成：`execute_raw_arcpy` 預設拒絕；只有 `ARCMAP_ALLOW_RAW_ARCPY=1` 才允許。
+- 已完成：新增 `AGENTS.md`、agent policy loader 與 SHA-256 規範識別；缺少規範時拒絕正式工作流。
+- 已完成：agent node 實際記錄 role、policy SHA-256、workflow input SHA-256、success 與 blocked；新增 `agents/schemas/agent_audit.json`。
+- 已完成：同步更新 `ARCH.md` / `PRD.md`，移除「MCP 未實作」的過期描述，改列為已實作但尚未完成商用部署驗收。
+- 已完成：正式 `run_flow` 不再接受 `ARCGIS_TEST_MODE=1` 作為授權旁路；只有明確的內部示範／測試參數可略過授權。
+- 已完成：新增可攜式 `arcmap_mcp_server/examples/codex-mcp-config.example.json` 與部署說明；明確要求先驗證 `ping` / `health_check`，正式部署關閉 raw ArcPy。
+- 已完成：正式／mock 啟動模式回歸測試，MCP 設定測試，raw ArcPy 預設拒絕與明確開啟後 code hash 審計。
+- 驗證：完整測試 `763 passed, 3 skipped`；3 項為未安裝 `pytest-benchmark` 的效能 placeholder，均未被誤標為完成。
+- 已完成：agent blocker gate；`blocker_count`／`critical_count`／`is_pass=false`／agent 失敗會阻止後續 action 呼叫 `confirm_commit`，並留下 `blocked_by_agent` 結果。
+- 驗證：5 類 agent 協作／註冊／成功與阻擋規則整合測試 `54 passed`。
+- 重新驗證 MCP stdio：`initialize` 成功，列出 9 工具；`ping` 回傳 `status=ok`；`health_check` 回報 Python 2.7 ArcGIS 10.4.1、ArcInfo、`is_licensed=true`。
+- 真機驗證：使用 ArcGIS 10.4.1 安裝內建 `Letter (ANSI A) Landscape.mxd` 的 SHA-256 複本 `test_assets/blank_seed.mxd`，完成 `read_state → propose_change(export_layout) → confirm_commit`；ArcMap worker 三段皆 `status=success`，產出 `test_assets/out/verification.pdf`（1242 bytes）。確認前後測試複本 hash 由 `832BA69F...` 變為 `BE5AEF18...`，符合 commit 寫入測試複本；來源安裝模板未修改。
+- 真機缺陷修正：`propose_change` 原先未注入 `_mxd_path`，且 ArcPy propose script 缺少 `import os`；`confirm_commit` 原先缺少 `export_layout` action，均已補上並有測試。
+- 維運風險：多次 MCP stdio 程序共用 `logs/arcmap_audit.log` 時，Windows `RotatingFileHandler` rollover 反覆出現 `WinError 32`；目前業務結果仍成功，但 audit rollover 未達商用可靠性。
+- 已修正 audit rollover：`SafeTimedRotatingFileHandler` 在 Windows rename 競爭時延後輪替並持續寫入；兩個並行 MCP stdio process 的 `ping`／`health_check` 均成功且 stderr 無 `Logging error`。
+- MCP 真機完整鏈已累計 3 次成功（隔離測試複本）：每次 `read_state → propose_change(export_layout) → confirm_commit` 均由 ArcMap Python 2.7／ArcGIS 10.4.1 回報 `status=success`，PDF 各 1242 bytes；測試複本 hash 連續變更。MCP `confirm_commit` 回應目前沒有 `revision_id` 欄位，revision 可追溯性仍未閉合。
+- Python API／Legacy Bridge 真機完整鏈已累計 3 次成功（同一隔離測試複本、隔離 SQLite）：每次 `build_mcp_tools → create_job → read_state → propose_change → confirm_commit` 均成功，PDF 各 1242 bytes，`revision_id` 明確為 `1 → 2 → 3`，jobs store 可讀回三筆 revision。
+- CSV 座標資料真機驗證：中文專案路徑 `test_assets\coordinates.csv`（x/y/name、WKID 4326）在 ArcMap worker 的 `CreateFeatureclass` 回報 `ERROR 999999`，未產生半成品；同一 MXD／CSV 複本移至 ASCII 暫存路徑後成功，產出 `audit_points.shp` 及 `.dbf/.prj/.shx/.cpg`，`revision_id=1`。因此目前存在中文輸出路徑相容性缺陷，CSV 功能不能標記為全面通過。
+- 已嘗試 Windows 8.3 short-path fallback，相關單元測試 `15 passed`，但中文路徑真機重跑仍為 `CreateFeatureclass ERROR 999999`；fallback 尚未解決問題，維持 P0 未關閉。
+- CSV workaround 真機通過：保留中文 MXD／中文 CSV，透過既有 `_arcgis_bridge_xy_output_dir` 將 shapefile 輸出導向 ASCII workspace；`read_state → propose_change → confirm_commit` 成功、`revision_id=1`，產出 `.shp/.dbf/.prj/.shx/.cpg`。因此「中文來源 + ASCII 輸出 workspace」可用，但預設中文輸出目錄仍不可用。
+- CLI 正式入口驗證：以隔離 `test_assets\blank_seed.mxd` 與需求文字啟動 `real_flow_cli.py`，在第 0 步因缺少 `license.key` 明確阻擋並以 exit code 1 結束；即使 `.env` 有 `ARCGIS_TEST_MODE=1` 也未繞過授權，未呼叫 LLM 或 ArcMap 變更。
+- raw ArcPy 安全閘門驗證：在 `ARCMAP_ALLOW_RAW_ARCPY=1` 下，`execute_raw_arcpy` 現在必須指定存在的 `ARCMAP_RAW_WORKSPACE`，並拒絕 `__import__`、`subprocess`、`os.system`、`Popen`、刪除與遞迴刪除等危險 API；相關伺服器與檔案行數測試通過 `23 passed`。這是第一層防護，不等同完整沙箱或任意程式執行風險已消除。
+- raw workspace 白名單驗證：新增 `ARCMAP_RAW_WORKSPACE_ROOT`，只有其下的實際 workspace 可進入 raw runner；root 本身與 root 外路徑均拒絕。
+- timeout 驗證：新增 runner 測試確認 `TimeoutExpired → kill() → communicate()`、`TimeoutError` 結果與暫存清理路徑；完整回歸 `764 passed, 3 skipped`。這是 runner 控制流證據，真實 ArcMap 卡死與 OS 子程序樹仍需現場驗收。
+- ArcGIS 真機 timeout 驗證：使用 `C:\Python27\ArcGIS10.4\python.exe` 執行 `import arcpy; time.sleep(10)`，設定 1 秒 timeout，實際回傳 `TimeoutError`、exit code `-1`，runner 完成後沒有 `arcmap-mcp-*` 暫存目錄。WMI 程序列舉被 Windows 拒絕存取，因此未宣稱有獨立 PID 清單證據。
+- CSV 中文預設路徑修復嘗試：新增 ASCII staging，暫存輸入 CSV 與輸出 shapefile，再複製 sidecar 回中文工作目錄；單元測試與檔案行數測試 `8 passed`，但 ArcGIS 10.4.1 真機 `propose_change(add_xy_table)` 仍回報 `ERROR 999999`，因此 P0 CSV 項目維持未通過，這次修改不能視為修復完成。
+- CSV traceback 與可用條件已釐清：worker traceback 指向 `ListFields(out_fc)`；使用已預先存在且可寫的 ASCII staging 根目錄（`ARCGIS_XY_STAGING_DIR`，本次為 Codex visualization 暫存目錄）後，中文 MXD／中文 CSV 的 `propose_change → confirm_commit` 真機成功，`revision_id=1`，並產出 `.shp/.dbf/.shx/.prj/.cpg`。未設定可寫 staging 時，ArcMap Python 2.7 會在建立 staging 目錄時回 `WindowsError(5)`；因此預設自動部署仍未通過，需把 staging 目錄納入安裝／doctor 驗收。
+- doctor 已新增 `xy_ascii_staging` 檢查：未配置且預設目錄不可建立時回 `warning`／`fail` 與實際路徑；配置已存在的 ASCII staging 後，MCP doctor 真機回 `ready`，ArcMap 10.4.1、授權與 staging 均 pass。安裝器仍需負責建立並授權此目錄。
+- 啟動流程已補上 staging 前置：`啟動 ArcGIS 自動化操控.bat` 與 `run_full_flow.bat` 會先建立 `%LOCALAPPDATA%\ArcGISAutomation\xy-staging`、驗證目錄存在，再傳入 `ARCGIS_XY_STAGING_DIR`；`.env.example` 也列出設定。尚未在乾淨客戶帳號上驗收 ACL 與已打包 exe。
+- agent 驗收補齊第 5 個節點：`test_generation` 已有成功／失敗案例，新增整合測試證明 agent 失敗會寫入 `agent_audit.blocked=true` 並阻止下游 `export_layout`；5 個 agent node 的成功與阻擋驗收條件已具測試證據。
+- MCP 設定契約驗證：新增 `tests/test_mcp_config.py`，確認本機 `.mcp.json` 的 Python/server 路徑存在、raw ArcPy 預設關閉，並確認 Codex/Cursor/Claude 範例設定格式一致；測試 `3 passed`。乾淨環境實際安裝仍未驗收。
+- MCP clean-install 前置驗證：使用 `.venv-mcp` 實際 stdio client 完成 `initialize`、tool listing（9 tools）、`ping`、`health_check`；health 回報 ArcGIS Desktop 10.4.1、ArcInfo、licensed。另以不存在的 Python executable 與 server script 驗證啟動錯誤會指出具體路徑；真正乾淨環境仍未驗收。
+- `.xls` 真機驗證再次受環境阻塞：本機 Excel COM 建立失敗（HRESULT `0x80070520`，登入工作階段不存在），且未發現 LibreOffice/soffice；未建立或修改任何原始 Excel 檔，也未把其他專案資料當成驗收素材。`.xls` 仍標記未驗證。
+- P2 診斷包第一版：新增 `arcmap_mcp_server/diagnostics.py` 與 2 個測試，產生 `diagnostics.json` + ZIP，包含版本、Python、平台、受限環境設定與可選 audit log；API key、token、secret、password、license 等敏感環境值一律遮罩。測試 `3 passed`。
+- 診斷包已接入使用者入口：CLI 支援 `--diagnostics DIR`（不需要 project/LLM/授權），GUI 操作列新增「診斷包」按鈕；入口與檔案規範測試 `4 passed`，完整回歸 `770 passed, 3 skipped`。
+- `快速開始.md` 已補上 staging 建立、mock/real 模式辨識、MCP `ping`/`health_check` 順序、診斷包操作與 CSV 中文路徑錯誤處理；文件不宣稱 `.xls` 或乾淨機器已通過。
+- 新增 `SUPPORT_MATRIX.md`：列出 ArcMap 10.4.1/Python 2.7、MCP、CSV staging 的已驗證證據，並明確列出 `.xls`、Pro、第二台機器、乾淨 EXE 與併發限制；補上升級、rollback 與支援回報要求。
+- 驗證：MCP stdio initialize、9 tools、`ping`、`health_check` 成功；health 回報 ArcMap 10.4.1、ArcInfo、已授權。
+- 驗證：MCP `doctor` 回報 `ready`；`arcmap_python_discovery` 與 `arcpy_runtime` 均 pass；`detect_arcmap_environment` 發現 1 個 `LEGACY` runtime。
+- P2 未完成：3 個 benchmark 測試因未安裝 `pytest-benchmark` 略過；測試本身仍是 `lambda: None` placeholder，不能視為 ArcGIS 效能基準。
+- 未完成：P0 真機完整工作流仍缺測試用 `.mxd`；`.env` 指向的 `blank_seed.mxd` 不存在，因此尚未執行 `read_state → propose_change → confirm_commit`。
+
 ## 當前階段
 
 **六個切片全部完成 + Python 2.7/3 跨行程橋接 + 組裝根 + GP 健康檢查，全部真機驗證過，`sh verify.sh`** **全綠（324 個測試）。SPEC 03/04 在 ArcMap 10.4 真機上 9/9 全通。尚未 commit，等使用者確認。**
@@ -2130,7 +2176,142 @@ spec 12 明講 `add_feature` 的 `attributes` 是「可選，附帶屬性」（�
 
 新增 `tests/test_gui_widgets_taskcard.py`（2 個，headless Tk root，`gui_widgets.py` 先前零元件層級測試覆蓋）：鎖住「第一次過渡寬度 → resize 後同步更新」跟「寬度沒變不重建 canvas（避免閃爍）」兩種行為。
 
-**測試統計**：`sh verify.sh` 全綠（741 tests + 3 skipped，718→741，lint/mypy 皆乾淨）。
+## 2026-10-04：P0～P2 SPEC 收斂與部署前置檢查驗證
+
+本輪完成 SPEC 對應的可稽核收斂：新增 `validate_deployment.py`，在交付前檢查 MCP server、`.mcp.json`、快速開始文件、支援矩陣、raw ArcPy 預設關閉，以及 `ARCGIS_XY_STAGING_DIR` 是否已設定且為現存目錄；新增測試覆蓋 staging 已設定與未設定兩種結果。另完成診斷包 CLI/GUI 入口與支援矩陣文件。
+
+**實測結果**：
+
+- 完整回歸：`772 passed, 3 skipped in 34.33s`。
+- 部署檢查未設定 staging：`ready=false`，唯一失敗為 `ARCGIS_XY_STAGING_DIR` 未設定。
+- 部署檢查設定既有 ASCII staging 目錄：`ready=true`。
+- 以上不等同於乾淨機部署、`.xls`、ArcGIS Pro 或併發能力已驗證；這些仍需列為交付前置條件或未驗證項目。
+
+同日後續完成 P0「正式模式與 mock 模式隔離」：手冊工作流新增明確的「真實 ArcGIS／離線示範」選擇，預設為真實模式；真實模式沒有有效 `.mxd`／`.aprx` 時阻擋並提示切換，離線示範才建立 mock 路徑。新增 `tests/test_gui_workflow_mode.py`，完整回歸更新為 `774 passed, 3 skipped in 33.25s`。
+
+後續補強 P1 agent 審計持久化：`agent_audits` 表與 `JobsStore.record_agent_audit/get_agent_audits` 已加入，GUI 真實手冊工作流會將 agent node 決策綁定到 job；新增 store 測試。期間發現並修正 300 行檔案上限回歸與家目錄 SQLite 在目前 sandbox 不可寫的測試環境限制；使用專案暫存 DB 重新驗證完整回歸為 `774 passed, 4 skipped in 31.59s`。CLI/MCP 入口尚未全部接上此 job audit，因此 SPEC 的「單次 job 還原完整決策鏈」仍未勾選。
+
+後續將 `workflow_server.py` 真實模式也接上同一套 job audit：建立 job、以 job_id 執行 `execute_workflow`、保存每個 agent node audit，API 回傳 job_id 與 agent_audits；mock 模式不寫正式 audit。API 安全與 jobs store 測試 `42 passed`，完整回歸更新為 `774 passed, 4 skipped in 28.95s`。CLI 的自然語言流程與實際 MCP stdio workflow 尚未完成同等 job-level 還原驗收，SPEC checkbox 仍保留未勾選。
+
+新增 `tests/test_workflow_e2e_run.py::test_real_run_persists_agent_audit_by_job`，實測 REST 真實分支建立 job、執行 callback、重新開啟 SQLite 並還原 audit，該檔案測試 `17 passed`。完整回歸為 `776 passed, 3 skipped in 28.41s`。檢查 `arcmap_mcp_server/README.md` 與 server tool list 後確認：目前 stdio MCP 是 9 個底層 ArcMap 工具，沒有 workflow executor 或 agent node API；因此不能把 REST workflow 測試冒稱為 MCP stdio workflow，SPEC checkbox 仍未勾選，這是目前的架構缺口而非測試失敗。
+
+同日新增 stdio `run_workflow(project_path, workflow)`，以 job_id 執行 `execute_workflow` 並回傳 agent audits；新增 `workflow_tool.py` 與測試。真實 stdio client 實測：`initialize` 成功、列出 10 個工具、`ping` 成功、`health_check` 回報 ArcGIS Desktop 10.4.1／ArcInfo／licensed，並以隔離 `test_assets/blank_seed.mxd` 執行 `run_workflow(read_state)` 成功（1/1、failure 0、回傳 job_id）。完整回歸 `777 passed, 3 skipped`。含 agent node 的真機 LLM 決策尚未配置 endpoint，故只宣稱 workflow audit 鏈與無 agent 節點真機流程已驗證。
+
+在未傳送外部資料的前提下，使用 stdio client 移除所有 `LLM_*` 環境變數後執行 5 個 agent node：5/5 明確回報「無法建立 LLM client」、`success_count=0`、`failure_count=5`；每個 node 都產生 `blocked=true` audit，並回傳同一 job 的 5 筆可還原紀錄。這驗證了 agent 失敗時的阻擋與審計鏈；LLM 成功案例仍需使用者明確授權外部 endpoint 傳輸後才能執行。
+
+另修正 REST mock workflow：掛入 deterministic local LLM stub 並標記 `_is_mock`，避免 mock 模式因繼承環境變數而意外呼叫外部 LLM。新增 agent mock API 測試，驗證 `job_id=null`、`agent_audits=[]` 且成功結果不代表真實 ArcGIS 執行。
+
+完整回歸在 mock 隔離修正後曾為 `778 passed, 3 skipped in 20.91s`；之後新增診斷與打包檢查，最近 `pytest -q -rs` 為 `779 passed, 4 skipped in 26.20s`（3 benchmark 缺 pytest-benchmark、1 Tk GUI 缺顯示環境）。同步修正文檔中「留空自動進測試模式」的過時描述，新增 `客戶試點驗收清單.md`，明確列出真實模式、隔離複本、hash、staging、raw ArcPy、人工確認與不可宣稱支援範圍。
+
+2026-10-05 真機驗收腳本 `tests/realmachine_stdio_acceptance.py` 首次抓到 job_id 被誤當 project_path 的真 bug，修正為 `JobScopedMCPTools` 分離 job identity 與實際路徑，並將 preview dir 指向隔離工作目錄。修正後實測成功：stdio 10 tools、health ArcGIS Desktop 10.4.1／licensed、`read_state → export_layout propose/confirm` 2/2、revision 1、PDF `%PDF`、原始 seed hash 前後一致、隔離副本 hash 改變、所有輸出在暫存工作目錄。核心與完整回歸：`777 passed, 4 skipped in 22.08s`。
+
+2026-10-06 `.xls` 交付診斷補強：`doctor()` 新增 `xls_provider_hint`，只檢查 `pywin32`／LibreOffice 線索，不啟動 Excel、不讀取客戶檔案，也不把 provider 存在誤報成 `.xls` 已支援；未找到 provider 時明確回傳 warning。測試 `24 passed`，`.xls` 真機實檔仍維持未驗證。
+
+同日補上 `validate_packaging_manifest.py`，唯讀解析 `build_exe.ps1` 的 `--add-data` 來源檔案，避免打包時才發現缺檔；目前 `source_count=24`、實體來源全存在、僅 seed 路徑是預期的 PowerShell 動態變數。打包 manifest 測試與行數測試 `2 passed`；未執行 PyInstaller，正式 EXE 仍未驗證。
+
+部署 gate `validate_deployment.py` 已納入 `packaging_manifest` 與 `客戶試點驗收清單.md` 檢查；測試 `3 passed`。目前實際執行 gate 只剩 `ARCGIS_XY_STAGING_DIR` 未設定而為 `ready=false`，不再把打包或文件缺失混在 staging 問題中。
+
+2026-10-06 REST 真實工作流路徑隔離修正：`workflow_server.py` 原本將 `job_id` 傳給 executor 當作 project path，與 stdio 入口已發現的真機 bug 相同；已改為用 `real_mcp.for_job(job_id)` 綁定審計範圍，同時把實際 `.mxd/.aprx` 路徑傳給 executor。REST 針對性測試 `18 passed`。
+
+同日重跑完整回歸：以專案 `.tmp` 可寫 jobs DB 執行 `pytest -q -rs`，結果 `779 passed, 4 skipped in 25.79s`；跳過項目為 3 個 benchmark 依賴與 1 個 Tk display。另一次未指定可寫 DB 的執行出現 11 個 `readonly database` 環境錯誤，未列為程式功能失敗。
+
+同日再次執行隔離真機驗收：使用 `.venv-mcp` 實際 stdio client 啟動 `arcmap_mcp_server`，initialize 成功、10 tools、`health_check` 回報 ArcGIS Desktop 10.4.1／ArcInfo／licensed，隔離複本執行 `read_state → export_layout` 成功 2/2、revision 1、輸出為有效 `%PDF`，原始 seed hash 不變、隔離複本 hash 改變、輸出均在暫存工作目錄。第一次使用 Python 3.9 執行因缺少 `mcp` client 而未開始驗收，改用指定 `.venv-mcp` 後成功。
+
+同日以專案內可寫 ASCII staging 目錄執行 `validate_deployment.py`：8/8 checks 通過、`ready=true`。此結果只證明部署前置 gate 的檔案／設定檢查通過；PyInstaller 正式 EXE、乾淨客戶機部署與 `.xls` 真實流程仍未驗證。
+
+同日追加兩次隔離真機 stdio 驗收，連同前一次共三次：每次 `initialize`、10 tools、`health_check`（ArcGIS Desktop 10.4.1／ArcInfo／licensed）與 `read_state → export_layout` 均成功，皆為 `success_count=2`、`failure_count=0`、`revision_id=1`、有效 PDF；三次原始 seed hash 均保持不變，隔離複本 hash 均改變，輸出均位於暫存工作目錄。
+
+同日 `.xls` 驗證仍未達真機實檔證據：`tests/test_arcpy_legacy_bridge_xy_lifecycle.py` 與 `tests/test_doctor_xls.py` 共 `9 passed`，確認 `.xls` 路由不送入 `openpyxl`；正式 `doctor` 回報 `xls_provider_hint=warn`（`pywin32=True`、LibreOffice 未找到），且專案沒有可用 `.xls` fixture，故未宣稱 `.xls` 已支援。
+
+同日新增並執行 `tests/realmachine_csv_chinese_acceptance.py`：使用隔離 `.mxd`、複製的 `coordinates.csv`、中文輸入／輸出子目錄與 ASCII `ARCGIS_XY_STAGING_DIR`。第一次驗收因測試根目錄含中文而污染 staging path，已修正；第二次確認欄位契約錯誤（fixture 實際欄位為小寫 `x,y`，非產品錯誤）；第三次使用正確欄位後進入 ArcPy 真實建點流程，但在 `_build_points_from_csv` 的 `ListFields(out_fc)` 回報 `ERROR 999999: Error executing function`。workflow 結果為 `read_state=success`、`add_xy_table=failure`，原始 seed hash 未變；中文輸出路徑項目維持未驗證／未通過，不能宣稱成功。
+
+同日再做最小變因隔離：將輸出 layer 名稱從中文改為 ASCII `xy_points`，仍在相同中文輸出父目錄於 `ListFields(out_fc)` 回報 `ERROR 999999`；因此目前證據排除「中文檔名」單一因素，問題集中在中文輸出父目錄／ArcMap 10.4.1 shapefile 建立相容性。
+
+同日再做對照組：保留中文輸入目錄與 `coordinates.csv`，將 `_arcgis_bridge_xy_output_dir` 指定到 ASCII `ASCII_output`，仍由 ArcMap worker 真實執行；此時錯誤提前到 `CreateFeatureclass`（`ERROR 999999: Failed to execute (CreateFeatureclass)`）。因此「中文輸入 + ASCII 輸出」在目前這條 stdio／legacy bridge 路徑也未成功，不能把問題只歸因於永久輸出父目錄；SPEC 中文 CSV 項目維持未通過。
+
+同日執行乾淨 ASCII baseline：輸入改為 ASCII `coordinates.csv`、輸出回到來源旁 `_xy_converted`，仍在相同隔離 `.mxd` 與 ArcMap 10.4.1 worker 執行；結果仍為 `CreateFeatureclass ERROR 999999`。因此先前「中文來源 + ASCII output workspace 已成功」的廣泛敘述不足以作為目前證據，現況應以 `add_xy_table` 真機未通過為準，後續需先釐清一般 shapefile 建立／seed／ArcPy 狀態問題。
+
+同日執行底層 ASCII 控制組：不讀取 CSV，直接以相同隔離 `.mxd` 呼叫 `create_feature_class` 建立 ASCII `control.shp`；仍由 ArcMap 10.4.1 worker 回報 `GeoprocessingError: CreateFeatureclass ERROR 999999`。這將問題由 XY 資料解析進一步收斂為通用 `CreateFeatureclass`／輸出工作區／seed 或 ArcPy runtime 狀態，`add_xy_table` 與中文路徑均維持未通過。
+
+同日將底層 ASCII 控制組移到專案內已確認可寫的 `.tmp` 目錄（不使用 Windows `%TEMP%`），仍回報相同 `CreateFeatureclass ERROR 999999`；因此目前可排除單純 `%TEMP%` 權限／路徑因素。驗收腳本已恢復為 `add_xy_table` 案例。
+
+根因診斷補充：ArcGIS 官方 `CreateFeatureclass` 契約要求輸出 workspace 必須事先存在；本次驗收在 worker 呼叫前已建立並確認 ASCII workspace 可寫，且在 `%TEMP%` 與專案 `.tmp` 兩種位置均重現相同錯誤，故「workspace 不存在」已排除。現有 bridge 只把 Python 2 例外與 traceback 回傳，沒有把 `arcpy.GetMessages(2)`／GP result messages 一併回傳；因此目前能確定的是 ArcPy runtime 在 `CreateFeatureclass` 階段失敗，不能從 `ERROR 999999` 單獨斷言 seed、授權、路徑編碼或資料鎖定其中任一個是唯一根因。需要下一階段的 worker-level GP message 診斷或允許修改 worker 才能完成根因確認。
+
+2026-10-06 已獲授權修改診斷 worker，加入 `gp_diagnostics`（`GetMessages(2)`、`GetMessages(0)`、cwd、project/data path）並修正 Python 2 CP950 bytes 的 JSON 序列化。真機重跑後的關鍵證據：`messages_all` 明確記錄 `Executing: CreateFeatureclass ... xy_points.shp ... Succeeded`；traceback 隨後停在 `arcpy_legacy_data_sources.py:261` 的 `arcpy_module.ListFields(out_fc)`，不是 `CreateFeatureclass`。因此「CreateFeatureclass ERROR 999999」原始判斷已被修正為「CreateFeatureclass 成功後，ListFields(out_fc) 回報 ERROR 999999」。目前仍需更細粒度記錄 `out_fc` 實際值與檔案組件，才能確認是 staging shapefile 生成不完整、路徑／編碼轉換，或 ArcPy ListFields 對該輸出檔的限制。
+
+同日依授權加入 `ListFields` probe：記錄 dataset、`os.path.exists`、`arcpy.Exists`、parent directory、`.shp/.shx/.dbf/.prj` sidecar 與目錄清單。真機結果：dataset 為全 ASCII staging 路徑；`os_path_exists=true`、`arcpy_exists=true`；四個 sidecar 全部存在，且目錄另有 `.shp.xml`；`ListFields` 仍回 `RuntimeError: ERROR 999999`。因此已排除輸出檔未建立與 dataset 路徑解析錯誤，現階段根因收斂為 ArcMap 10.4.1 ArcPy 對該新建 shapefile 的欄位結構讀取／`ListFields` 相容性問題，仍需進一步比較重新開啟後讀取或其他 workspace 格式才能決定修法。
+
+同日完成「清 cache 後重新解析」控制：`ClearWorkspaceCache_management` 成功；第二次 `ListFields` 仍失敗；同一路徑 `GetCount_management` 成功回傳 `0`；`arcpy.Exists=true`，四個 sidecar 仍全存在。`Describe` 卻回報 `dataType=Folder`、`catalogPath=C:\Users\Tong\`，與實際 shapefile dataset 不一致。結論：不是單純立即讀取時機或檔案尚未落盤；問題集中在 ArcMap 10.4.1 對該 shapefile 的 `ListFields`／Describe 欄位 metadata 解析，且 ArcPy 的 Describe 也出現路徑解析異常。
+
+同日依使用者授權完成修正：`_build_points_from_csv` 不再對新建 staging shapefile 呼叫 `ListFields`／`Describe`，改以 ArcGIS shapefile 固定 `FID/Shape` 系統欄位集合進行 CSV 欄位去重。隔離真機中文輸入／中文輸出驗收成功：`read_state` 與 `add_xy_table` 共 `2/2 success`、`failure_count=0`、`revision_id=1`，中文資料目錄產生 `.shp/.shx/.dbf/.prj/.cpg`；原始 seed 未修改。XY 相關測試 `26 passed`，完整回歸 `779 passed, 4 skipped`。
+
+同日執行 `.xlsx` 隔離驗收：使用主 Python 3.9 的 `openpyxl 3.1.5` 產生測試活頁簿，再由指定 `.venv-mcp` 啟動 MCP；`read_state` 成功，但 `add_xy_table` 在 Python 3 bridge 前置轉換明確回報「Python 3 環境沒有安裝 openpyxl」。因此不能以主環境套件代替 MCP runtime，`.xlsx` 真機流程維持未驗證，未安裝依賴。
+
+同日檢查部署依賴：`arcmap_mcp_server/pyproject.toml` 的 runtime dependencies 只有 `mcp[cli]`，未宣告 `openpyxl`；因此乾淨安裝即使依照目前 manifest，也會在 `.xlsx` workflow 執行時才失敗。此為 P1 部署／依賴管理缺口，尚未修改依賴設定或安裝套件。
+
+同日最終部署 gate 盤點：設定可寫 staging 後 `validate_deployment.py` 為 `ready=true`、8/8 checks 通過；`validate_packaging_manifest.py` 為 `ready=true`、24 個來源全存在（seed 動態變數為預期未解析項）。兩個 gate 目前都未檢查 `.venv-mcp` 的 `openpyxl`，故不能把 gate 通過解讀為 `.xlsx` 或乾淨環境已驗證。
+
+2026-10-06 使用者授權後完成 `.xlsx` 依賴與真機驗收：`arcmap_mcp_server/pyproject.toml` 已宣告 `openpyxl>=3.1,<4`；指定 `.venv-mcp` 安裝 `openpyxl 3.1.5`。隔離 `.xlsx` 真機 stdio MCP 驗收成功，`read_state → add_xy_table` 為 `success_count=2`、`failure_count=0`、`revision_id=1`，產生 `.shp/.shx/.dbf/.prj/.cpg`。
+
+2026-10-06 取得公開 GitHub sample `.xls` fixture `lon1.xls`（SHA256 `7523D7AC2335E429BEE9397788171319E442666C24155F60687DBF222547647A`）並實際交由 ArcMap 10.4.1 worker 驗收。ArcMap 成功辨識 `Sheet1$` 與數值欄位，建立 XY event layer；但 `CopyFeatures` 將輸出解析至 `C:\Users\Tong\xls_points.shp`，回報 `ERROR 000210`，未完成點圖層輸出。因此 `.xls` 目前證據為「原生讀取部分通過、完整工作流未通過」，不能宣稱已支援；後續需修正 `.xls` 輸出路徑解析並重驗。
+
+同日加入 Python 2 worker 的 `CopyFeatures_management` probe。三層路徑證據一致顯示：request/bridge 的 `output_dir` 為 `C:\\Users\\Tong\\AppData\\Local\\Temp\\arcgis_xls_acceptance`；資料來源層傳入 `CopyFeatures` 的 `out_fc` 為 `C:\\Users\\Tong\\AppData\\Local\\Temp\\arcgis_xls_acceptance\\_xy_converted\\xls_points.shp`；但 ArcPy GP message 實際執行為 `CopyFeatures xy_event_lyr C:\\Users\\Tong\\xls_points.shp`。因此路徑未在 JSON bridge 或資料來源層截斷，已收斂為 ArcMap 10.4.1 ArcPy `CopyFeatures_management` 對該輸出路徑的 GP 層重新解析／截斷問題。`.xls` 完整驗收仍失敗。
+
+同日完成輸出 workspace 對照：短 ASCII `C:\\Users\\Tong\\AppData\\Local\\Temp\\x` 仍由 `CopyFeatures` 實際執行成 `C:\\Users\\Tong\\xls_points.shp`；file geodatabase 對照則在 `CreateFileGDB` 階段實際執行成 `CreateFileGDB C:\\Users\\Tong\\ xls.gdb` 並回報 `ERROR 999999`。因此已排除單純長路徑、Temp 路徑、shapefile 格式三項假設，問題是 ArcMap 10.4.1 legacy ArcPy GP 對 Python 2 worker 路徑參數的通用解析／截斷相容性問題。worker 現已記錄 request `output_dir`、資料來源層輸出路徑與 `CopyFeatures_management` 實際 args；`.xls` 完整驗收仍失敗。
+
+同日追加 worker 型別 probe：`CopyFeatures_management` 收到的輸出參數內容與資料來源層一致；初次為 Python 2 `str`，改用 `/` 分隔符後 ArcPy 仍回報 `C:\\Users\\Tong\\xls_points.shp`，且完整 workflow 仍失敗。此項已排除單純反斜線分隔符與 Python 2 `str`／`unicode` 初步假設，仍需釐清 ArcMap application context 或 GP workspace 狀態。
+
+同日加入 `arcpy.env` runtime probe 並測試 workspace-relative 輸出：設定前 `workspace=None`；資料來源層明確設定 `arcpy.env.workspace` 為 `C:/Users/Tong/AppData/Local/Temp/arcgis_xls_acceptance`，但 ArcPy runtime 回讀為 `C:/Users/Tong/`，`CopyFeatures` 仍實際執行至 `C:/Users/Tong/xls_points.shp`。因此 full path、basename、正斜線、明確 workspace 均無法改變 GP 截斷結果；目前 blocker 已進一步定位到 ArcMap 10.4.1 ArcPy environment/workspace setter 或其 GP application context。
+
+同日完成最小化 workspace 實驗：在 ArcMap Python 2.7 中只 `import arcpy`，設定既有 ASCII 目錄 `C:\\Users\\Tong\\AppData\\Local\\Temp\\arcgis_xls_acceptance`，`arcpy.env.workspace` 正確回讀完整路徑，`os.path.isdir=true`、`arcpy.Exists=true`。因此問題不是 import-only 的 workspace setter；問題出現在 ArcMap/legacy workflow context 後的 GP 輸出解析。採用可回復繞過：`.xls` 的 `CopyFeatures` 暫時 `chdir` 至輸出目錄、設定 `arcpy.env.workspace='.'`、使用 basename，最後恢復原 cwd。
+
+同日以正式 `.xls` stdio 真機驗收重跑繞過方案三次：每次 `read_state → add_xy_table` 均 `success_count=2`、`failure_count=0`，revision 依序為 `1`、`2`、`3`；最後一次後 `_xy_converted` 實際產生 `xls_points.shp/.shx/.dbf/.prj/.cpg`，另有 ArcGIS sidecar `.sbn/.sbx/.shp.xml`。targeted regression 為 `17 passed`。`.xls` 完整 ArcMap worker 驗收現已通過；workspace-relative workaround 與 Python 2 worker probe 保留於 source。
+
+同日強化 `validate_deployment.py`：新增 `openpyxl_runtime` check，部署 gate 不再只檢查檔案與設定，也會確認目前 MCP Python runtime 能 import `openpyxl`。設定可寫 `ARCGIS_XY_STAGING_DIR` 後 gate 為 `ready=true`、9/9 checks 通過；`tests/test_validate_deployment.py` 為 `2 passed`。
+
+同日修正 `build_exe.ps1`：移除未經確認的 `pip install pyinstaller` 自動安裝行為，改為先檢查 PyInstaller，缺少時以明確訊息失敗；PowerShell parser 驗證為 `POWERSHELL_PARSE_OK`。尚未宣稱 EXE 建置成功，因目前主機 PyInstaller import 受 `C:\Users\Tong` 權限錯誤阻擋。
+
+同日使用既有 PyInstaller 6.22.2 完成正式打包：`dist/arcgis_automation_smoke_test_gui.exe` 33,088,282 bytes、`dist/arcgis_automation_smoke_test_cli.exe` 30,162,166 bytes；CLI 執行 `--help` 成功。打包時警告缺少未納入版控的 `src/arcgis_automation/adapters/assets/blank_seed.mxd`，因此只能宣稱 EXE 產物與 CLI 啟動 smoke test 通過，不能宣稱客戶機完整安裝與 ArcMap 真機 EXE workflow 已通過。
+
+**測試統計**：完整 pytest 在明確可寫的 `ARCGIS_JOBS_DB`／preview 暫存目錄下為 `780 passed, 3 skipped`；3 項為未安裝 `pytest-benchmark`，沒有失敗。`arcpy_legacy_data_sources.py` 已壓回 299 行，檔案上限 gate 通過。
 
 **尚未處理（範圍外，留給下一步）**：這次修復解決了「內容被裁切看不到」這個 Blocker，但沒有從根本上重新設計卡片網格的響應式邏輯（例如依視窗寬度動態調整欄數）；`_build_input_area`/`gui_widgets.py` 裡固定 840px 寬的 `tk.Message` 元件（說明文字、資料來源清單）在視窗被縮到 `minsize(900,700)` 附近時仍有溢出風險，值得之後專門處理。
+
+2026-10-06 追加商用封裝驗證：發現 `build_exe.ps1` 的 ArcMap bridge `--add-data` 清單漏列 `arcpy_legacy_license_fallback.py`、`arcpy_legacy_bridge_temp.py`、`arcpy_legacy_editing.py`，已補齊；`validate_packaging_manifest.py` 擴充為 27 個來源檢查，`ready=true`，相關測試 `2 passed`。另發現當 spec 輸出到隔離目錄時，相對 `--add-data` 路徑會被 PyInstaller 以 spec 目錄解析，已改為轉換為專案絕對路徑。
+
+2026-10-06 以隔離輸出目錄 `.tmp/isolated_exe_build2` 完成修正後 GUI／CLI EXE 建置，未覆寫既有 `build/`、`dist/`；兩顆 EXE 均產生，CLI `--help` exit code `0`。PyInstaller 有非阻塞 warning：`importlib_resources.trees` hidden import 未找到；仍未完成 ArcMap 真機透過新 EXE 的工作流驗收，亦未提供 `blank_seed.mxd`，所以不能宣稱客戶安裝驗收完成。
+
+2026-10-06 隔離版 CLI 診斷模式驗收成功：以不存在的測試 `.mxd` 路徑啟動 `--diagnostics`，exit code `0`，在隔離目錄產生 `arcgis-automation-diagnostics.zip` 與 `diagnostics.json`；未讀取或修改任何原始 GIS 專案。此證據只涵蓋封裝後診斷入口，不等同 ArcMap 真機工作流驗收。
+
+2026-10-06 檢查乾淨環境設定：`.mcp.json` 目前仍包含本機絕對路徑 `C:\Users\Tong\...\.venv-mcp\Scripts\python.exe` 與 `server.py`；`tests/test_mcp_config.py`、`tests/test_launch_mode.py` 共 `6 passed`，只能證明目前工作站設定正確，不能證明乾淨環境可啟動。README 的範本要求客戶替換路徑，正式 clean-install／安裝器重建設定仍未驗證。
+
+2026-10-06 新增 `generate_mcp_config.py`：客戶可指定安裝根目錄與輸出檔，自動產生本機 MCP 絕對路徑設定；預設拒絕覆寫既有輸出，且固定 `ARCMAP_ALLOW_RAW_ARCPY=0`。新增測試 `3 passed`，並以目前專案根目錄產生隔離 `.tmp/generated-mcp.json` 成功。此改善解決設定產生問題，但乾淨機器實際安裝與 stdio 啟動仍未驗證。
+
+2026-10-06 新增 `validate_clean_install.py` 與測試：在臨時模擬安裝根目錄建立 Python／server 檔案後，驗證設定路徑、安裝根目錄一致性與 raw ArcPy 預設關閉；測試 `5 passed`，目前工作區模擬驗收 `ready=true`。此為 clean-install 前置條件驗證，不等同實際乾淨 Windows 機器安裝或 MCP stdio handshake。
+
+2026-10-06 執行乾淨安裝失敗案例：以臨時 `bad-mcp.json` 指向不存在的 Python／server，`validate_clean_install.py` 正確回報 `ready=false`，三項路徑檢查失敗，exit code `1`；未啟動 MCP、未讀取秘密、未修改 GIS 資料。
+
+2026-10-06 完整 pytest 回歸：使用獨立可寫的暫存 jobs DB、preview 與 XY staging 目錄，`python -m pytest -q -rs` 結果為 `785 passed, 3 skipped in 21.46s`。3 個 skip 均為 `pytest-benchmark` 未安裝，沒有測試失敗；本次新增 MCP 設定產生器與 clean-install validator 未造成 regression。
+
+2026-10-06 建立 `COMMERCIAL_READINESS_STATUS.md` 證據矩陣，明確區分已驗證、部分驗證、未驗證與外部阻塞，不將單元測試當成 ArcMap 真機證據。部署 gate 新增 `commercial_status` 檢查，現在為 `ready=true`、10/10 checks，`tests/test_validate_deployment.py` 為 `2 passed`。
+
+2026-10-06 新增 `deployment_snapshot.py`，提供版本快照與隔離目錄還原，預設拒絕覆寫與非空快照目錄；`tests/test_deployment_snapshot.py` 為 `2 passed`。在全新唯一暫存目錄完成 v1 快照 → 模擬 v2 → 還原演練，還原後 `version.txt` 為 `v1`、snapshot version 為 `0.1.0`。此證據只涵蓋本機檔案快照，不等同客戶環境升級、ArcMap 版本升級或正式 rollback。
+
+2026-10-06 強化診斷包：`diagnostics.py` 新增可選 ArcMap probe，CLI `--diagnostics` 會透過既有 engine router／Python 2 bridge 收集 adapter、ArcMap Python、ProductName、Version 與 `is_licensed`，並保留秘密遮罩。source CLI read-only 實測成功：ArcMap `10.4.1`、`licensed=True`、exit code `0`；診斷 ZIP 僅含 `diagnostics.json`，內容未出現 `LLM_API_KEY`、`OPENAI_API_KEY`、license secret、password 或 token。診斷單元測試為 `3 passed`。既有隔離 EXE 是修改前產物，需下次重建後才能宣稱封裝版也包含此 probe。
+
+2026-10-06 重新以全新暫存目錄建置含診斷 probe 的 GUI／CLI EXE，PyInstaller build exit code `0`。新版 CLI EXE `--diagnostics` read-only 實測成功：exit code `0`、ArcMap status `success`、Version `10.4.1`、`licensed=True`；JSON 中 `LLM_API_KEY`、`OPENAI_API_KEY`、license secret、password、token 均不存在。此項已完成封裝版診斷驗證，但仍不等同完整 ArcMap workflow 或客戶安裝驗收。
+
+2026-10-06 文件一致性修正：`SUPPORT_MATRIX.md` 將 `.xls` 從歷史「未驗證」改為「ArcMap worker 已驗證」，依據本日 `.xls` 3 次真機 `2/2 success` 證據；同時將乾淨安裝／正式 EXE 改為部分驗證，反映新版 EXE diagnostics 已成功但完整 workflow 仍未驗證。`project_state.md` 的歷史紀錄保留原始時間點結論，最新證據以本段與 `COMMERCIAL_READINESS_STATUS.md` 為準。
+
+2026-10-06 新增 `verification_hash_report.py`：可對 `.mxd`、資料集與設定檔建立 SHA-256／size snapshot，並回報 changed、added、removed。單元測試 `2 passed`；在全新暫存目錄對測試 `.mxd` 與設定檔建立 before/after 報告，比對結果 `unchanged=true`、exit code `0`。工具只讀取來源，不修改驗收素材。
+
+2026-10-06 使用 hash 工具完成一份完整隔離驗收素材報告：涵蓋測試 `.mxd`、CSV、`.xlsx`、`blank_seed.mxd` 與 `.mcp.json`，before／after 共 5 個檔案，比對結果 `unchanged=true`、`changed=[]`、`added=[]`、`removed=[]`、exit code `0`。報告保存於全新暫存目錄，未污染原始資料。
+
+2026-10-06 對外文件一致性稽核：修正 `PRD.md`、`客戶試點驗收清單.md`、`ARCH.md` 中過時的 `.xls 未驗證` 與 `9 tools` 宣稱；最新文件反映 `.xls` worker 已完成 3 次真機驗收、MCP 為 10 tools，同時保留 Pro、乾淨部署與完整 EXE workflow 的未驗證限制。文件／MCP／診斷回歸測試 `7 passed`。
+
+2026-10-06 更新 `客戶試點驗收清單.md`：加入 MCP 設定產生器、clean-install validator、前後 hash 報告、診斷 ZIP 敏感資料檢查與 deployment snapshot rollback 演練；將 `.xls` 移至「已驗證但仍須客戶重跑」，避免列在不可支援區。相關工具回歸測試 `9 passed`。
+
+2026-10-06 更新 `快速開始.md`：新增客戶 MCP 設定產生／clean-install 檢查、MCP initialize／ping／health_check 驗收、before／after hash 報告與 deployment snapshot rollback 操作步驟。相關工具與部署測試 `11 passed`。
+
+2026-10-06 最終完整 pytest 回歸：使用全新唯一暫存 jobs DB、preview 與 XY staging 目錄，`python -m pytest -q -rs` 結果為 `790 passed, 3 skipped in 27.69s`。3 個 skip 均為 `pytest-benchmark` 未安裝，沒有失敗；文件與交付工具更新未造成 regression。
 

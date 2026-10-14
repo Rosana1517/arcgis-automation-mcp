@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "arcmap": {
+      "command": "C:\\Users\\Tong\\Desktop\\Project 2\\ArcGIS自動化操控\\.venv-mcp\\Scripts\\python.exe",
+      "args": [
+        "C:\\Users\\Tong\\Desktop\\Project 2\\ArcGIS自動化操控\\arcmap_mcp_server\\server.py"
+      ],
+      "env": {
+        "ARCMAP_ALLOW_RAW_ARCPY": "0"
+      }
+    }
+  }
+}
