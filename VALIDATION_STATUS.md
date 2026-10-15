@@ -251,3 +251,76 @@ QA 測試計畫草稿（recon §5b-4）與 D-019 衝突：草稿說缺鍵→`INV
 - `KNOWN_FAILURES.md`：標頭複核日期 + 2026-10-15；KF-009 四機制與機制 4 修復記錄。
 - `MIGRATION_PLAN.md`：Gate 重判表 POC 證據映射列 → 已收口；剩餘卡點改列三項。
 - `VALIDATION_STATUS.md`：本節。
+
+## 2026-10-15（再續）SPEC §66 Phase 1 Gate 真機矩陣首跑 + 審查團隊把關
+
+### 1. Gate 矩陣首跑（KF-004 範圍縮小）
+
+新建 `tests/realmachine_phase1_gate_matrix.py`（195行，≤300 上限內；ruff 過），
+對 SPEC §66「Effective Phase 1 Gate」22 項做矩陣化真機執行。**17 項探針/驗收
+全 PASS**（`.tmp/phase1_gate_report.json`）：
+
+| 類別 | 項目 | 結果 |
+|---|---|---|
+| 探針（Py2.7 子行程） | 偵測/枚舉/arcpy probe/授權預檢/依賴隔離 | 5/5 PASS（ArcInfo 10.4.1、ArcView/ArcInfo/Spatial 均 Available） |
+| 真機驗收腳本 | orchestrator / boundary / stdio / csv_chinese | 4/4 rc=0 |
+| 靶向 pytest | cancel/timeout/crash/lock/GUI/map/diagnostics/reopen | 8/8 PASS |
+
+22 項對照表與結論寫入 `PHASE1_VALIDATION_REPORT.md`：18 PASS、1 PARTIAL
+（第 6 項 core tools 2/5：buffer + export_layout 真機；add_layer/clip/
+intersection 待建）、3 NOT_TESTED（10 真機取消 KF-016、21 跨產品矩陣
+KF-003、23 Claude review）。
+
+### 2. 修復 `realmachine_stdio_acceptance.py` 兩處陳舊缺陷（真機實測抓到）
+
+1. 腳本建了暫存工作區卻未設 `ARCGIS_WORKSPACE_ROOT`——KF-015 fail-closed
+   政策落地後未同步更新，真機 workflow 2/2 步驟被正確拒絕。修復：env 補
+   `ARCGIS_WORKSPACE_ROOT` 指向該暫存目錄。
+2. workflow 的 export 節點只到預覽（preview PNG），正式 PDF 需經核准閘。
+   修復：補 `propose_change` → `confirm_commit`（commit 模板對 export_layout
+   走 `arcpy.mapping.ExportToPDF`）。修後 rc=0：workflow success、PDF 落碟、
+   seed 未動。
+
+### 3. gstack 審查（使用者要求「先檢查先前動作是否有 bug/漏洞」）
+
+建團隊 `gstack-arcgis-review`，並聯派 `gstack-investigator`（bug/品質）與
+`gstack-security-officer`（OWASP+STRIDE）對本輪改動做唯讀審查
+（investigator 兩度被框架 500 中斷，第三次窄範圍審查完成）。
+
+**主理人自查先行抓到的假證據 bug（嚴重）**：`realmachine_csv_chinese_
+acceptance.py` 原本沒有 `main`、恆 exit 0——真機 workflow 實際被邊界拒絕
+（success=False）也會被矩陣記成 PASS。違反 AGENTS.md 證據鐵律。已修：
+補 `ARCGIS_WORKSPACE_ROOT`（真機 read/xy 兩步現為 success=True）+ 依
+workflow 成敗決定 exit code。
+
+**安全官結論**（無高危）：
+- 🟡 M-1 MCP 工具鏈邊界未覆蓋（read_state/propose_change/confirm_commit 的
+  project_path 與 output_path 不受 workspace root 約束；runner env 黑名單漏
+  授權路徑變數）→ 立 KF-023（OPEN P2），PHASE1_VALIDATION_REPORT 補
+  「邊界覆蓋範圍聲明」；MCP 鏈補邊界屬功能工作量，本輪只做如實降調與入帳。
+- 🟡 M-2 測試 env 過寬（矩陣傳全量 os.environ、MCP 腳本只濾 LLM_）→ 新建
+  `tests/realmachine_common_env.py` 最小放行集（與產品碼
+  `worker_protocol.sanitized_worker_environment()` 同源 + PATH/APPDATA/
+  PYTHONPATH），三支腳本改用。
+- 🟢 PATH 未繼承評估可接受（帶絕對路徑）；臨時檔 race/資訊揭露觀察項。
+
+**調查員結論**（無🔴）：`_run` 統一 sentinel（逾時/FileNotFound 不再穿透
+main 導致報告不落盤）、exit 改 fail-closed（全項 PASS 才 0）、fail_hits 掃
+stderr 且比對帶引號 `"FAIL"`（免誤中「0 FAIL」摘要行）、license 計數改解析
+行、stdio 腳本 result/proposal/commit 預置 None。
+
+**審查過程本身抓到的兩個矩陣回歸（run4→run5 修訂）**：① fail_hits 誤中
+orchestrator 的 "0 FAIL" 摘要行造成假 FAIL；② 最小 env 缺 APPDATA 導致
+pytest 子行程 "No module named pytest"（user site-packages 解析失敗）——
+均已修復並由 run5 複驗。
+
+### 4. 文件同步
+
+- `PHASE1_VALIDATION_REPORT.md`：計畫態 → 22 項真機矩陣表（重寫）。
+- `KNOWN_FAILURES.md`：KF-004 缺口縮小為 6/21/22/23 + 第 6 項 3 工具。
+- `MIGRATION_PLAN.md`：Gate 重判表 ③ → 首跑完成；剩餘卡點改列四項。
+- `DECISIONS.md`：新增 D-025。
+- `GOLDEN_DATASET_SPEC.md`：G-01 Buffer 證據補 2026-10-15 真機 PASS。
+- `KNOWN_FAILURES.md`：KF-004 缺口縮小為 6/21/22/23 + 第 6 項 3 工具；新增
+  KF-023（舊棧 MCP 鏈邊界缺口，OPEN P2）。
+- `VALIDATION_STATUS.md`：本節。

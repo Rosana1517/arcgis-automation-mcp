@@ -5,13 +5,16 @@ import argparse
 import asyncio
 import hashlib
 import json
-import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from realmachine_common_env import child_env  # noqa: E402
 
 
 def sha256(path: Path) -> str:
@@ -30,15 +33,21 @@ async def run(seed: Path) -> dict:
         seed_before = sha256(seed)
         shutil.copy2(seed, project)
         before = sha256(project)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("LLM_")}
-        env.update({"ARCMAP_ALLOW_RAW_ARCPY": "0",
-                    "ARCGIS_JOBS_DB": str(work / "jobs.db"),
-                    "ARCGIS_PREVIEW_DIR": str(work / "previews")})
+        # KF-015 工作區邊界（fail closed）：project/output 都在這個暫存
+        # 目錄內，root 就指到它，否則 worker 一律拒絕。env 走最小放行集
+        # （安全官 M-2：不再把主機 sensitive env 傳給 MCP server 子行程）。
+        env = child_env({"ARCMAP_ALLOW_RAW_ARCPY": "0",
+                         "ARCGIS_WORKSPACE_ROOT": str(work),
+                         "ARCGIS_JOBS_DB": str(work / "jobs.db"),
+                         "ARCGIS_PREVIEW_DIR": str(work / "previews")})
         params = StdioServerParameters(
             command=str(Path(__file__).parents[1] / ".venv-mcp" / "Scripts" / "python.exe"),
             args=[str(Path(__file__).parents[1] / "arcmap_mcp_server" / "server.py")],
             env=env,
         )
+        # async with 不開新作用域；先給 None 讓提前拋例時如實記 None，
+        # 而不是用 NameError 蓋掉真正的失敗原因（investigator 2026-10-15）。
+        result = proposal = commit = None
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
@@ -61,6 +70,15 @@ async def run(seed: Path) -> dict:
                 response = await session.call_tool("run_workflow", {
                     "project_path": str(project), "workflow": workflow})
                 result = response.structuredContent
+                # workflow 的 export 節點只到預覽（preview_only）——正式
+                # PDF 要經核准閘：propose_change → confirm_commit（commit
+                # 模板對 export_layout 走 arcpy.mapping.ExportToPDF）。
+                change_spec = {"action": "export_layout",
+                               "output_path": str(output)}
+                proposal = await session.call_tool("propose_change", {
+                    "project_path": str(project), "change_spec": change_spec})
+                commit = await session.call_tool("confirm_commit", {
+                    "project_path": str(project), "change_spec": change_spec})
         after = sha256(project)
         seed_after = sha256(seed)
         payload = result or {}
@@ -68,6 +86,8 @@ async def run(seed: Path) -> dict:
             "tool_count": len(tools.tools),
             "health": health.structuredContent,
             "workflow": payload,
+            "proposal": proposal.structuredContent,
+            "commit": commit.structuredContent,
             "seed_hash_before": seed_before,
             "seed_hash_after": seed_after,
             "seed_unchanged": seed_before == seed_after,

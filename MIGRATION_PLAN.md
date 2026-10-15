@@ -131,7 +131,7 @@
 | KF-001（300 行品質閘） | RESOLVED |
 | KF-017（真機腳本接線） | RESOLVED |
 | `GUI_POC_VALIDATION_REPORT.md` real_machine 證據映射 | **已收口（2026-10-15）**：29 項中 24 PASS（附證據）、5 NOT_TESTED（2.2 legacy preview real_machine 等級、2.4/3.5 GUI 態屬 Phase 2 重建、5.1/5.2 真機取消演練本機不可取得——均已如實判定性質，無假造） |
-| SPEC §66 的 22 項 Gate 真機矩陣 | **未跑（KF-004）** |
+| SPEC §66 的 22 項 Gate 真機矩陣 | **首跑完成（2026-10-15，KF-004 範圍縮小）**：`tests/realmachine_phase1_gate_matrix.py` 17 項探針/驗收全 PASS；22 項中 18 PASS、1 PARTIAL（第 6 項 core tools 2/5）、3 項 NOT_TESTED（10 真機取消 KF-016、21 跨產品矩陣 KF-003、23 Claude review）。詳見 `PHASE1_VALIDATION_REPORT.md` |
 
-→ D-015 的五項進場 P0 已全部清空，POC 證據映射已收口；Phase 1 Gate **重判仍為 No-Go**，剩餘卡點：① SPEC §66 的 22 項真機 Gate 矩陣未跑（KF-004）；② POC 5.1/5.2 真機取消演練需長時 GP 作業環境；③ 2.4/3.5 兩項 GUI 態屬 Phase 2 重建範圍（見 D-024）。
+→ D-015 的五項進場 P0 已全部清空，POC 證據映射已收口，Gate 矩陣首跑完成；Phase 1 Gate **重判仍為 No-Go**，剩餘卡點：① 第 6 項 add_layer/clip/intersection 真機驗收（3 工具）；② POC 5.1/5.2 真機取消演練需長時 GP 作業環境；③ 第 21/22 項跨產品/跨平台矩陣需 Pro runtime（KF-003）；④ Claude review 未執行。
 
