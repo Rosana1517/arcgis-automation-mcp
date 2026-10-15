@@ -72,6 +72,29 @@ def _chain_assertions(store, run_id):
         problems.append("sequences not strictly increasing: %r" % (sequences,))
     if replay and replay[-1]["payload"] != {"status": "succeeded"}:
         problems.append("terminal payload %r" % (replay[-1]["payload"],))
+    # POC 6.3：PROGRESS 事件須含 kind/completed/total
+    progress = [event for event in replay if event["event_type"] == "Progress"]
+    if not progress:
+        problems.append("no Progress event")
+    else:
+        for key in ("kind", "completed", "total"):
+            if key not in progress[0]["payload"]:
+                problems.append("Progress payload missing %r: %r" % (key, progress[0]["payload"],))
+    return problems
+
+
+def _protocol_version_problems():
+    """POC 1.3：protocol_version 全事件一致。
+
+    wire 層的權威值只有一個（worker_protocol.WORKER_PROTOCOL_VERSION），且
+    decode_message() 對任何不一致直接拋錯——真機能跑完事件鏈就代表每條 wire
+    訊息都通過了這道閘。這裡釘住白名單值本身。
+    """
+    problems = []
+    from arcgis_automation.worker_protocol import WORKER_PROTOCOL_VERSION
+
+    if WORKER_PROTOCOL_VERSION != "1.0":
+        problems.append("WORKER_PROTOCOL_VERSION %r != 1.0" % (WORKER_PROTOCOL_VERSION,))
     return problems
 
 
@@ -102,11 +125,14 @@ def main():
     orchestrator = composition_root.build_buffer_orchestrator()
     try:
         preview = orchestrator.preview(arguments)
+        problems = list(_protocol_version_problems())
+        # POC 2.1：preview 不得在正式輸出路徑上留下任何檔案
+        if os.path.exists(output_path):
+            problems.append("preview created the formal output file (must be side-effect free)")
         if _run_count(RunStoreRepository(db_path)) != 0:
-            raise AssertionError("preview created a run (must be side-effect free)")
+            problems.append("preview created a run (must be side-effect free)")
         result = orchestrator.execute(arguments, approved_by="acceptance-drill",
                                       preview_digest=preview["digest"])
-        problems = []
         if result["status"] != "succeeded":
             problems.append("status %r" % (result["status"],))
         if not os.path.exists(output_path):

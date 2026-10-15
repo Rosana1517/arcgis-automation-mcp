@@ -98,7 +98,40 @@
   2. **SA-02**：~~距離單位/數值未驗證~~ → **已實作（unit + real_machine 5/5 PASS，主理人獨立驗收）**：`distance_contract.py` canonical dict + 邊界轉換器接受舊字串形式；單位白名單 meter/kilometer；缺鍵→VALIDATION_FAILED。剩餘：提交待使用者授權（D-020 同款）；舊棧四個字串產出端（LLM prompt/presets/adapters/MCP）不改，由 worker 轉換器在邊界接受。
   3. **KF-016 / G-06**：~~取消語意未實作~~ → **已實作（unit + integration，主理人獨立驗收）**：worker 檢查點取消（GP 前/後）+ daemon stdin watcher；transport 雙向（send_cancel/wait_finished/kill）；runtime cancel_run 完整階梯（合作→寬限→強制 kill→RUN_CANCEL_TIMEOUT→部分輸出清理）；KF-018 狀態推導一併修正（FINISHED 讀 payload.status）。真機取消演練如實記為不可取得（無長時 GP 作業）。剩餘：提交待授權；worker 被 kill 時半行輸出殘留的 recovery scan 為追蹤後續項。
   4. **KF-008**：~~v2.5 原始碼未進 git~~ → **全清**：代碼+測試 `71af322`（2026-10-13）；第二批六筆 `927c2a6`/`9e9e79e`/`d982928`/`151e906`/`f885944`/`00791fd`（2026-10-14：gitignore 排除+治理文件+root 產品碼+舊棧狀態+測試資產+deliverables 證據鏈）；**`git status --porcelain` 完成後為空**（D-023）。
-  5. **KF-012**：契約層未接線進產品（presentation 零引用）。
-- Next Goal：① 依 D-018/D-019 實作路徑邊界與 distance 契約——**兩者皆已完成待提交**；② 依 `GUI_POC_VALIDATION_REPORT.md` 檢查表逐項取得 real_machine 證據；③ 重跑 SPEC §66 的 22 項 Gate。
+  5. **KF-012**：~~契約層未接線進產品（presentation 零引用）~~ → **已接線（`5797fb0`，2026-10-15 記 RESOLVED）**：`composition_root.build_buffer_orchestrator()` 將 preview/execute/cancel 接線進 Application Orchestrator 入口，真機端到端 4/4 PASS（D-008 完成條件達成）。
+- Next Goal：① ~~依 D-018/D-019 實作路徑邊界與 distance 契約~~——**已完成**（KF-015/SA-02 RESOLVED）；② ~~依 `GUI_POC_VALIDATION_REPORT.md` 檢查表逐項取得 real_machine 證據~~——**已收口**（24/29 PASS，5 項如實 NOT_TESTED，見該報告第 8 章結論）；③ 重跑 SPEC §66 的 22 項 Gate。
 - 品質任務（D-014/D-016）：`ARCH.md` §11 改為全 repo 掃描敘述，8 個超限檔排拆檔（不收窄測試）；`.gitignore` 補 `.tmp/` 已完成。
+
+## Phase 1 品質收口（2026-10-15）
+
+### 本輪完成
+
+- **KF-001 拆檔 8/8 全數完成**：D-014/D-016 排除的 8 個超限檔全部依邊界拆分，以「純代碼搬遷 + 主檔重新匯出」維持公開 API 與匯入路徑。最後兩檔見下表。
+- **KF-017 真機腳本接線**：`tests/test_realmachine_scripts_wired.py`（55 行）以 subprocess 把 `realmachine_workspace_boundary_acceptance.py` / `realmachine_buffer_orchestrator_acceptance.py` 納入 pytest，無 ArcGIS runtime 時自動 skip。
+- **pre-commit hook 三閘全綠**：ruff（`src tests`）All checks passed、mypy 65 source files Success、pytest **932 passed / 3 skipped / 0 failed**。
+
+### 最後兩檔拆法（可複用模式）
+
+| 檔案 | 行數變化 | 手法 |
+|---|---|---|
+| `src/arcgis_automation/adapters/arcpy_legacy_adapter.py` | 315→292 | `set_symbology` / `calibrate_raster` 兩個只用到 `self._arcpy` 的私有方法抽成模組層函式 |
+| `src/arcgis_automation/adapters/arcpy_legacy_adapter_ops.py`（新） | 56 | 上兩函式實作 + `RasterCalibrateError` / `_SUPPORTED_SYMBOLOGY_PARAM` 定義；主檔重新匯出避免循環匯入 |
+| `src/arcgis_automation/adapters/arcpy_legacy_data_sources.py` | 307→110 | 只留 add_layer 解析 + `apply_definition_query` |
+| `src/arcgis_automation/adapters/arcpy_legacy_xy_table.py`（新） | 236 | `add_xy_table` 座標表格邏輯（含 `_build_points_from_csv` / `_sanitize_field` / `_arcgis_path` / `_arcgis_gp_path` / `xy_table_workbook_path` / `SpatialReferenceRequiredError`）；自給自足不回頭匯入 |
+
+### Phase 1 Gate 重判條件現況
+
+| 條件 | 狀態 |
+|---|---|
+| KF-015 / SA-01（路徑白名單） | RESOLVED |
+| SA-02（距離契約） | RESOLVED |
+| KF-016 / G-06（取消語意） | RESOLVED（真機取消演練如實記為不可取得） |
+| KF-008（版本控制） | RESOLVED |
+| KF-012（契約層接線） | RESOLVED |
+| KF-001（300 行品質閘） | RESOLVED |
+| KF-017（真機腳本接線） | RESOLVED |
+| `GUI_POC_VALIDATION_REPORT.md` real_machine 證據映射 | **已收口（2026-10-15）**：29 項中 24 PASS（附證據）、5 NOT_TESTED（2.2 legacy preview real_machine 等級、2.4/3.5 GUI 態屬 Phase 2 重建、5.1/5.2 真機取消演練本機不可取得——均已如實判定性質，無假造） |
+| SPEC §66 的 22 項 Gate 真機矩陣 | **未跑（KF-004）** |
+
+→ D-015 的五項進場 P0 已全部清空，POC 證據映射已收口；Phase 1 Gate **重判仍為 No-Go**，剩餘卡點：① SPEC §66 的 22 項真機 Gate 矩陣未跑（KF-004）；② POC 5.1/5.2 真機取消演練需長時 GP 作業環境；③ 2.4/3.5 兩項 GUI 態屬 Phase 2 重建範圍（見 D-024）。
 

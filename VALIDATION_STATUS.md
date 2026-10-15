@@ -48,7 +48,7 @@
 | Dependency Isolation（SPEC Phase 1 Gate 項目） | `ArcGISWorkerProcess` + `sanitized_worker_environment()`（僅 COMSPEC/SYSTEMROOT/TEMP/TMP/USERPROFILE/WINDIR，**無 PATH**） | ArcMap Python 2.7 下 `import arcpy` 成功、Buffer 成功 | real_machine **PASS** |
 | Unicode path（§21） | 完整中文目錄＋中文檔名 Buffer | 修復前 crash；修復後全程成功、中文路徑完整保留 | real_machine **PASS（修復後）** |
 | Output-exists 防護（§30） | 已存在輸出重跑 | 第二次正確拒絕（`OUTPUT_EXISTS`） | real_machine **PASS** |
-| 完整 pytest | `python -m pytest -q` | 832 passed / 3 skipped / 1 failed（唯一失敗 = 300 行限制，KF-001） | unit **PASS（1 已知失敗）** |
+| 完整 pytest | `python -m pytest -q` | 932 passed / 0 failed / 4 skipped（2026-10-15 實測，936 collected；KF-001 拆檔完成後全綠；第 4 個 skip = KF-009 機制 4 的 Tk 瞬時失敗，另 3 個 = pytest-benchmark 外掛） | unit **PASS（全綠）** |
 | ArcGIS Pro probe | 本機未安裝 Pro | — | real_machine **NOT_TESTED（環境不足）** |
 | Worker timeout / cancel / crash recovery | 尚無實作測試 | — | **NOT_TESTED** |
 | Cancel / timeout / 端到端 GUI / Run Store resume | 尚未整合 | — | **NOT_TESTED** |
@@ -191,5 +191,63 @@ QA 測試計畫草稿（recon §5b-4）與 D-019 衝突：草稿說缺鍵→`INV
 
 ### Phase 0 / 0.5 結果（更新）
 
-- Phase 0 七份文件 + Phase 0.5 契約/GUI 文件鏈：**完成**（GUI_POC_VALIDATION_REPORT 為計畫態，結果項全 NOT_TESTED）。
-- Phase 1 Gate：**No-Go**（D-015）。進場前必清：KF-015 / SA-01（路徑白名單）、SA-02（單位驗證）、KF-016（取消語意）、KF-008（git）、KF-012（接線）。
+- Phase 0 七份文件 + Phase 0.5 契約/GUI 文件鏈：**完成**（GUI_POC_VALIDATION_REPORT 已於 2026-10-15 完成證據映射收口：29 項 24 PASS／5 NOT_TESTED，詳該報告第 8 章）。
+- Phase 1 Gate：**No-Go**（D-015）。~~進場前必清：KF-015 / SA-01（路徑白名單）、SA-02（單位驗證）、KF-016（取消語意）、KF-008（git）、KF-012（接線）~~——**上述五項 P0 已於 2026-10-15 全部 RESOLVED**（KF-015/SA-02/KF-016/KF-008 見前節紀錄，KF-012 接線見 `5797fb0`）。Gate 重判條件：① ~~`GUI_POC_VALIDATION_REPORT.md` 的 real_machine 項目取得證據映射~~ → **已收口**（2026-10-15：29 項 24 PASS／5 NOT_TESTED，剩餘 5 項性質為 GUI Phase 2 重建與真機取消環境不可取得，如實記錄）；② **仍未跑**真機 Gate 矩陣（KF-004，SPEC §66 的 22 項）。
+
+## 2026-10-15 KF-001 拆檔 8/8 + pre-commit hook 三閘全綠
+
+### 交付內容
+
+| 檔案 | 行數 | 內容 |
+|---|---|---|
+| `src/arcgis_automation/adapters/arcpy_legacy_adapter.py` | 315→292 | `set_symbology` / `calibrate_raster` 兩個只用到 `self._arcpy` 的私有方法抽成模組層函式 |
+| `src/arcgis_automation/adapters/arcpy_legacy_adapter_ops.py`（新） | 56 | 上兩函式實作 + `RasterCalibrateError` / `_SUPPORTED_SYMBOLOGY_PARAM` 定義；主檔重新匯出避免循環匯入 |
+| `src/arcgis_automation/adapters/arcpy_legacy_data_sources.py` | 307→110 | 只留 add_layer 解析 + `apply_definition_query` |
+| `src/arcgis_automation/adapters/arcpy_legacy_xy_table.py`（新） | 236 | `add_xy_table` 座標表格邏輯（含 `_build_points_from_csv` / `_sanitize_field` / `_arcgis_path` / `_arcgis_gp_path` / `xy_table_workbook_path` / `SpatialReferenceRequiredError`）；data_sources 重新匯出維持匯入路徑 |
+| `tests/test_realmachine_scripts_wired.py`（新） | 55 | KF-017：兩支真機驗收腳本接線進 pytest，無 runtime 自動 skip |
+| `tests/test_legacy_output_overwrite_policy.py` | ±9 | 拆檔後改指向 `arcpy_legacy_xy_table.py`（grep 原始碼文字的政策測試，拆檔後必須跟著改） |
+
+### 驗證結果（主理人實測，2026-10-15）
+
+| 項目 | 值 |
+|---|---|
+| 完整套件 | **932 passed / 4 skipped / 0 failed**（194.04s = 上午拆檔完成時；下午 KF-009 機制 4 迴歸測試上套件後為 936 collected，連續 3 次同數字 932/4/0） |
+| ruff（hook 範圍 `src tests`） | All checks passed |
+| mypy | Success，65 source files |
+| `tests/test_file_size_limit.py` | 1 passed（全 repo 無超過 300 行之 .py） |
+| adapter / data-source 靶向 | 86 passed |
+| overwrite policy（拆檔改向後） | 2 passed |
+
+**結論：pre-commit hook 三閘（ruff → mypy → pytest）全綠。KF-001 作為「pytest 唯一紅燈」的狀態結束，之後提交可恢復正常閘門，無需 `--no-verify`。**
+
+## 2026-10-15（續）POC 證據映射收口 + KF-009 機制 4 發現與修復
+
+### 1. `GUI_POC_VALIDATION_REPORT.md` 證據映射收口（承接 10-15 上午章節）
+
+| 章節 | 結案狀態 |
+|---|---|
+| 1 事件鏈（1.1–1.5） | 5 PASS（`realmachine_buffer_orchestrator_acceptance.py` case1/case2，real_machine） |
+| 2 Preview/核准（2.1–2.4） | 2 PASS（2.1 preview 無副作用、2.3 commit 前無 run 記錄）／2 NOT_TESTED（2.2 legacy preview 隔離僅 unit、2.4 GUI Draft 態屬 Phase 2） |
+| 3 Digest/Token（3.1–3.5） | 4 PASS（`test_application_service.py` 核准閘 + case4 真機 digest 閘）／1 NOT_TESTED（3.5 GUI 具名核准，Phase 2） |
+| 4 中文路徑迴歸（4.1–4.4） | 4 PASS（case2 中文根目錄全鏈 + KF-013 真機 + `test_worker_unicode_transport.py`） |
+| 5 Cancel 語意（5.1–5.5） | 3 PASS（5.3/5.4/5.5，integration）／2 NOT_TESTED（5.1/5.2 真機取消演練本機不可取得，如實記錄） |
+| 6 進度衍生（6.1–6.3） | 3 PASS（6.1 `test_worker_process.py::test_run_rejects_non_protocol_stdout` + 讀碼；6.2 Run Store replay 推導鏈；6.3 `_chain_assertions` Progress payload 斷言） |
+| 7 路徑與輸出邊界（7.1–7.3） | 3 PASS（7.1 case3 OUTPUT_EXISTS；7.2 KF-015 case2/3/4；7.3 case5 `..` 穿越拒絕） |
+| **合計** | **24 PASS / 5 NOT_TESTED / 0 NOT_IMPLEMENTED** |
+
+同時更正該報告一處過時陳述（原「5.3 NOT_IMPLEMENTED」為 KF-016 修復前狀態，已改為 PASS 並保留更正記錄）。
+
+### 2. KF-009 機制 4：負載下 Tk 瞬時失敗（新發現，已修復）
+
+- **現象**（full suite 第 3 次執行）：`931 passed / 3 skipped / 1 error`——`tests/test_gui_widgets_taskcard.py::test_canvas_not_recreated_when_width_unchanged` setup ERROR：session 探針已通過（`_tk_available=True`），但 fixture 的 `tk.Tk()` 拋 `TclError: tk.tcl couldn't read ttk/scale.tcl`。
+- **診斷**：檔案確實存在（`C:/Program Files/Python39/tcl/tk8.6/ttk/` 在），修復後實測 20/20 建立成功——屬負載下瞬時讀取失敗（環境限制，KF-002 class），非產品碼缺陷。
+- **根因**：50fcc1b 的 session 級探針假設「session 內 Tk 可用性穩定」，但高負載 Windows 下中段仍會瞬時失敗；fixture 未守衛該路徑 → setup ERROR。
+- **修復**：`_create_root()` helper 把瞬時 TclError 轉為帶原因 skip（`KF-009 機制 4`）+ 迴歸測試 `test_create_root_skips_on_transient_tclerror`（手動 try/except，因 `pytest.raises` 攔不到 outcome 例外——此點亦由實測發現）。靶向 `tests/test_gui_widgets_taskcard.py` 3 passed。
+- **帳本**：KF-009 更新為四機制疊加；**驗收已達成**——修復後連續 3 次完整套件「932 passed / 4 skipped / 0 failed」，三者數字一致且 `-rs` skip 原因集合相同（3×benchmark 外掛 + 1×機制 4 skip；機制 4 於全套件負載下每次觸發、如實記錄）。**KF-009 → RESOLVED 2026-10-15**。
+
+### 3. 文件同步
+
+- `DECISIONS.md`：D-015 補 2026-10-15 重判紀錄（五項 P0 RESOLVED、POC 收口、No-Go 維持與剩餘條件）。
+- `KNOWN_FAILURES.md`：標頭複核日期 + 2026-10-15；KF-009 四機制與機制 4 修復記錄。
+- `MIGRATION_PLAN.md`：Gate 重判表 POC 證據映射列 → 已收口；剩餘卡點改列三項。
+- `VALIDATION_STATUS.md`：本節。
