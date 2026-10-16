@@ -68,9 +68,13 @@ review（總評 🟡 有條件通過），其實證的兩個邊界漏網欄位�
 - **KF-026（已修）**：worker 錯誤被完全遮蔽——含中文路徑的 traceback 使 Py2
   `json.dumps` 崩潰、結果檔變 0 bytes，父行程只看到 JSON 解析錯誤。harness 新增
   `_text()` 逐編碼正規化 + 父行程結構化錯誤。**此缺陷先前遮蔽了所有 worker 錯誤**。
-- **KF-024 / KF-027（OPEN，已真機記錄）**：legacy `propose_change` 對 GP／xy 動作
-  非無副作用（同 spec 的 propose→commit 撞 `ERROR 000725`）；模板 codegen 鏈不支援
-  `.xlsx`（無 Excel 預處理）。驗收腳本以獨立輸出路徑／格式無關動作繞開並如實記錄。
+- **KF-024（已修）**：legacy `propose_change` 對 GP 動作（buffer/clip/intersection）
+  非無副作用——真的執行 GP 並把**正式輸出**寫到磁碟，同 spec 的 propose→commit
+  必在 commit 撞 `ERROR 000725`，核准閘實務上不可用，且違反 SPEC §5 S2「提交
+  不可覆寫既有輸出」。修復：propose 模式的 GP 輸出導向正式輸出的
+  `_arcgis_preview` 姊妹目錄，commit 仍寫正式路徑。真機 7/7 PASS，**全部以
+  同一份 spec 走 propose→commit** 並斷言 propose 後正式輸出尚不存在。
+  殘留：`add_xy_table` 的 propose 仍落地（`_xy_converted`／`output_dir`）。
 
 ## 邊界覆蓋範圍聲明（KF-023，2026-10-15 已修復）
 

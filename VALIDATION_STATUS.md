@@ -338,7 +338,7 @@ pytest 子行程 "No module named pytest"（user site-packages 解析失敗）�
 | KF-026 | worker 錯誤被**完全遮蔽**：含中文路徑的 traceback 使 Py2 `json.dumps` 崩潰、結果檔變 0 bytes | RESOLVED | `test_runner_error_reporting.py` 真機案例回傳真正 `ValueError` |
 | KF-025 | `.xlsx` 的 add_xy_table 在邊界政策下完全不可用（bridge 暫存 CSV 落 %TEMP%） | RESOLVED | `realmachine_xlsx_acceptance.py` workflow 模式 FAIL→PASS |
 | KF-023（補漏） | 模板鏈 add_xy_table 的 `table_path` 未納入邊界檢查（輸出可寫出政策根外） | RESOLVED | 單元 17 項（含 table_path 越界） |
-| KF-024 | legacy `propose_change` 對 GP／xy 動作非無副作用（同 spec 的 propose→commit 撞 ERROR 000725） | OPEN P2（已真機記錄） | `realmachine_core_tools_acceptance.py` 首次執行即重現 |
+| KF-024 | legacy `propose_change` 對 GP 動作非無副作用（同 spec 的 propose→commit 撞 ERROR 000725） | RESOLVED (unit + real_machine) 2026-10-16 | `realmachine_core_tools_acceptance.py` 7/7（同一份 spec 走 propose→commit） |
 | KF-027 | 模板 codegen 鏈不支援 `.xlsx`（無 Excel 預處理） | OPEN P2（已真機記錄） | `realmachine_xlsx_acceptance.py` propose/commit 模式 |
 
 ### 2. 真機驗收（全 PASS）

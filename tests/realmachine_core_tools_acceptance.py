@@ -79,25 +79,25 @@ def _make_polygons(work: Path) -> tuple:
 
 async def _commit(session, project: Path, spec: dict, case: str,
                   expect_output: Path | None = None) -> None:
-    """跑 propose→commit 並斷言成功（必要時斷言輸出落碟）。
+    """propose→commit 用**同一份 spec**，斷言成功（必要時斷言輸出落碟）。
 
-    ⚠️ legacy `propose_change` 對 GP 動作為非無副作用：它會真的執行 GP 並把
-    正式輸出寫到磁碟，因此「同 spec」的 propose→commit 會在 commit 撞
-    ERROR 000725（輸出已存在）——KF-024。propose 階段改用獨立輸出路徑，讓
-    兩個工具都能被獨立驗證。
+    KF-024 修復後：propose 的 GP 輸出導向正式輸出的 `_arcgis_preview` 姊妹
+    目錄，因此同 spec 的 propose→commit 不再撞 ERROR 000725，且核准前磁碟上
+    不會有正式產物（SPEC S2「提交不可覆寫既有輸出」「預覽成功後等待人工
+    批准，批准才提交」）。本腳本因此改用真實使用者流程，並額外斷言
+    propose 之後正式輸出尚不存在——那正是核准閘的核心保證。
     """
-    propose_spec = dict(spec)
-    if expect_output is not None:
-        propose_spec["output_path"] = str(
-            expect_output.with_name(expect_output.stem + "_propose"
-                                    + expect_output.suffix))
     try:
         proposal = await session.call_tool("propose_change", {
-            "project_path": str(project), "change_spec": propose_spec,
+            "project_path": str(project), "change_spec": spec,
             "preview_path": str(project.parent / ("%s_preview.png" % case))})
         p = proposal.structuredContent or {}
         if p.get("success") is not True:
             _record(case, "FAIL", "propose: %s" % _blob(p))
+            return
+        if expect_output is not None and expect_output.exists():
+            _record(case, "FAIL",
+                    "propose 落地了正式輸出（KF-024 未修）：%s" % expect_output)
             return
         commit = await session.call_tool("confirm_commit", {
             "project_path": str(project), "change_spec": spec})
@@ -138,6 +138,7 @@ async def run() -> None:
         poly_b = work / "poly_b.shp"
         clip_out = work / "clip_out.shp"
         inter_out = work / "intersection_out.shp"
+        buffer_out = work / "buffer_out.shp"
         env = child_env({"ARCMAP_ALLOW_RAW_ARCPY": "0",
                          "ARCGIS_WORKSPACE_ROOT": str(work),
                          "ARCGIS_JOBS_DB": str(work / "jobs.db"),
@@ -179,6 +180,14 @@ async def run() -> None:
                                "join_features": "poly_b",
                                "output_path": str(inter_out)},
                               "case4_intersection", expect_output=inter_out)
+                # SPEC §5 S3 固定驗收工作流：add_layer → buffer → clip →
+                # export_layout。KF-024 修復前 buffer 的 propose→commit 同 spec
+                # 必撞 ERROR 000725，此鏈條根本跑不起來；修復後可一次跑完。
+                await _commit(session, project,
+                              {"action": "buffer", "input_layer": "poly_a",
+                               "output_path": str(buffer_out),
+                               "distance": "0.5"},
+                              "case5_buffer", expect_output=buffer_out)
         print(json.dumps({"results": RESULTS,
                           "outputs": sorted(p.name for p in work.glob("*.shp"))},
                          ensure_ascii=False, indent=1, default=str))

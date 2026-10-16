@@ -37,6 +37,24 @@ def _excel_table_base(table_path):
                 return table_path[:idx + len(ext)]
     return table_path
 
+def _gp_preview_output(arcpy, output_path):
+    # KF-024：propose 模式的 GP 輸出去向。
+    # 正式 output_path 只在 confirm_commit 寫入；propose 改導向正式輸出的
+    # _arcgis_preview 姊妹目錄，因此 (a) 同 spec 的 propose→commit 不再撞
+    # ERROR 000725（輸出已存在），核准閘恢復可用；(b) 核准前磁碟上不會有
+    # 正式產物，符合 SPEC S2「提交不可覆寫既有輸出」與「預覽成功後等待人工
+    # 批准，批准才提交」。暫存目錄由正式路徑衍生，一定落在政策根內
+    # （output_path 已過邊界檢查）。
+    # 重複 propose 時先刪掉上一次的暫存產物，避免暫存路徑自身碰撞。
+    head, tail = os.path.split(output_path)
+    preview_dir = os.path.join(head, "_arcgis_preview")
+    if not os.path.exists(preview_dir):
+        os.makedirs(preview_dir)
+    preview_out = os.path.join(preview_dir, tail)
+    if arcpy.Exists(preview_out):
+        arcpy.Delete_management(preview_out)
+    return preview_out
+
 def _add_xy_table(arcpy, df, change_spec):
     table_path = change_spec["table_path"]
     x_field = change_spec["x_field"]

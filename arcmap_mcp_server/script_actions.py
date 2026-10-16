@@ -34,12 +34,25 @@ def _block(body: str, commit: bool, summary: str = "") -> str:
     return "\n".join(lines)
 
 
+def _gp_output_assign(change_spec: dict, commit: bool) -> str:
+    """GP 輸出路徑的指派行（單行 Python 2 原始碼）。
+
+    commit=True → 正式 output_path（confirm_commit 寫入，GP 原生拒絕覆寫
+    既有輸出 = SPEC S2「提交不可覆寫既有輸出」）。
+    commit=False → KF-024 暫存路徑：propose 不落地正式產物，核准閘才真的
+    是「先提議再提交」而非「先寫完再確認」。
+    """
+    if commit:
+        return 'output_path = change_spec["output_path"]'
+    return 'output_path = _gp_preview_output(arcpy, change_spec["output_path"])'
+
+
 def _build_buffer_code(change_spec: dict, commit: bool = False) -> str:
     return _block(
         """
         elif action == "buffer":
             input_layer = change_spec["input_layer"]
-            output_path = change_spec["output_path"]
+            __GP_OUTPUT__
             distance = change_spec.get("distance", "100 Meters")
             layers = arcpy.mapping.ListLayers(df, input_layer)
             if not layers:
@@ -51,7 +64,7 @@ def _build_buffer_code(change_spec: dict, commit: bool = False) -> str:
         commit,
         'summary_parts.append("buffer %s -> %s (distance=%s)"'
         " % (input_layer, output_path, distance))",
-    )
+    ).replace("__GP_OUTPUT__", _gp_output_assign(change_spec, commit))
 
 
 def _build_clip_code(change_spec: dict, commit: bool = False) -> str:
@@ -60,7 +73,7 @@ def _build_clip_code(change_spec: dict, commit: bool = False) -> str:
         elif action == "clip":
             input_features = change_spec["input_features"]
             clip_features = change_spec["clip_features"]
-            output_path = change_spec["output_path"]
+            __GP_OUTPUT__
             in_matched = arcpy.mapping.ListLayers(df, input_features)
             clip_matched = arcpy.mapping.ListLayers(df, clip_features)
             if not in_matched:
@@ -74,7 +87,7 @@ def _build_clip_code(change_spec: dict, commit: bool = False) -> str:
         commit,
         'summary_parts.append("clip %s by %s -> %s"'
         " % (input_features, clip_features, output_path))",
-    )
+    ).replace("__GP_OUTPUT__", _gp_output_assign(change_spec, commit))
 
 
 def _build_intersection_code(change_spec: dict, commit: bool = False) -> str:
@@ -83,7 +96,7 @@ def _build_intersection_code(change_spec: dict, commit: bool = False) -> str:
         elif action == "intersection":
             input_features = change_spec["input_features"]
             join_features = change_spec["join_features"]
-            output_path = change_spec["output_path"]
+            __GP_OUTPUT__
             in_matched = arcpy.mapping.ListLayers(df, input_features)
             join_matched = arcpy.mapping.ListLayers(df, join_features)
             if not in_matched:
@@ -97,7 +110,7 @@ def _build_intersection_code(change_spec: dict, commit: bool = False) -> str:
         commit,
         'summary_parts.append("intersection %s & %s -> %s"'
         " % (input_features, join_features, output_path))",
-    )
+    ).replace("__GP_OUTPUT__", _gp_output_assign(change_spec, commit))
 
 
 # ── 版面元素 ────────────────────────────────────────────────────────────────
