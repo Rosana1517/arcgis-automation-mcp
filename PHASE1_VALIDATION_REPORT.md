@@ -1,20 +1,25 @@
 # Phase 1 驗證報告
 
-**狀態：矩陣全綠、Claude review 已完成，但 Gate 維持 No-Go（無證據升級）。**
-2026-10-16 第二輪真機矩陣（`tests/realmachine_phase1_gate_matrix.py`，
-**21/21 項 PASS、exit 0**，8m18s）已把第 6 項「5 core tools」補齊為 PASS（5/5），
-並新增 xls/xlsx 真機驗收接線。同日由無共享上下文的獨立 Claude 實例完成
+**狀態：矩陣全綠（22/22）、Claude review 與 Gate 1 第三項皆已完成，但 Gate 維持
+No-Go（缺真機條件的三項不升級）。**
+2026-10-16 第三輪真機矩陣（`tests/realmachine_phase1_gate_matrix.py`，
+**22/22 項 PASS、exit 0**，9m28s，`.tmp/phase1_gate_run7b.log`）：除第二輪的
+21 項外，新增 Gate 1 第三項（SPEC §5 S3 固定驗收工作流）真機驗收腳本
+`realmachine_spec_s3_chain_acceptance.py` 接線（11/11）。同日由無共享上下文的獨立 Claude 實例完成
 review（總評 🟡 有條件通過），其實證的兩個邊界漏網欄位已修復並真機 6/6 驗證。
-矩陣可測的 21 項與 Claude review 全部 PASS；剩餘缺口為矩陣**本機不可測**的
-3 項（第 10 項真機取消、第 21 項跨產品矩陣、第 22 項單平台）——
-依 AGENTS.md 鐵律維持 NOT_TESTED，**不得以「程式碼已存在」升級為通過**。
+矩陣 22 項與 Claude review 全部 PASS（第 10 項 unit+integr PASS、real_machine
+NOT_TESTED）；剩餘缺口為矩陣**本機不可測**的 3 項（第 10 項真機取消、第 21 項
+跨產品矩陣、第 22 項單平台）——依 AGENTS.md 鐵律維持 NOT_TESTED，
+**不得以「程式碼已存在」升級為通過**。
 
 - **執行日期**：2026-10-16（ArcMap 10.4.1 真機，`C:\Python27\ArcGIS10.4\python.exe`）
-- **執行方式**：`python tests/realmachine_phase1_gate_matrix.py`（報告 JSON：
-  `.tmp/phase1_gate_report.json`；日誌 `.tmp/phase1_gate_run6.log`）
-- **本輪矩陣涵蓋**：5 項 Py2.7 探針 + 8 支真機驗收腳本（新增
-  `realmachine_mcp_boundary_acceptance.py`、`realmachine_core_tools_acceptance.py`、
-  `realmachine_xls_acceptance.py`、`realmachine_xlsx_acceptance.py`）+ 8 組靶向 pytest
+- **執行方式**：以**具 pytest 的 Py3 解譯器**跑 `tests/realmachine_phase1_gate_matrix.py`
+  （本機為 `C://Program Files\Python39\python.exe`；矩陣的 unit/integration 項以
+  `sys.executable -m pytest` 執行，用 `.venv-mcp`（無 pytest）跑會使 8 個靜態項
+  全數假 FAIL——2026-10-16 run7 實測教訓）。報告 JSON：
+  `.tmp/phase1_gate_report.json`；日誌 `.tmp/phase1_gate_run7b.log`）
+- **本輪矩陣涵蓋**：5 項 Py2.7 探針 + 9 支真機驗收腳本（前輪 8 支 +
+  `realmachine_spec_s3_chain_acceptance.py`）+ 8 組靶向 pytest
 - **證據等級**：`real_machine` = 本輪真機實跑；`unit`/`integr` = 靶向 pytest 實跑；
   `NOT_TESTED` = 本機不可取得並附原因。**NOT_TESTED 永不當 PASS**（AGENTS.md 鐵律）。
 

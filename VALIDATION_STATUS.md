@@ -349,7 +349,7 @@ pytest 子行程 "No module named pytest"（user site-packages 解析失敗）�
 | `realmachine_xls_acceptance.py`（重寫） | workflow add_xy_table + propose/commit add_xy_table | 3/3 PASS |
 | `realmachine_xlsx_acceptance.py`（重寫） | workflow add_xy_table + propose/commit export_layout + **模板鏈 .xlsx add_xy_table（KF-027）** | 5/5 PASS |
 | `realmachine_stdio_acceptance.py`（強化） | workflow + propose/commit（propose 現已斷言成功） | rc=0 |
-| `realmachine_phase1_gate_matrix.py` | **21 項探針/驗收**（新增 4 支腳本接線） | 全 PASS、exit 0（`.tmp/phase1_gate_run6.log`，8m18s） |
+| `realmachine_phase1_gate_matrix.py` | **22 項探針/驗收**（第三輪，新增 S3 鏈腳本接線） | 全 PASS、exit 0（`.tmp/phase1_gate_run7b.log`，9m28s） |
 
 ### 2b. KF-027 修復（2026-10-16）
 
@@ -412,12 +412,17 @@ outside_workspace / output_path`，且目錄與檔案不落地）。
 
 ### 3. Gate 判定
 
-矩陣可測的 21 項**全 PASS**（第 6 項「5 core tools」已為 5/5）；Claude review
-已完成並修掉審查實證的兩個邊界漏網欄位；Gate 1 第三項（SPEC §5 S3 固定驗收
-工作流）已由 `realmachine_spec_s3_chain_acceptance.py` 11/11 覆蓋（見 2d）。
-KF-004 缺口維持 10（真機取消，KF-016）/21（跨產品矩陣，KF-003）/22（單平台）——
-皆為矩陣**本機不可測**項。**Gate 維持 No-Go**（不以 unit/mock 升級；
-NOT_TESTED 永不當 PASS）。矩陣將在下次全跑時接線新腳本（預期 22 項）。
+矩陣第三輪（run7b，9m28s）**22/22 項全 PASS、exit 0**——含本輪接線的 Gate 1
+第三項腳本 `realmachine_spec_s3_chain_acceptance.py`（11/11，見 2d）。第 10 項
+cancel 為 unit+integr PASS、real_machine NOT_TESTED。KF-004 缺口維持
+10（真機取消，KF-016）/21（跨產品矩陣，KF-003）/22（單平台）——皆為矩陣
+**本機不可測**項。**Gate 維持 No-Go**（不以 unit/mock 升級；
+NOT_TESTED 永不當 PASS）。
+
+⚠️ 矩陣執行註記：unit/integration 項以 `sys.executable -m pytest` 執行，必須用
+**具 pytest 的解譯器**跑矩陣（本機 `C://Program Files\Python39\python.exe`）；
+用 `.venv-mcp`（MCP server 專用、無 pytest）跑會讓 8 個靜態項全數假 FAIL
+（run7 實測：真機 9 項全 PASS 但靜態 8 項全 FAIL，rc=127/1 誤導）。
 
 ### 4. 文件同步
 
