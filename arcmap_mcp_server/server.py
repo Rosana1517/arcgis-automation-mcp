@@ -196,7 +196,8 @@ def propose_change(
       {"action": "export_layout", "output_path": "path/to/output.png"}
     """
     boundary = _guard_workspace_boundary(project_path=project_path,
-                                         change_spec=change_spec)
+                                         change_spec=change_spec,
+                                         preview_path=preview_path)
     if boundary:
         return boundary
     if not os.path.isfile(project_path):

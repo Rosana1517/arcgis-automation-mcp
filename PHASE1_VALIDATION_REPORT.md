@@ -1,10 +1,12 @@
 # Phase 1 驗證報告
 
-**狀態：矩陣全綠但 Gate 維持 No-Go（無證據升級）。** 2026-10-16 第二輪真機矩陣
-（`tests/realmachine_phase1_gate_matrix.py`，**21/21 項 PASS、exit 0**，8m18s）
-已把第 6 項「5 core tools」補齊為 PASS（5/5），並新增 xls/xlsx 真機驗收接線。
-矩陣可測的 21 項全部 PASS；剩餘缺口為矩陣**本機不可測**的 3 項（第 10 項真機
-取消、第 21 項跨產品矩陣、第 22 項單平台），外加 Claude review 未執行——
+**狀態：矩陣全綠、Claude review 已完成，但 Gate 維持 No-Go（無證據升級）。**
+2026-10-16 第二輪真機矩陣（`tests/realmachine_phase1_gate_matrix.py`，
+**21/21 項 PASS、exit 0**，8m18s）已把第 6 項「5 core tools」補齊為 PASS（5/5），
+並新增 xls/xlsx 真機驗收接線。同日由無共享上下文的獨立 Claude 實例完成
+review（總評 🟡 有條件通過），其實證的兩個邊界漏網欄位已修復並真機 6/6 驗證。
+矩陣可測的 21 項與 Claude review 全部 PASS；剩餘缺口為矩陣**本機不可測**的
+3 項（第 10 項真機取消、第 21 項跨產品矩陣、第 22 項單平台）——
 依 AGENTS.md 鐵律維持 NOT_TESTED，**不得以「程式碼已存在」升級為通過**。
 
 - **執行日期**：2026-10-16（ArcMap 10.4.1 真機，`C:\Python27\ArcGIS10.4\python.exe`）
@@ -42,7 +44,7 @@
 | 20 | diagnostic bundle | PASS | unit | `test_diagnostics.py` + CLI diagnostics 4 passed |
 | 21 | compatibility matrix | **NOT_TESTED（跨產品）** | doc | `TOOL_COMPATIBILITY_MATRIX.md` 已建立；ArcMap×Pro 真機比對缺 Pro runtime（KF-003） |
 | 22 | platform matrix | **PARTIAL** | real_machine(單平台) | Windows 真機 PASS（本矩陣）；`PLATFORM_SUPPORT_MATRIX.md` 其餘平台未測 |
-| — | Claude review | **NOT_TESTED** | — | 本輪未執行外部 Claude review |
+| — | Claude review | **PASS** | real_machine（獨立實例讀碼審查） | 2026-10-16 由**無共享上下文**的獨立 Claude 實例審查 commit `fe6502d`（33 檔 +1700/-164）：總評 🟡 有條件通過；實證 KF-028 兩個邊界漏網欄位（`output_dir`／`preview_path`，已修復並真機 6/6 驗證）+ KF-029 兩個 CSV 取捨（已記錄）；宣稱 vs 實際逐項判定（KF-026/025 已達成、KF-023 部分達成→已補、KF-027 大部分達成）；證據誠信檢查未發現把 unit/mock 當真機宣稱，矩陣 PASS 判定不可被 rc=0 偽造 |
 
 ## 本輪執行的真機驗收腳本（全 PASS）
 
@@ -88,9 +90,22 @@ change_spec 的 output_path/data_path/**table_path**/_arcgis_bridge_xy_output_di
 ——不檢就是「輸出落地在政策根之外」的寫入漏洞，已補入兩份 SPEC_PATH_KEYS
 （單元 17 項，含 table_path 越界）。
 
+**2026-10-16 獨立 Claude 審查再補兩欄**（KF-028）：審查以讀碼實證本輪新增的
+兩個寫入目標漏網——(1) `output_dir`：本輪讓兩條鏈的 add_xy_table 都讀
+`change_spec["output_dir"]` 作為 shapefile 落點（並 `os.makedirs` 建立），
+但兩份 `SPEC_PATH_KEYS` 都沒有這個鍵，`{"table_path":<根內>,
+"output_dir":"C:\\evil"}` 可把產物寫到政策根外而不觸發任何檢查（屬本輪自傷）；
+(2) `preview_path`：`propose_change` 的直接 tool 參數，`ExportToPNG` 會往它
+寫檔，但守衛只查 project_path 與 change_spec。修復：兩份清單補
+`("output_dir","output_path")`，`guard_workspace_boundary` 新增 `preview_path`
+參數並在 propose_change 接線。真機驗收 **6/6 PASS**（新增 case5/case6：
+兩欄位越界皆回 `WorkspaceBoundaryError / outside_workspace / output_path`，
+且目錄與檔案不落地）。
+
 **殘留**：preview/staging 相關的六個環境 consumer（ARCGIS_PREVIEW_DIR 等）與
 `symbology_layer_file`（唯讀樣式檔）仍屬 KF-015/D-018 追蹤範圍，尚未納入政策根
-約束。
+約束。另 `xy_table_prep` 轉出 CSV 的兩個取捨（UTF-8 編碼 vs ArcMap ANSI 驅動、
+衍生 CSV 的可預期覆寫）記錄於 KF-029。
 
 ## 本輪修復的測試設施缺陷
 
@@ -104,9 +119,9 @@ export 節點只到預覽，正式 PDF 需經核准閘——補上 `propose_chan
 
 1. Pro runtime 授權（解鎖第 21、22 項與 KF-003）。
 2. 長時 GP 作業環境（解鎖第 10 項真機取消，KF-016）。
-3. Claude review（第 66 節清單最後一項）。
 
-（add_layer / clip / intersection 真機驗收已於 2026-10-15 完成，第 6 項轉 PASS。）
+（add_layer / clip / intersection 真機驗收已於 2026-10-15 完成，第 6 項轉 PASS；
+Claude review 已於 2026-10-16 由獨立 Claude 實例完成，見上表最後一列。）
 
 不得以 unit/mock 結果宣稱 Phase 1 PASS；不得以「程式碼已存在」將 NOT_TESTED
 升級為通過。

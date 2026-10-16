@@ -35,6 +35,8 @@ except ImportError:  # pragma: no cover - 環境相依
 # ArcMap 讀 OOXML 需要的分頁語法尾碼（與 script_helpers._excel_table_base 同規則）
 _EXCEL_EXTS = (".xlsx", ".xlsm", ".xlsb")
 _SHEET_KEYWORD = "sheet"
+# 衍生 CSV 的檔名尾碼：<workbook_stem>__xy_table.csv
+_CSV_SUFFIX = "__xy_table.csv"
 
 
 def _split_table_path(table_path: str) -> tuple[str, str | None]:
@@ -135,6 +137,13 @@ def prepare_change_spec(change_spec: dict[str, Any]) -> dict[str, Any]:
 
     非 add_xy_table、.xls/CSV、workbook 不存在、或沒有 openpyxl 時都原樣
     回傳（後者讓 worker 誠實回 ERROR 000732）。
+
+    ⚠️ 已知取捨（如實記錄）：目標 CSV 若已存在會被覆寫。檔名
+    `<stem>__xy_table.csv` 是從「使用者明確指定要做 XY 轉換的 workbook」
+    衍生的中間產物，且必須可預期重現，propose 與 commit 才算出同一條路徑
+    （否則 commit 會因 propose 先落地而撞 KF-024 的 ERROR 000725）。若該檔
+    是使用者自建資料，此處會覆寫它——已在 KNOWN_FAILURES 記錄為殘留項。
+    轉檔中途失敗則刪掉半截 CSV，不留損毀的中間檔。
     """
     prepared = dict(change_spec)
     if prepared.get("action") != "add_xy_table" or openpyxl is None:
@@ -150,10 +159,20 @@ def prepare_change_spec(change_spec: dict[str, Any]) -> dict[str, Any]:
     if not os.path.isfile(workbook):
         return prepared
     stem = os.path.splitext(os.path.basename(workbook))[0]
-    csv_path = os.path.join(os.path.dirname(workbook), stem + "__xy_table.csv")
-    _export_sheet_to_csv(
-        workbook, sheet, csv_path,
-        prepared.get("x_field", ""), prepared.get("y_field", ""),
-    )
+    csv_path = os.path.join(os.path.dirname(workbook), stem + _CSV_SUFFIX)
+    try:
+        _export_sheet_to_csv(
+            workbook, sheet, csv_path,
+            prepared.get("x_field", ""), prepared.get("y_field", ""),
+        )
+    except Exception:
+        # 不留半截 CSV：下一個 caller 會把它當成有效輸入（真機會拿到欄位
+        # 不全的資料，而不是乾淨的錯誤）。對照 bridge 版本的
+        # preprocess_excel_to_csv 同樣有這層清理。
+        try:
+            os.remove(csv_path)
+        except OSError:
+            pass
+        raise
     prepared["table_path"] = csv_path
     return prepared

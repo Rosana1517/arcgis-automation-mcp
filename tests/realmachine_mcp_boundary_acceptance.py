@@ -51,12 +51,17 @@ async def run() -> None:
         root.mkdir()
         project = root / "acceptance.mxd"
         shutil.copy2(SEED, project)
+        # case5 的合法 table_path（root 內），用來對照越界的 output_dir
+        source_table = root / "coords.csv"
+        source_table.write_text("name,x,y\nA,120.9,22.6\n", encoding="utf-8")
         output = root / "out.pdf"
         outside_output = work / "escape.pdf"          # root 外（同磁碟鄰居）
         outside_project = work / "escape.mxd"
         outside_data = work / "escape.shp"
-        # 注意：outside_output 刻意不預先建立——case3 要斷言「拒絕後檔案不存在」，
-        # 預建同名檔會讓斷言失去意義（2026-10-15 首次執行踩到）。
+        outside_dir = work / "escape_out_dir"         # root 外輸出目錄
+        outside_preview = work / "escape_preview.png"  # root 外預覽檔
+        # 注意：outside_* 刻意不預先建立——各 case 要斷言「拒絕後檔案/目錄
+        # 不存在」，預建同名檔會讓斷言失去意義（2026-10-15 首次執行踩到）。
         for junk in (outside_project, outside_data):
             junk.write_bytes(b"x")
 
@@ -126,6 +131,42 @@ async def run() -> None:
                             "PASS" if ok else "FAIL", blob[:140])
                 except Exception as exc:
                     _record("case4_data_path_outside_root_denied", "FAIL",
+                            "%s: %s" % (type(exc).__name__, exc))
+
+                # case5：output_dir 在 root 外（2026-10-16 獨立審查實證的
+                # 漏網欄位）→ 拒絕。output_dir 直接是 shapefile 落點，
+                # _add_xy_table 會 os.makedirs 它。
+                try:
+                    propose = await session.call_tool("propose_change", {
+                        "project_path": str(project),
+                        "change_spec": {"action": "add_xy_table",
+                                        "table_path": str(source_table),
+                                        "output_dir": str(outside_dir),
+                                        "x_field": "x", "y_field": "y"}})
+                    blob = _error_blob(propose.structuredContent or {})
+                    ok = ("WorkspaceBoundaryError" in blob
+                          and not outside_dir.exists())
+                    _record("case5_output_dir_outside_root_denied",
+                            "PASS" if ok else "FAIL", blob[:140])
+                except Exception as exc:
+                    _record("case5_output_dir_outside_root_denied", "FAIL",
+                            "%s: %s" % (type(exc).__name__, exc))
+
+                # case6：preview_path 在 root 外（propose_change 的直接
+                # tool 參數，ExportToPNG 會寫它）→ 拒絕
+                try:
+                    propose = await session.call_tool("propose_change", {
+                        "project_path": str(project),
+                        "change_spec": {"action": "export_layout",
+                                        "output_path": str(work / "ok.pdf")},
+                        "preview_path": str(outside_preview)})
+                    blob = _error_blob(propose.structuredContent or {})
+                    ok = ("WorkspaceBoundaryError" in blob
+                          and not outside_preview.is_file())
+                    _record("case6_preview_path_outside_root_denied",
+                            "PASS" if ok else "FAIL", blob[:140])
+                except Exception as exc:
+                    _record("case6_preview_path_outside_root_denied", "FAIL",
                             "%s: %s" % (type(exc).__name__, exc))
 
 

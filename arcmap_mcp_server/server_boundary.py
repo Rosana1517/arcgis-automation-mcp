@@ -20,18 +20,25 @@ from arcgis_automation.workspace_paths import (
 )
 
 # change_spec 內會落地寫檔/讀檔的欄位 → 邊界角色。
-# 刻意不接線的欄位（_preview_output_path / preview_path 等暫存檔、
-# symbology_layer_file 唯讀樣式檔，以及 ARCGIS_PREVIEW_DIR 等六個環境
-# consumer）屬 KF-015/D-018 後續追蹤範圍。
+# 刻意不接線的欄位（symbology_layer_file 唯讀樣式檔，以及 ARCGIS_PREVIEW_DIR
+# 等六個環境 consumer）屬 KF-015/D-018 後續追蹤範圍。
 #
 # table_path：模板 codegen 的 add_xy_table 用 table_path（不是 adapter 鏈的
 # data_path），且輸出寫到 os.path.dirname(table_path)/_xy_converted——不檢查
 # 就是「輸出落地在政策根之外」的寫入漏洞（2026-10-15 複查發現，與 data_path
 # 同等對待）。
+#
+# output_dir：2026-10-16 獨立審查（Claude review）實證的漏網欄位。本輪讓
+# script_helpers._add_xy_table 讀 change_spec["output_dir"] 作為 shapefile
+# 輸出路徑（並 os.makedirs 建立），adapter 鏈的 arcpy_legacy_xy_table.py 亦同；
+# 但兩份 SPEC_PATH_KEYS 都沒有這個鍵，等於
+# `{"action":"add_xy_table","table_path":<根內>,"output_dir":"C:\\evil"}`
+# 可把產物寫到政策根外而不觸發任何檢查。屬本輪自傷，已補。
 SPEC_PATH_KEYS = (
     ("output_path", "output_path"),
     ("data_path", "input_path"),
     ("table_path", "input_path"),
+    ("output_dir", "output_path"),
     ("_arcgis_bridge_xy_output_dir", "output_path"),
 )
 
@@ -51,16 +58,25 @@ def boundary_error(exc: WorkspaceBoundaryError) -> dict[str, Any]:
 
 
 def guard_workspace_boundary(
-    project_path: str | None = None, change_spec: dict[str, Any] | None = None
+    project_path: str | None = None,
+    change_spec: dict[str, Any] | None = None,
+    preview_path: str | None = None,
 ) -> dict[str, Any] | None:
     """違反邊界時回傳結構化錯誤 dict；通過時回傳 None。
 
     預設拒絕（fail closed）：ARCGIS_WORKSPACE_ROOT 未設定時一律拒絕，
     不因為「檢查不到根目錄」而放行。
+
+    preview_path 是 propose_change 的直接 tool 參數，且 ExportToPNG 會真的
+    往它寫檔；此前守衛只查 project_path 與 change_spec，根外 preview_path
+    會把 PNG 落到政策根外（2026-10-16 獨立審查提出，同屬 KF-015/D-018
+    殘留範圍，但屬可直接收掉的寫入目標）。
     """
     try:
         if project_path:
             ensure_path_within_workspace(project_path, role="project_path")
+        if preview_path:
+            ensure_path_within_workspace(preview_path, role="output_path")
         if isinstance(change_spec, dict):
             for key, role in SPEC_PATH_KEYS:
                 value = change_spec.get(key)

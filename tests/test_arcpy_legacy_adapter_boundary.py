@@ -90,6 +90,23 @@ def test_propose_change_rejects_table_path_outside_workspace(tmp_path):
         )
 
 
+def test_propose_change_rejects_output_dir_outside_workspace(tmp_path):
+    """output_dir 是 shapefile 落點（2026-10-16 獨立審查實證的漏網欄位）。
+
+    兩條鏈的 add_xy_table 都讀 change_spec["output_dir"] 作為輸出目錄，
+    但兩份 SPEC_PATH_KEYS 原本都沒有這個鍵。屬本輪自傷，已補鍵並以
+    兩側測試釘死（本檔測 adapter 鏈，test_server_boundary.py 測模板鏈）。
+    """
+    adapter, _ = _adapter()
+    with pytest.raises(WorkspaceBoundaryError):
+        adapter.propose_change(
+            str(tmp_path / "a.mxd"),
+            {"action": "add_xy_table", "table_path": str(tmp_path / "t.xls"),
+             "output_dir": OUTSIDE, "x_field": "x", "y_field": "y"},
+            str(tmp_path / "p.png"),
+        )
+
+
 def test_boundary_rejection_happens_before_extension_validation(tmp_path):
     """越界 + 不支援副檔名時，先報邊界（位置政策優先於格式驗證）。"""
     adapter, _ = _adapter()

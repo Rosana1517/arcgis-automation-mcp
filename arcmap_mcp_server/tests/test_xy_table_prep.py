@@ -149,6 +149,27 @@ def test_without_openpyxl_spec_is_untouched(tmp_path, monkeypatch):
     assert not (tmp_path / "f__xy_table.csv").exists()
 
 
+def test_partial_csv_is_removed_when_conversion_fails(tmp_path, monkeypatch):
+    """轉檔中途失敗不得留下半截 CSV（下個 caller 會把它當有效輸入）。"""
+    book = tmp_path / "g.xlsx"
+    _write_xlsx(book, ROWS)
+    spec = {"action": "add_xy_table", "table_path": str(book) + "\\Sheet1$",
+            "x_field": "x", "y_field": "y"}
+    csv_path = tmp_path / "g__xy_table.csv"
+    real_export = prep._export_sheet_to_csv
+
+    def boom(*args, **kwargs):
+        with open(csv_path, "w", encoding="utf-8") as fh:  # 模擬半截寫入
+            fh.write("name,x\nA,1\n")
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(prep, "_export_sheet_to_csv", boom)
+    with pytest.raises(RuntimeError, match="disk full"):
+        prep.prepare_change_spec(spec)
+    assert not csv_path.exists(), "半截 CSV 必須被清掉"
+    monkeypatch.setattr(prep, "_export_sheet_to_csv", real_export)
+
+
 def test_split_table_path_only_strips_sheet_syntax(tmp_path):
     """合法目錄名不得被誤切成分頁語法。"""
     weird = str(tmp_path / "Sheets") + os.sep + "a.xlsx"
