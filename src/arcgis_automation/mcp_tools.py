@@ -90,8 +90,11 @@ class MCPTools:
         output_path = preview_change_spec.get("output_path")
         if output_path and preview_change_spec.get("action") in {"buffer", "clip", "intersection"}:
             suffix = Path(str(output_path)).suffix
-            safe_job_id = re.sub(r"[^A-Za-z0-9_.-]", "_", str(job_id))
-            preview_output = self._preview_dir / f"preview_{safe_job_id}_output{suffix}"
+            # KF-031：shapefile 資料集名稱不接受連字號（ArcMap ERROR 000354
+            # "The name contains invalid characters"），job_id（UUID）的連字號
+            # 一律改底線。PNG 預覽檔名（下行）不受此限，維持原 job_id。
+            ds_job_id = re.sub(r"[^A-Za-z0-9_.]", "_", str(job_id))
+            preview_output = self._preview_dir / f"preview_{ds_job_id}_output{suffix}"
             preview_change_spec["_preview_mode"] = True
             preview_change_spec["_preview_output_path"] = str(preview_output)
             preview_change_spec["output_path"] = str(preview_output)

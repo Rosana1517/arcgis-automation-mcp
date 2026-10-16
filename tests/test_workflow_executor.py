@@ -132,6 +132,9 @@ class TestExecuteSingleNode:
         result = execute_single_node(node, mcp, "C:\\test.mxd")
         assert result["success"] is False
 
+    # KF-030（節點 schema 參數名正規化）的測試已移至
+    # tests/test_workflow_param_aliases.py，維持本檔 300 行上限。
+
 
 class TestExecuteWorkflow:
     def test_sequential_execution(self):

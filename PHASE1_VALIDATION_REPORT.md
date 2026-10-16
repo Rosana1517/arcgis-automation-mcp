@@ -45,6 +45,7 @@ review（總評 🟡 有條件通過），其實證的兩個邊界漏網欄位�
 | 21 | compatibility matrix | **NOT_TESTED（跨產品）** | doc | `TOOL_COMPATIBILITY_MATRIX.md` 已建立；ArcMap×Pro 真機比對缺 Pro runtime（KF-003） |
 | 22 | platform matrix | **PARTIAL** | real_machine(單平台) | Windows 真機 PASS（本矩陣）；`PLATFORM_SUPPORT_MATRIX.md` 其餘平台未測 |
 | — | Claude review | **PASS** | real_machine（獨立實例讀碼審查） | 2026-10-16 由**無共享上下文**的獨立 Claude 實例審查 commit `fe6502d`（33 檔 +1700/-164）：總評 🟡 有條件通過；實證 KF-028 兩個邊界漏網欄位（`output_dir`／`preview_path`，已修復並真機 6/6 驗證）+ KF-029 兩個 CSV 取捨（已記錄）；宣稱 vs 實際逐項判定（KF-026/025 已達成、KF-023 部分達成→已補、KF-027 大部分達成）；證據誠信檢查未發現把 unit/mock 當真機宣稱，矩陣 PASS 判定不可被 rc=0 偽造 |
+| G1-3 | Gate 1 第三項：SPEC §5 S3 固定驗收工作流 | **PASS（11/11）** | real_machine | 新腳本 `realmachine_spec_s3_chain_acceptance.py`：Phase B 落地鏈（add_layer ×2 → read_state → buffer 0.5 → clip → intersection → export_layout，每步 propose→commit 同 spec 並斷言 propose 不落地正式輸出）+ Phase A 節點鏈（run_workflow 節點 schema 參數名，preview-only 產物落盤）+ Phase C 五項驗收（幾何／CRS=GCS_WGS_1984／欄位／輸出／原始資料 sha256 不變）。過程中修掉 KF-030（節點↔adapter 參數名錯配）、KF-031（預覽輸出檔名連字號 → ERROR 000354）、KF-032（arcpy 首次 Describe 假 'File' 描述）；見 `.tmp/s3_chain_run3.log` |
 
 ## 本輪執行的真機驗收腳本（全 PASS）
 
@@ -56,6 +57,7 @@ review（總評 🟡 有條件通過），其實證的兩個邊界漏網欄位�
 | `realmachine_csv_chinese_acceptance.py` | 中文 CSV → XY 工作流 | rc=0 |
 | `realmachine_mcp_boundary_acceptance.py` | MCP 鏈邊界 4 案例（KF-023） | 4/4 PASS |
 | `realmachine_core_tools_acceptance.py` | add_layer ×2 + read_state + clip + intersection（第 6 項） | 6/6 PASS |
+| `realmachine_spec_s3_chain_acceptance.py`（新） | Gate 1 第三項：落地鏈 6 步 + 節點鏈 2 節點 + 五項驗收 | 11/11 PASS（`.tmp/s3_chain_run3.log`） |
 
 ## 本輪修復的真機鏈缺陷（2026-10-15）
 

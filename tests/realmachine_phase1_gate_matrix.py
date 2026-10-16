@@ -1,4 +1,5 @@
-"""Phase 1 Gate 真機矩陣（SPEC §66「Effective Phase 1 Gate」22 項）。
+"""Phase 1 Gate 真機矩陣（SPEC §66「Effective Phase 1 Gate」22 項 + Gate 1
+第三項 SPEC §5 S3 固定驗收工作流）。
 
 設計原則（AGENTS.md 證據等級鐵律）：
 - 每一項只標 `real_machine`（本腳本實跑）或 `unit`/`integration`（靶向
@@ -152,6 +153,10 @@ ACCEPTANCE = [
     # KF-025：.xls / .xlsx → XY 圖層（Excel 資料路徑，各 3/3）
     ("realmachine_xls_acceptance.py", str(VENV_PY)),
     ("realmachine_xlsx_acceptance.py", str(VENV_PY)),
+    # Gate 1 第三項：SPEC §5 S3 固定驗收工作流 add_layer → buffer → clip →
+    # export_layout + intersection，含五項驗收（幾何／CRS／欄位／輸出／原始
+    # 資料未變更）；KF-030/031 修復後節點鏈（Phase A）也一併覆蓋（11/11）
+    ("realmachine_spec_s3_chain_acceptance.py", str(VENV_PY)),
 ]
 
 

@@ -381,13 +381,43 @@ outside_workspace / output_path`，且目錄與檔案不落地）。
 可預期覆寫）為 OPEN P2——如實記錄為取捨而非隱藏缺陷。轉檔中途失敗的半截 CSV
 清理已隨本輪修掉。
 
+### 2d. SPEC §5 S3 固定驗收工作流（KF-030/031/032，2026-10-16）
+
+新腳本 `tests/realmachine_spec_s3_chain_acceptance.py`（220 行）補上 Gate 1
+第三項「四步工作流成功，並驗證幾何、CRS、欄位、輸出與原始資料未變更」的
+真機缺口。**11/11 PASS、rc=0**（`.tmp/s3_chain_run3.log`，3m09s）：
+
+- **Phase B（落地鏈，舊棧 MCP 工具鏈 adapter 參數名）**：add_layer poly_a →
+  add_layer poly_b（read_state 確認圖層入庫）→ buffer 0.5 → clip(buffer_out
+  by poly_b) → intersection(poly_a & poly_b) → export_layout(PDF)，每步
+  propose→commit 同一份 spec，並斷言 propose 後正式輸出不存在（核准閘）。
+- **Phase A（節點鏈，新架構 run_workflow 節點 schema 參數名）**：clip /
+  intersection 節點用 `input_layer`/`clip_layer`/`intersect_layer`，驗證
+  KF-030 正規化路徑；工作流節點依設計 preview-only，產物在 preview 目錄
+  （`preview_new=1` 斷言落盤）。
+- **Phase C（五項驗收）**：幾何（SHAPE@ 非空）、CRS（GCS_WGS_1984）、欄位
+  （buffer/clip 繼承 Id/BUFF_DIST/ORIG_FID）、輸出（三 shp + PDF 非空）、
+  原始資料 sha256 前後不變——全部 OK。
+
+過程中修掉三個缺陷（皆 unit + real_machine）：
+
+| KF | 缺陷 | 修復 |
+|---|---|---|
+| KF-030 | 工作流節點 schema 參數名與 adapter 不符（clip/intersection 一律 KeyError） | `_run_action` 單點正規化（別名表），單元 5 項（`test_workflow_param_aliases.py`） |
+| KF-031 | GP 預覽輸出檔名把 UUID 連字號拼進 shapefile 名（ERROR 000354） | sanitize 集合移除連字號，單元 1 項 |
+| KF-032 | arcpy 首次 Describe 回傳假 'File' 描述（驗收腳本自身陷阱） | inspect 先 Exists 暖機，probe 五連實證 |
+
+共用 Py2 片段抽出為 `tests/realmachine_verify.py`（polygon 生成 + 五項驗收），
+避免驗收腳本間漂移。新腳本已接線進 Gate 矩陣 ACCEPTANCE 清單。
+
 ### 3. Gate 判定
 
 矩陣可測的 21 項**全 PASS**（第 6 項「5 core tools」已為 5/5）；Claude review
-已完成並修掉審查實證的兩個邊界漏網欄位。KF-004 缺口維持
-10（真機取消，KF-016）/21（跨產品矩陣，KF-003）/22（單平台）——
+已完成並修掉審查實證的兩個邊界漏網欄位；Gate 1 第三項（SPEC §5 S3 固定驗收
+工作流）已由 `realmachine_spec_s3_chain_acceptance.py` 11/11 覆蓋（見 2d）。
+KF-004 缺口維持 10（真機取消，KF-016）/21（跨產品矩陣，KF-003）/22（單平台）——
 皆為矩陣**本機不可測**項。**Gate 維持 No-Go**（不以 unit/mock 升級；
-NOT_TESTED 永不當 PASS）。
+NOT_TESTED 永不當 PASS）。矩陣將在下次全跑時接線新腳本（預期 22 項）。
 
 ### 4. 文件同步
 

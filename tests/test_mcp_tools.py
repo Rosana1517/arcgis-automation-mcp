@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -97,6 +98,32 @@ def test_preview_geoprocessing_uses_isolated_output_but_commit_keeps_formal_path
     pending = tools._store.get_pending_change(job_id)
     assert pending["change_spec"]["output_path"] == formal
     assert proposed["change_token"]
+
+
+def test_preview_gp_output_name_has_no_hyphens(tools, adapter):
+    """KF-031：shapefile 資料集名稱不接受連字號（ArcMap ERROR 000354
+    "The name contains invalid characters"）。job_id（UUID）的連字號必須
+    在 GP 預覽輸出檔名改底線，否則真機 buffer/clip/intersection 預覽一律
+    Cannot create output（2026-10-16 真機實證，SPEC §5 S3 鏈 Phase A）。
+    """
+    captured = {}
+
+    def propose(project_path, change_spec, preview_path):
+        captured["change_spec"] = change_spec
+        return {"diff_summary": "preview", "success": True}
+
+    adapter.propose_change = propose
+    job_id = _new_job(tools)
+    tools.propose_change(
+        job_id,
+        {"action": "clip", "input_features": "a", "clip_features": "b",
+         "output_path": "C:\\formal\\clip.shp"},
+    )
+
+    preview_name = Path(captured["change_spec"]["output_path"]).name
+    assert "-" in job_id  # 前置條件：job_id 確實是帶連字號的 UUID
+    assert "-" not in preview_name
+    assert preview_name.endswith(".shp")
 
 
 def test_propose_change_preview_path_isolated_per_job(tools):
