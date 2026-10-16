@@ -153,7 +153,25 @@ def run_in_arcmap(
             }
         else:
             if result_path.exists():
-                result_payload = json.loads(result_path.read_text(encoding="utf-8"))
+                # 2026-10-15：子行程若在寫結果前崩潰（例如 Py2 json.dumps 對
+                # 含中文路徑的 traceback 拋 UnicodeDecodeError），結果檔會是
+                # 空檔——json.loads 會拋 JSONDecodeError 並穿透整個 tool，
+                # 使用者只看到 "Expecting value"。這裡轉成結構化錯誤，保留
+                # 子行程的 stderr 供診斷（根因已在 runner_template 修掉）。
+                try:
+                    result_payload = json.loads(result_path.read_text(encoding="utf-8"))
+                except (ValueError, OSError) as exc:
+                    result_payload = {
+                        "status": "error",
+                        "stdout": stdout,
+                        "stderr": stderr,
+                        "data": None,
+                        "error": {
+                            "type": "RunnerResultUnreadable",
+                            "message": "ArcMap 子行程結果檔無法解析：%s: %s"
+                                       % (type(exc).__name__, exc),
+                        },
+                    }
             else:
                 result_payload = {
                     "status": "error",
@@ -203,10 +221,18 @@ def _build_arcmap_subprocess_env(workspace: str | None = None) -> dict[str, str]
         "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY",
         "LLM_API_KEY", "LLM_BASE_URL", "OPENAI_BASE_URL",
     }
+    # KF-023/M-1b：專案自己的授權 secret 路徑（licensing.py 的
+    # ARCgis_LICENSE_SECRET_PATH 等）不在上方逐條名單裡，改以樣式攔截——
+    # 任何含 SECRET / TOKEN / LICENSE 的金鑰類變數一律不傳給 ArcMap
+    # 子進程，避免逐條名單再次漏掉未來新增的變數。
+    drop_fragments = ("SECRET", "TOKEN", "LICENSE")
     drop_prefixes = ("TRAE_", "UV_",)
     env = dict(os.environ)
     for key in list(env):
-        if key in drop_keys or any(key.startswith(p) for p in drop_prefixes):
+        upper = key.upper()
+        if (key in drop_keys
+                or any(key.startswith(p) for p in drop_prefixes)
+                or any(fragment in upper for fragment in drop_fragments)):
             env.pop(key, None)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"

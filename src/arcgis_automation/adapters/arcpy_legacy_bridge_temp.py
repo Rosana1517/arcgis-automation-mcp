@@ -17,6 +17,29 @@ from arcgis_automation.adapters.arcpy_legacy_license_fallback import write_schem
 
 TEMP_DIR_KEY = "_arcgis_bridge_temp_dir"
 XY_OUTPUT_DIR_KEY = "_arcgis_bridge_xy_output_dir"
+WORKSPACE_ROOT_ENV_VAR = "ARCGIS_WORKSPACE_ROOT"
+_TEMP_PREFIX = "arcgis_xypoint_"
+
+
+def _staging_parent() -> str:
+    """暫存 CSV 的落點：優先放進政策根（ARCGIS_WORKSPACE_ROOT）。
+
+    2026-10-15 真機實證（KF-025）：暫存 CSV 原本一律建在 %TEMP%，而
+    add_xy_table 的 worker 端邊界檢查（KF-023/D-018）會把 %TEMP% 的
+    data_path 判為越界並拒絕——等於 .xlsx 在邊界政策下完全不可用。
+    中間產物是「已驗證的根內 workbook」衍生的，理應落在根內。
+    """
+    root = os.environ.get(WORKSPACE_ROOT_ENV_VAR)
+    if root and os.path.isdir(root):
+        return root
+    return tempfile.gettempdir()
+
+
+def _is_within(path: Path, root: Path) -> bool:
+    try:
+        return os.path.commonpath((str(path), str(root))) == str(root)
+    except ValueError:
+        return False
 
 
 def cleanup_change_spec(change_spec: dict[str, Any]) -> None:
@@ -26,14 +49,15 @@ def cleanup_change_spec(change_spec: dict[str, Any]) -> None:
         return
 
     temp_path = Path(temp_dir).resolve()
-    temp_root = Path(tempfile.gettempdir()).resolve()
-    try:
-        is_under_temp_root = os.path.commonpath((str(temp_path), str(temp_root))) == str(
-            temp_root
-        )
-    except ValueError:
-        is_under_temp_root = False
-    if not is_under_temp_root or not temp_path.name.startswith("arcgis_xypoint_"):
+    # 只清「自己建的」目錄：名稱須帶 arcgis_xypoint_ 前綴，且落在兩個已知
+    # 根之一（系統暫存目錄或政策根）。兩道條件都成立才刪，避免誤刪無關路徑。
+    if not temp_path.name.startswith(_TEMP_PREFIX):
+        return
+    allowed_roots = [Path(tempfile.gettempdir()).resolve()]
+    workspace_root = os.environ.get(WORKSPACE_ROOT_ENV_VAR)
+    if workspace_root and os.path.isdir(workspace_root):
+        allowed_roots.append(Path(workspace_root).resolve())
+    if not any(_is_within(temp_path, root) for root in allowed_roots):
         return
     shutil.rmtree(temp_path, ignore_errors=True)
 
@@ -77,7 +101,7 @@ def preprocess_excel_to_csv(
             "請安裝 openpyxl 後再試：pip install openpyxl"
         )
 
-    csv_dir = tempfile.mkdtemp(prefix="arcgis_xypoint_")
+    csv_dir = tempfile.mkdtemp(prefix=_TEMP_PREFIX, dir=_staging_parent())
     try:
         basename = os.path.basename(workbook_path)
         clean_name = "".join(

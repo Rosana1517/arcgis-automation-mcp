@@ -61,6 +61,13 @@ _EXPORT_FUNCS_BY_EXTENSION = {
 }
 
 
+# KF-023：change_spec 路徑邊界（實作拆到 arcpy_legacy_spec_paths.py 維持
+# 本檔 300 行上限；policy 邏輯唯一來源是 arcgis_automation.workspace_paths）。
+from arcgis_automation.adapters.arcpy_legacy_spec_paths import (  # noqa: E402
+    ensure_change_spec_paths as _ensure_change_spec_paths,
+)
+
+
 def _import_arcpy():
     import arcpy
     return arcpy
@@ -104,6 +111,7 @@ class ArcMapLegacyAdapter(object):
 
     def propose_change(self, project_path, change_spec, preview_path):
         ensure_legacy_mxd_path(self._arcpy, project_path)
+        _ensure_change_spec_paths(change_spec)  # KF-023：宣告期的輸出路徑先過邊界
         mxd = self._arcpy.mapping.MapDocument(project_path)
         apply_spec = change_spec
         if change_spec.get("_preview_mode") and change_spec.get("_preview_output_path"):
@@ -133,6 +141,7 @@ class ArcMapLegacyAdapter(object):
 
     def confirm_commit(self, project_path, change_spec, dry_run=False):
         ensure_legacy_mxd_path(self._arcpy, project_path)
+        _ensure_change_spec_paths(change_spec)  # KF-023：正式寫入前再確認一次
         mxd = self._arcpy.mapping.MapDocument(project_path)
         result = self._apply_change(mxd, change_spec)
         if isinstance(result, dict) and result.get("unsupported_options"):

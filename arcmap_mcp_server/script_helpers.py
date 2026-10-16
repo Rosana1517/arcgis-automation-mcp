@@ -26,6 +26,17 @@ def _resolve_add_layer_source(arcpy, data_path):
         return data_path
     return data_path
 
+def _excel_table_base(table_path):
+    # 剝掉 Excel 分頁語法（file.xls\\Sheet1$ -> file.xls），只認「副檔名緊接
+    # 分隔符 + sheet」的形態，避免把合法目錄名（如 C:\\Sheets\\a.xls）誤切。
+    lowered = table_path.lower()
+    for ext in (".xlsx", ".xlsm", ".xlsb", ".xls", ".csv"):
+        for sep in ("\\\\", "/"):
+            idx = lowered.find(ext + sep + "sheet")
+            if idx != -1:
+                return table_path[:idx + len(ext)]
+    return table_path
+
 def _add_xy_table(arcpy, df, change_spec):
     table_path = change_spec["table_path"]
     x_field = change_spec["x_field"]
@@ -33,7 +44,14 @@ def _add_xy_table(arcpy, df, change_spec):
     z_field = change_spec.get("z_field")
     spatial_reference = change_spec.get("spatial_reference")
     layer_name = change_spec.get("layer", "XYTableOutput")
-    out_dir = os.path.join(os.path.dirname(table_path), "_xy_converted")
+    # 輸出目錄：顯式 output_dir / _arcgis_bridge_xy_output_dir 優先（與 adapter
+    # 鏈一致）；否則退回 table 所在目錄（先剝分頁語法，否則 dirname 會落在
+    # 檔名上、makedirs 直接失敗）。2026-10-15 真機實證：模板鏈 add_xy_table
+    # 原本既忽略顯式輸出目錄、又對 Excel 分頁語法算錯 dirname。
+    out_dir = (change_spec.get("output_dir")
+               or change_spec.get("_arcgis_bridge_xy_output_dir")
+               or os.path.join(os.path.dirname(_excel_table_base(table_path)),
+                               "_xy_converted"))
     if not os.path.exists(out_dir):
         os.makedirs(out_dir)
     out_fc = os.path.join(out_dir, layer_name + ".shp")

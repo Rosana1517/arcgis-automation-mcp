@@ -60,7 +60,7 @@ def test_create_feature_class_rejects_non_shp_extension(tmp_path):
     with pytest.raises(ValueError, match="必須是 .shp 或 .gdb"):
         adapter.propose_change(
             str(tmp_path / "a.mxd"),
-            {"action": "create_feature_class", "output_path": r"C:\out\zones.xyz"},
+            {"action": "create_feature_class", "output_path": str(tmp_path / "zones.xyz")},
             "C:\\tmp\\p.png",
         )
 
@@ -70,7 +70,7 @@ def test_create_feature_class_rejects_invalid_geometry_type(tmp_path):
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arpy)
 
     with pytest.raises(ValueError, match="不支援"):
-        adapter.propose_change(str(tmp_path / "a.mxd"), {"action": "create_feature_class", "output_path": r"C:\out\z.shp", "geometry_type": "CUBE"}, "C:\\tmp\\p.png")
+        adapter.propose_change(str(tmp_path / "a.mxd"), {"action": "create_feature_class", "output_path": str(tmp_path / "z.shp"), "geometry_type": "CUBE"}, str(tmp_path / "p.png"))
 
 
 def test_start_editing_calls_editor_and_operation(tmp_path):
@@ -186,7 +186,7 @@ def test_export_to_excel_rejects_non_excel_extension(tmp_path):
     with pytest.raises(ValueError, match="必須是 .xls 或 .xlsx"):
         adapter.propose_change(
             str(tmp_path / "a.mxd"),
-            {"action": "export_to_excel", "layer": "districts", "output_path": r"C:\out\out.csv"},
+            {"action": "export_to_excel", "layer": "districts", "output_path": str(tmp_path / "out.csv")},
             "C:\\tmp\\p.png",
         )
 

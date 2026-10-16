@@ -62,7 +62,7 @@ def test_confirm_commit_restores_original_file_when_final_rename_fails(tmp_path)
     ):
         with pytest.raises(CommitWriteError):
             adapter.confirm_commit(
-                str(target), {"action": "export_layout", "output_path": "C:\\out\\x.pdf"}
+                str(target), {"action": "export_layout", "output_path": str(tmp_path / "x.pdf")}
             )
 
     assert target.exists()
@@ -102,7 +102,7 @@ def test_confirm_commit_keeps_backup_when_rename_and_restore_both_fail(tmp_path)
     ):
         with pytest.raises(CommitWriteError, match=re.escape(str(target) + ".bak")):
             adapter.confirm_commit(
-                str(target), {"action": "export_layout", "output_path": "C:\\out\\x.pdf"}
+                str(target), {"action": "export_layout", "output_path": str(tmp_path / "x.pdf")}
             )
 
     # 還原本身也失敗了——target 停在「已刪除」狀態沒辦法補救，.bak 是唯一救援

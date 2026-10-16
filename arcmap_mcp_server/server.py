@@ -33,6 +33,7 @@ from . import scripts  # noqa: E402
 from .runner import SERVER_NAME, ArcGISExecutionResult, run_in_arcmap  # noqa: E402
 from .server_doctor import run_doctor  # noqa: E402
 from .audit_logger import get_logger  # noqa: E402
+from .xy_table_prep import prepare_change_spec as _prepare_change_spec  # noqa: E402
 
 _AUDIT = get_logger()
 
@@ -91,6 +92,12 @@ def _file_not_found(project_path: str) -> dict[str, Any]:
     }
 
 
+# KF-023：MCP tool 鏈的工作區邊界（SA-01/D-018 政策延伸到模板 codegen 路徑）。
+# 實作拆到 server_boundary.py 維持本檔 300 行上限；policy 邏輯唯一來源是
+# arcgis_automation.workspace_paths。
+from .server_boundary import guard_workspace_boundary as _guard_workspace_boundary  # noqa: E402
+
+
 def _tool_result(result: ArcGISExecutionResult) -> dict[str, Any]:
     out = result.to_dict()
     # 為了 MCP 友好，把 data 攤平到 top-level（若 data 是 dict）
@@ -144,6 +151,9 @@ def detect_arcmap_environment() -> dict[str, Any]:
 @mcp.tool()
 def read_state(project_path: str) -> dict[str, Any]:
     """讀取 .mxd 檔案的目前狀態（圖層清單、Data Frame 清單）。"""
+    boundary = _guard_workspace_boundary(project_path=project_path)
+    if boundary:
+        return boundary
     if not os.path.isfile(project_path):
         return _file_not_found(project_path)
     result = _run(scripts.build_read_state_code(project_path), timeout_seconds=30)
@@ -158,6 +168,9 @@ def list_layers_detailed(
     include_fields: bool = False,
 ) -> dict[str, Any]:
     """列出 .mxd 中所有圖層的詳細資訊（含資料來源、欄位）。"""
+    boundary = _guard_workspace_boundary(project_path=project_path)
+    if boundary:
+        return boundary
     if not os.path.isfile(project_path):
         return _file_not_found(project_path)
     result = _run(
@@ -182,6 +195,10 @@ def propose_change(
       {"action": "set_label", "layer": "name", "params": {"size": 10, "color": [0,0,0]}}
       {"action": "export_layout", "output_path": "path/to/output.png"}
     """
+    boundary = _guard_workspace_boundary(project_path=project_path,
+                                         change_spec=change_spec)
+    if boundary:
+        return boundary
     if not os.path.isfile(project_path):
         return _file_not_found(project_path)
     _AUDIT.info(
@@ -190,6 +207,9 @@ def propose_change(
     )
     propose_spec = dict(change_spec)
     propose_spec["_mxd_path"] = project_path
+    # KF-027：模板鏈的 ArcMap Py2.7 讀不了 OOXML，.xlsx 先在 Py3 端轉成
+    # 與 workbook 同目錄的 CSV（propose/commit 算出同一路徑，可重複）。
+    propose_spec = _prepare_change_spec(propose_spec)
     code = scripts.build_propose_change_code(propose_spec, preview_path or "")
     result = _run(code, timeout_seconds=60)
     status = result.status
@@ -211,6 +231,10 @@ def confirm_commit(
         {status: "dry_run", preview: {…}, commit_required_operations: […]}.
         適用於 AI 在呼叫前再次確認「這份變更是否正確」。
     """
+    boundary = _guard_workspace_boundary(project_path=project_path,
+                                         change_spec=change_spec)
+    if boundary:
+        return boundary
     if not os.path.isfile(project_path):
         return _file_not_found(project_path)
     _AUDIT.info(
@@ -219,6 +243,8 @@ def confirm_commit(
     )
     commit_spec = dict(change_spec)
     commit_spec["_mxd_path"] = project_path
+    # KF-027：同 propose_change——.xlsx 先轉 CSV，兩次呼叫結果一致。
+    commit_spec = _prepare_change_spec(commit_spec)
     code = scripts.build_confirm_commit_code(commit_spec, dry_run=dry_run)
     if dry_run:
         result = _run(code, timeout_seconds=60)
@@ -245,6 +271,11 @@ def run_workflow(
     workflow: dict[str, Any],
 ) -> dict[str, Any]:
     """執行工作流；每個 agent node 的決策會綁定到回傳的 job_id。"""
+    # KF-023：入口先擋 project_path（node 參數的路徑由 workflow→adapter 鏈
+    # 的 _ensure_change_spec_paths 檢查，兩層互補）
+    boundary = _guard_workspace_boundary(project_path=project_path)
+    if boundary:
+        return boundary
     return _run_workflow(project_path, workflow)
 
 def main() -> None:

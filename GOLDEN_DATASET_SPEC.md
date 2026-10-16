@@ -3,7 +3,7 @@
 | Case | Input / condition | Expected | Current evidence |
 |---|---|---|---|
 | G-01 Buffer | valid feature input + meter distance | valid output with declared CRS | real_machine PASS（多次）：2026-10-12 中文路徑 Buffer 500m 真機成功（KF-013 驗證 run）；2026-10-15 `realmachine_buffer_orchestrator_acceptance.py` case1（ASCII 全鏈）/case2（中文根目錄）真機 PASS（rc=0）。正式 Golden Dataset 資產與 checksum 仍待建 |
-| G-02 Intersect | overlapping inputs | valid output | NOT_TESTED |
+| G-02 Intersect | overlapping inputs | valid output | **real_machine PASS** 2026-10-15：`tests/realmachine_core_tools_acceptance.py` case4（兩個真重疊多邊形 poly_a/poly_b → `arcpy.analysis.Intersect`）輸出 `intersection_out.shp` 落碟；case3 clip 亦 PASS |
 | G-03 Valid empty | no intersection | tool-specific valid empty result | NOT_TESTED |
 | G-04 Projection | different CRS | explicit transform or validation failure | NOT_TESTED |
 | G-05 Invalid geometry | invalid feature | structured validation/error | unit only（fake ArcPy）；real_machine NOT_TESTED |

@@ -43,15 +43,15 @@ def test_buffer_action_calls_analysis_buffer_and_adds_output_layer(tmp_path):
 
     result = adapter.propose_change(
         str(tmp_path / "a.mxd"),
-        {"action": "buffer", "input_layer": "schools", "output_path": r"C:\out\buffer.shp", "distance": "500 Meters"},
+        {"action": "buffer", "input_layer": "schools", "output_path": str(tmp_path / "buffer.shp"), "distance": "500 Meters"},
         str(tmp_path / "p.png"),
     )
 
     fake_arcpy.analysis.Buffer.assert_called_once()
     call_args = fake_arcpy.analysis.Buffer.call_args
-    assert call_args[0][1] == r"C:\out\buffer.shp"
+    assert call_args[0][1] == str(tmp_path / "buffer.shp")
     assert call_args[0][2] == "500 Meters"
-    fake_mapping.Layer.assert_called_once_with(r"C:\out\buffer.shp")
+    fake_mapping.Layer.assert_called_once_with(str(tmp_path / "buffer.shp"))
     fake_mapping.AddLayer.assert_called_once()
     assert result["success"] is True
 
@@ -67,7 +67,7 @@ def test_buffer_passes_optional_dissolve_arguments_without_duplicate_output_path
         {
             "action": "buffer",
             "input_layer": "roads",
-            "output_path": r"C:\out\buf.shp",
+            "output_path": str(tmp_path / "buf.shp"),
             "distance": "10 Meters",
             "fields": "ZONE",
             "dissolve": "LIST",
@@ -76,7 +76,7 @@ def test_buffer_passes_optional_dissolve_arguments_without_duplicate_output_path
     )
 
     args, kwargs = fake_arcpy.analysis.Buffer.call_args
-    assert args == (r"C:\data\roads.shp", r"C:\out\buf.shp", "10 Meters")
+    assert args == (r"C:\data\roads.shp", str(tmp_path / "buf.shp"), "10 Meters")
     assert kwargs == {"dissolve_field": "ZONE", "dissolve_type": "LIST"}
 
 
@@ -90,14 +90,14 @@ def test_clip_action_calls_analysis_clip_and_adds_output_layer(tmp_path):
 
     result = adapter.propose_change(
         str(tmp_path / "a.mxd"),
-        {"action": "clip", "input_features": "population", "clip_features": "boundary", "output_path": r"C:\out\clipped.shp"},
+        {"action": "clip", "input_features": "population", "clip_features": "boundary", "output_path": str(tmp_path / "clipped.shp")},
         str(tmp_path / "p.png"),
     )
 
     fake_arcpy.analysis.Clip.assert_called_once()
     clip_call = fake_arcpy.analysis.Clip.call_args
-    assert clip_call[0][2] == r"C:\out\clipped.shp"
-    fake_mapping.Layer.assert_called_once_with(r"C:\out\clipped.shp")
+    assert clip_call[0][2] == str(tmp_path / "clipped.shp")
+    fake_mapping.Layer.assert_called_once_with(str(tmp_path / "clipped.shp"))
     assert result["success"] is True
 
 
@@ -111,13 +111,13 @@ def test_intersection_action_calls_analysis_intersect_and_adds_output_layer(tmp_
 
     result = adapter.propose_change(
         str(tmp_path / "a.mxd"),
-        {"action": "intersection", "input_features": "flood_zone", "join_features": "buildings", "output_path": r"C:\out\inter.shp"},
+        {"action": "intersection", "input_features": "flood_zone", "join_features": "buildings", "output_path": str(tmp_path / "inter.shp")},
         str(tmp_path / "p.png"),
     )
 
     fake_arcpy.analysis.Intersect.assert_called_once()
     intersect_call = fake_arcpy.analysis.Intersect.call_args
-    assert intersect_call[0][1] == r"C:\out\inter.shp"
+    assert intersect_call[0][1] == str(tmp_path / "inter.shp")
     assert result["success"] is True
 
 
@@ -129,7 +129,7 @@ def test_buffer_missing_input_layer_raises_layer_not_found(tmp_path):
     with pytest.raises(LayerNotFoundError, match="schools"):
         adapter.propose_change(
             str(tmp_path / "a.mxd"),
-            {"action": "buffer", "input_layer": "schools", "output_path": r"C:\out\buffer.shp"},
+            {"action": "buffer", "input_layer": "schools", "output_path": str(tmp_path / "buffer.shp")},
             str(tmp_path / "p.png"),
         )
 

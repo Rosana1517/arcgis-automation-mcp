@@ -75,8 +75,11 @@ async def run(seed: Path) -> dict:
                 # 模板對 export_layout 走 arcpy.mapping.ExportToPDF）。
                 change_spec = {"action": "export_layout",
                                "output_path": str(output)}
+                # propose_change 對 export_layout 需要隔離的 preview_path
+                # （模板鏈要求，無預設值）——不給會直接回錯誤。
                 proposal = await session.call_tool("propose_change", {
-                    "project_path": str(project), "change_spec": change_spec})
+                    "project_path": str(project), "change_spec": change_spec,
+                    "preview_path": str(work / "preview.png")})
                 commit = await session.call_tool("confirm_commit", {
                     "project_path": str(project), "change_spec": change_spec})
         after = sha256(project)
@@ -111,7 +114,10 @@ def main() -> int:
     checks = (report["seed_unchanged"], report["isolated_copy_revision_changed"],
               report["output_inside_workdir"],
               report["output_exists"], report["output_is_pdf"],
-              report["workflow"].get("success") is True)
+              report["workflow"].get("success") is True,
+              # 核准閘的 propose 必須成功——2026-10-15 修：原本只記不驗，
+              # propose 因缺 preview_path 失敗也會被當 PASS（證據缺口）。
+              (report["proposal"] or {}).get("success") is True)
     return 0 if all(checks) else 1
 
 

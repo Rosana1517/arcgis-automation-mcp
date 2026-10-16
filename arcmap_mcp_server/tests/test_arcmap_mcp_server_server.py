@@ -181,18 +181,22 @@ def test_propose_change_returns_error_for_missing_file(server_module, tmp_path):
 def test_propose_change_calls_runner_with_correct_code(server_module, tmp_path):
     mxd = tmp_path / "test.mxd"
     mxd.write_bytes(b"fake mxd")
+    data_path = tmp_path / "data.shp"
+    data_path.write_bytes(b"fake shp")
     ok_result = _make_result(data={"success": True, "diff_summary": "added layer"})
     with mock.patch.object(server_module, "run_in_arcmap", return_value=ok_result) as mock_run:
         result = server_module.propose_change(
-            str(mxd), {"action": "add_layer", "data_path": r"C:\data.shp"}
+            str(mxd), {"action": "add_layer", "data_path": str(data_path)}
         )
     assert result["status"] == "success"
     assert result["success"] is True
     captured_code = mock_run.call_args[1].get("code") or mock_run.call_args[0][0]
     assert "add_layer" in captured_code
-    # json.dumps escapes \ as \\, so the generated code contains
-    # C:\\data.shp (two literal backslashes)
-    assert "C:\\\\data.shp" in captured_code
+    # json.dumps escapes \ as \\, so the generated code contains the path
+    # with doubled backslashes（KF-023 後 data_path 必須在政策根內，改用
+    # tmp_path 組出期望字串，不再寫死 C:\data.shp）
+    expected = str(data_path).replace("\\", "\\\\")
+    assert expected in captured_code
 
 
 def test_confirm_commit_calls_runner_and_returns_result(server_module, tmp_path):
@@ -214,18 +218,20 @@ def test_confirm_commit_rejects_missing_file(server_module, tmp_path):
 
 def test_server_does_not_expose_raw_arcpy_execution(server_module):
     assert not hasattr(server_module, "execute_raw_arcpy")
-def test_propose_change_injects_project_path_into_script(server_module, monkeypatch):
+def test_propose_change_injects_project_path_into_script(server_module, monkeypatch, tmp_path):
     captured = {}
     def fake_builder(change_spec, preview_path):
         captured["spec"] = change_spec
         return "set_result({'ok': True})"
 
     monkeypatch.setattr(server_module.scripts, "build_propose_change_code", fake_builder)
+    # KF-023 後 project_path 需在政策根內（conftest 的 session fixture 把
+    # root 設在 pytest basetemp）——改用 tmp_path 取代寫死的 C:\test\sample.mxd
+    project = str(tmp_path / "sample.mxd")
     monkeypatch.setattr(server_module.os.path, "isfile", lambda path: path == project)
     monkeypatch.setattr(server_module, "_run", lambda code, timeout_seconds: mock.Mock(
         status="success", data={"ok": True}))
     monkeypatch.setattr(server_module, "_tool_result", lambda result: {"status": result.status})
-    project = r"C:\test\sample.mxd"
     result = server_module.propose_change(project, {"action": "export_layout"})
     assert result["status"] == "success"
     assert captured["spec"]["_mxd_path"] == project

@@ -75,7 +75,7 @@ def test_multiple_dataframes_select_correct_df_in_propose_change(tmp_path):
 
     result = adapter.propose_change(
         str(tmp_path / "a.mxd"),
-        {"action": "buffer", "data_frame": "Bottom", "input_layer": "Bottom:roads", "output_path": r"C:\out\buf.shp"},
+        {"action": "buffer", "data_frame": "Bottom", "input_layer": "Bottom:roads", "output_path": str(tmp_path / "buf.shp")},
         str(tmp_path / "p.png"),
     )
 
@@ -94,7 +94,7 @@ def test_multiple_dataframes_missing_df_raises(tmp_path):
     with pytest.raises(LayerNotFoundError, match="NonExistent"):
         adapter.propose_change(
             str(tmp_path / "a.mxd"),
-            {"action": "add_layer", "data_frame": "NonExistent", "data_path": r"C:\data\roads.shp"},
+            {"action": "add_layer", "data_frame": "NonExistent", "data_path": str(tmp_path / "roads.shp")},
             str(tmp_path / "p.png"),
         )
 
@@ -104,14 +104,14 @@ def test_add_layer_without_data_frame_uses_first_df(tmp_path, monkeypatch):
     fake_arcpy, fake_mapping, dfs, _ = _make_fake_arcpy_multi_df(["roads"], ["Top", "Bottom"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
     def _exists(path):
-        return path in (r"C:\data\roads.shp", str(tmp_path / "a.mxd"), "C:\\")
+        return path in (str(tmp_path / "roads.shp"), str(tmp_path / "a.mxd"), "C:\\")
     monkeypatch.setattr("arcgis_automation.adapters.arcpy_legacy_adapter.os.path.exists", _exists)
     monkeypatch.setattr("arcgis_automation.adapters.arcpy_legacy_data_sources.os.path.exists", _exists)
     monkeypatch.setattr("arcgis_automation.adapters.arcpy_adapter_utils.os.path.exists", _exists)
 
     adapter.propose_change(
         str(tmp_path / "a.mxd"),
-        {"action": "add_layer", "data_path": r"C:\data\roads.shp"},
+        {"action": "add_layer", "data_path": str(tmp_path / "roads.shp")},
         str(tmp_path / "p.png"),
     )
 

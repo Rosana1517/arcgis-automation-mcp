@@ -38,6 +38,30 @@ def set_result(value):
 
 namespace['set_result'] = set_result
 
+def _text(value):
+    # Coerce Py2 byte str to unicode so json.dumps(ensure_ascii=False) cannot
+    # choke. 2026-10-15 real-machine evidence: traceback.format_exc() returns a
+    # byte str containing the (non-ASCII) Chinese project path; json.dumps then
+    # attempted an implicit utf-8 decode, raised UnicodeDecodeError, and the
+    # result file was truncated to zero bytes by open(...,'wb') -- so the parent
+    # only saw "Expecting value: line 1 column 1 (char 0)" and the real worker
+    # error was completely masked (the repo path is Chinese, so every worker
+    # error was masked). This harness must stay ASCII-only (see
+    # test_runner_injects_unicode_literals_and_script_is_ascii), hence the
+    # English comment.
+    if isinstance(value, bytes):
+        for enc in ("utf-8", "mbcs", "gbk", "big5", "cp950", "latin-1"):
+            try:
+                return value.decode(enc)
+            except (UnicodeDecodeError, LookupError):
+                continue
+        return value.decode("utf-8", "replace")
+    if isinstance(value, dict):
+        return dict((_text(k), _text(v)) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return [_text(v) for v in value]
+    return value
+
 error = None
 status = 'success'
 
@@ -50,35 +74,24 @@ except Exception as exc:  # noqa
     status = 'error'
     # Extract exception message safely in Python 2/3.
     # ArcPy error messages on Windows zh-TW/zh-CN use the system ANSI codepage
-    # (e.g. GBK/BIG5), not UTF-8.  Try UTF-8 first, then fall back to the
-    # system encoding; use str(exc) instead of %-formatting with unicode prefix
-    # to avoid UnicodeEncodeError on Py2.7 when error text contains non-ASCII.
+    # (e.g. GBK/BIG5), not UTF-8.  _text() tries common encodings in order.
     try:
-        exc_msg_bytes = str(exc)
+        exc_msg = _text(str(exc))
     except Exception:
-        exc_msg_bytes = b""
-    exc_msg = None
-    for enc in ("utf-8", "mbcs", "gbk", "big5", "cp950", "latin-1"):
-        try:
-            exc_msg = exc_msg_bytes.decode(enc)
-            break
-        except (UnicodeDecodeError, LookupError, AttributeError):
-            continue
-    if exc_msg is None:
         exc_msg = repr(exc)
     error = {
         'type': exc.__class__.__name__,
         'message': exc_msg,
-        'traceback': traceback.format_exc(),
+        'traceback': _text(traceback.format_exc()),
     }
 
-result = {
+result = _text({
     'status': status,
     'stdout': stdout_buf.getvalue(),
     'stderr': stderr_buf.getvalue(),
     'data': namespace.get('__arcgis_mcp_result__'),
     'error': error,
-}
+})
 
 out_dir = os.path.dirname(result_path)
 if out_dir and not os.path.isdir(out_dir):

@@ -134,6 +134,45 @@ def test_confirm_timeout_keeps_csv_for_uncertain_worker_state(tmp_path):
     assert not temp_dir.exists()
 
 
+def test_staging_csv_lands_inside_workspace_root(tmp_path, monkeypatch):
+    """KF-025：暫存 CSV 必須落在政策根內，否則 worker 邊界會拒絕它。"""
+    monkeypatch.setenv("ARCGIS_WORKSPACE_ROOT", str(tmp_path))
+    workbook_path = _make_workbook(tmp_path)
+    adapter = ArcMapLegacyBridgeAdapter(python27_exe="C:\\fake\\python.exe")
+
+    prepared = adapter.preprocess_change_spec(_change_spec(workbook_path))
+    csv_path = Path(prepared["data_path"]).resolve()
+
+    assert csv_path.exists()
+    root = Path(tmp_path).resolve()
+    assert csv_path.parent.name.startswith("arcgis_xypoint_")
+    assert csv_path.parent.parent == root
+    adapter.cleanup_change_spec(prepared)
+    assert not csv_path.parent.exists()
+
+
+def test_cleanup_removes_prefixed_dir_inside_workspace_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCGIS_WORKSPACE_ROOT", str(tmp_path))
+    from arcgis_automation.adapters.arcpy_legacy_bridge_temp import cleanup_change_spec
+
+    staging = tmp_path / "arcgis_xypoint_abc123"
+    staging.mkdir()
+    cleanup_change_spec({"_arcgis_bridge_temp_dir": str(staging)})
+    assert not staging.exists()
+
+
+def test_cleanup_leaves_non_prefixed_directory(tmp_path, monkeypatch):
+    """安全護欄：名稱不帶 arcgis_xypoint_ 前綴的目錄一律不動。"""
+    monkeypatch.setenv("ARCGIS_WORKSPACE_ROOT", str(tmp_path))
+    from arcgis_automation.adapters.arcpy_legacy_bridge_temp import cleanup_change_spec
+
+    keep = tmp_path / "user_data"
+    keep.mkdir()
+    (keep / "f.txt").write_text("x", encoding="utf-8")
+    cleanup_change_spec({"_arcgis_bridge_temp_dir": str(keep)})
+    assert (keep / "f.txt").exists()
+
+
 def test_xls_is_left_for_legacy_worker_instead_of_openpyxl(tmp_path, monkeypatch):
     """舊式 .xls 由 ArcMap worker 處理，不應送進只支援 OOXML 的 openpyxl。"""
     workbook_path = tmp_path / "coordinates.xls"

@@ -324,3 +324,54 @@ pytest 子行程 "No module named pytest"（user site-packages 解析失敗）�
 - `KNOWN_FAILURES.md`：KF-004 缺口縮小為 6/21/22/23 + 第 6 項 3 工具；新增
   KF-023（舊棧 MCP 鏈邊界缺口，OPEN P2）。
 - `VALIDATION_STATUS.md`：本節。
+
+## 2026-10-15 舊棧 MCP 鏈硬化 + Gate 第 6 項補齊（本輪）
+
+延續 D-025 審查後的使用者指示「先修復剩餘卡點（綜合審查發現項目，依行動清單
+執行），完成後繼續執行 SPEC」。行動項 3a（add_layer/clip/intersection 真機）
+與 4（xls/xlsx 驗收對齊）在真機執行時接連揭露舊棧缺陷，逐一以真機證據定位。
+
+### 1. 修復的真機鏈缺陷
+
+| ID | 症狀 | 狀態 | 真機證據 |
+|---|---|---|---|
+| KF-026 | worker 錯誤被**完全遮蔽**：含中文路徑的 traceback 使 Py2 `json.dumps` 崩潰、結果檔變 0 bytes | RESOLVED | `test_runner_error_reporting.py` 真機案例回傳真正 `ValueError` |
+| KF-025 | `.xlsx` 的 add_xy_table 在邊界政策下完全不可用（bridge 暫存 CSV 落 %TEMP%） | RESOLVED | `realmachine_xlsx_acceptance.py` workflow 模式 FAIL→PASS |
+| KF-023（補漏） | 模板鏈 add_xy_table 的 `table_path` 未納入邊界檢查（輸出可寫出政策根外） | RESOLVED | 單元 17 項（含 table_path 越界） |
+| KF-024 | legacy `propose_change` 對 GP／xy 動作非無副作用（同 spec 的 propose→commit 撞 ERROR 000725） | OPEN P2（已真機記錄） | `realmachine_core_tools_acceptance.py` 首次執行即重現 |
+| KF-027 | 模板 codegen 鏈不支援 `.xlsx`（無 Excel 預處理） | OPEN P2（已真機記錄） | `realmachine_xlsx_acceptance.py` propose/commit 模式 |
+
+### 2. 真機驗收（全 PASS）
+
+| 腳本 | 案例 | 結果 |
+|---|---|---|
+| `realmachine_core_tools_acceptance.py`（新） | polygon 生成 + add_layer ×2 + read_state + clip + intersection | 6/6 PASS |
+| `realmachine_xls_acceptance.py`（重寫） | workflow add_xy_table + propose/commit add_xy_table | 3/3 PASS |
+| `realmachine_xlsx_acceptance.py`（重寫） | workflow add_xy_table + propose/commit export_layout + **模板鏈 .xlsx add_xy_table（KF-027）** | 5/5 PASS |
+| `realmachine_stdio_acceptance.py`（強化） | workflow + propose/commit（propose 現已斷言成功） | rc=0 |
+| `realmachine_phase1_gate_matrix.py` | **21 項探針/驗收**（新增 4 支腳本接線） | 全 PASS、exit 0（`.tmp/phase1_gate_run6.log`，8m18s） |
+
+### 2b. KF-027 修復（2026-10-16）
+
+模板 codegen 鏈補上 OOXML→CSV 預處理（新 `arcmap_mcp_server/xy_table_prep.py`，
+160 行 + 單元 12 項）：`.xlsx\Sheet1$` 由 MCP server（Py3）行程匯出成與 workbook
+同目錄的 `<stem>__xy_table.csv`，schema.ini 依實際表頭宣告 X/Y 欄 Double。
+`.xlsx` 在舊棧 MCP 鏈由「完全不可用（ERROR 000732）」變為與 bridge 鏈支援一致；
+真機驗證 5/5 PASS（propose 與 commit 皆成功、shp 與衍生 CSV 落碟）。
+
+### 3. Gate 判定
+
+矩陣可測的 21 項**全 PASS**（第 6 項「5 core tools」已為 5/5）。KF-004 缺口維持
+10（真機取消，KF-016）/21（跨產品矩陣，KF-003）/22（單平台）+ Claude review——
+皆為矩陣**本機不可測**項。**Gate 維持 No-Go**（不以 unit/mock 升級；
+NOT_TESTED 永不當 PASS）。
+
+### 4. 文件同步
+
+- `PHASE1_VALIDATION_REPORT.md`：標頭改為矩陣全綠但 Gate 維持 No-Go（無證據升級）、
+  執行紀錄更新為 2026-10-16 第二輪 21/21、矩陣涵蓋範圍補 4 支新腳本。
+- `KNOWN_FAILURES.md`：新增 KF-024～KF-027；KF-023 補漏；KF-004 缺口更新；
+  **KF-027 → RESOLVED (unit + real_machine)**。
+- `DECISIONS.md`：新增 D-026、D-027。
+- `GOLDEN_DATASET_SPEC.md`：G-02 Intersect → real_machine PASS。
+- `VALIDATION_STATUS.md`：本節。

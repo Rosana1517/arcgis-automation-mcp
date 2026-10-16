@@ -69,7 +69,7 @@ def test_export_layout_with_jpeg_output_path_calls_export_to_jpeg(tmp_path):
         fake_mapping.ExportToPDF.reset_mock()
         adapter.propose_change(
             str(tmp_path / "a.mxd"),
-            {"action": "export_layout", "output_path": "C:\\out\\d" + ext},
+            {"action": "export_layout", "output_path": str(tmp_path / ("d" + ext))},
             str(tmp_path / "p.png"),
         )
         fake_mapping.ExportToPNG.assert_called_once_with(mxd, str(tmp_path / "p.png"))
@@ -89,7 +89,7 @@ def test_export_layout_with_tiff_output_path_calls_export_to_tiff(tmp_path):
         fake_mapping.ExportToPDF.reset_mock()
         adapter.propose_change(
             str(tmp_path / "a.mxd"),
-            {"action": "export_layout", "output_path": "C:\\out\\d" + ext},
+            {"action": "export_layout", "output_path": str(tmp_path / ("d" + ext))},
             str(tmp_path / "p.png"),
         )
         fake_mapping.ExportToPNG.assert_called_once_with(mxd, str(tmp_path / "p.png"))

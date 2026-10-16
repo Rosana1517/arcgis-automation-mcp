@@ -66,7 +66,7 @@ def test_propose_change_never_saves_the_project(tmp_path, monkeypatch):
 
     adapter.propose_change(
         str(tmp_path / "a.mxd"),
-        {"action": "export_layout", "output_path": "C:\\out\\x.pdf"},
+        {"action": "export_layout", "output_path": str(tmp_path / "x.pdf")},
         str(tmp_path / "p.png"),
     )
 
@@ -88,7 +88,7 @@ def test_confirm_commit_writes_via_temp_file_then_replaces_target(tmp_path):
     mxd.saveACopy.side_effect = fake_save_a_copy
 
     result = adapter.confirm_commit(
-        str(target), {"action": "export_layout", "output_path": "C:\\out\\x.pdf"}
+        str(target), {"action": "export_layout", "output_path": str(tmp_path / "x.pdf")}
     )
 
     assert result["success"] is True
@@ -248,7 +248,7 @@ def test_export_layout_calls_export_to_pdf(tmp_path):
 
     adapter.propose_change(
         str(tmp_path / "a.mxd"),
-        {"action": "export_layout", "output_path": "C:\\out\\d.pdf"},
+        {"action": "export_layout", "output_path": str(tmp_path / "d.pdf")},
         str(tmp_path / "p.png"),
     )
 
@@ -266,7 +266,7 @@ def test_export_layout_with_png_output_path_calls_export_to_png_not_pdf(tmp_path
 
     adapter.propose_change(
         str(tmp_path / "a.mxd"),
-        {"action": "export_layout", "output_path": "C:\\out\\d.png"},
+        {"action": "export_layout", "output_path": str(tmp_path / "d.png")},
         str(tmp_path / "p.png"),
     )
 
@@ -281,7 +281,7 @@ def test_export_layout_with_unsupported_extension_raises(tmp_path):
     with pytest.raises(ValueError):
         adapter.propose_change(
             str(tmp_path / "a.mxd"),
-            {"action": "export_layout", "output_path": "C:\\out\\d.bmp"},
+            {"action": "export_layout", "output_path": str(tmp_path / "d.bmp")},
             str(tmp_path / "p.png"),
         )
 

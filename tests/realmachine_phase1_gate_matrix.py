@@ -139,11 +139,19 @@ def gate_dependency_isolation() -> None:
 # ── 6-9,13,15,16：既有真機驗收腳本重跑 ──────────────────────────────
 
 ACCEPTANCE = [
-    # (script, interpreter) —— stdio/csv 鏈依賴 mcp 套件，只有 .venv-mcp 有裝
+    # (script, interpreter) —— stdio/csv/xls/mcp-boundary/core-tools 鏈依賴 mcp
+    # 套件，只有 .venv-mcp 有裝；其餘用主機 Py3。
     ("realmachine_buffer_orchestrator_acceptance.py", PY3),
     ("realmachine_workspace_boundary_acceptance.py", PY3),
     ("realmachine_stdio_acceptance.py", str(VENV_PY)),
     ("realmachine_csv_chinese_acceptance.py", str(VENV_PY)),
+    # KF-023：MCP 工具鏈工作區邊界（4/4）
+    ("realmachine_mcp_boundary_acceptance.py", str(VENV_PY)),
+    # Gate 第 6 項：add_layer / clip / intersection（6/6）
+    ("realmachine_core_tools_acceptance.py", str(VENV_PY)),
+    # KF-025：.xls / .xlsx → XY 圖層（Excel 資料路徑，各 3/3）
+    ("realmachine_xls_acceptance.py", str(VENV_PY)),
+    ("realmachine_xlsx_acceptance.py", str(VENV_PY)),
 ]
 
 

@@ -1,12 +1,18 @@
 # Phase 1 驗證報告
 
-**狀態：未通過（Gate 維持 No-Go）。** 2026-10-15 首次完成 SPEC §66
-「Effective Phase 1 Gate」22 項的真機矩陣執行（`tests/realmachine_phase1_gate_matrix.py`，
-17 項探針/驗收全 PASS），剩餘缺口已縮小到 5 項，詳見下表。
+**狀態：矩陣全綠但 Gate 維持 No-Go（無證據升級）。** 2026-10-16 第二輪真機矩陣
+（`tests/realmachine_phase1_gate_matrix.py`，**21/21 項 PASS、exit 0**，8m18s）
+已把第 6 項「5 core tools」補齊為 PASS（5/5），並新增 xls/xlsx 真機驗收接線。
+矩陣可測的 21 項全部 PASS；剩餘缺口為矩陣**本機不可測**的 3 項（第 10 項真機
+取消、第 21 項跨產品矩陣、第 22 項單平台），外加 Claude review 未執行——
+依 AGENTS.md 鐵律維持 NOT_TESTED，**不得以「程式碼已存在」升級為通過**。
 
-- **執行日期**：2026-10-15（ArcMap 10.4.1 真機，`C:\Python27\ArcGIS10.4\python.exe`）
+- **執行日期**：2026-10-16（ArcMap 10.4.1 真機，`C:\Python27\ArcGIS10.4\python.exe`）
 - **執行方式**：`python tests/realmachine_phase1_gate_matrix.py`（報告 JSON：
-  `.tmp/phase1_gate_report.json`）
+  `.tmp/phase1_gate_report.json`；日誌 `.tmp/phase1_gate_run6.log`）
+- **本輪矩陣涵蓋**：5 項 Py2.7 探針 + 8 支真機驗收腳本（新增
+  `realmachine_mcp_boundary_acceptance.py`、`realmachine_core_tools_acceptance.py`、
+  `realmachine_xls_acceptance.py`、`realmachine_xlsx_acceptance.py`）+ 8 組靶向 pytest
 - **證據等級**：`real_machine` = 本輪真機實跑；`unit`/`integr` = 靶向 pytest 實跑；
   `NOT_TESTED` = 本機不可取得並附原因。**NOT_TESTED 永不當 PASS**（AGENTS.md 鐵律）。
 
@@ -19,7 +25,7 @@
 | 3 | ArcPy probe | PASS | real_machine | `arcpy.ProductInfo()` = `ArcInfo`（子行程隔離探針） |
 | 4 | license/extension preflight | PASS | real_machine | `CheckProduct(ArcView/ArcInfo)=Available`、`CheckExtension(Spatial)=Available` |
 | 5 | dependency isolation test | PASS | real_machine + unit | 清除 `PYTHONPATH`/`PYTHONHOME` 後 arcpy 仍可用；sanitized worker env codec 3 項 unit |
-| 6 | 5 core tools on Golden Dataset | **PARTIAL（2/5）** | real_machine | buffer（orchestrator case1，`test_assets/_xy_converted/trace_points3`）與 export_layout（stdio commit → PDF）真機 PASS；add_layer/clip/intersection 真機 NOT_TESTED（僅 registry/adapter unit） |
+| 6 | 5 core tools on Golden Dataset | **PASS（5/5）** | real_machine | buffer（orchestrator case1，`test_assets/_xy_converted/trace_points3`）與 export_layout（stdio commit → PDF）真機 PASS；add_layer/clip/intersection 由 `realmachine_core_tools_acceptance.py` 6/6 補齊（真 MCP server + 真 ArcMap 子行程：add_layer 後 `read_state` 確認圖層入庫、clip/intersection 輸出落碟） |
 | 7 | 1 real workflow | PASS | real_machine | Buffer 鏈 preview→核准→execute→FINISHED；legacy read_state→export_layout→confirm_commit |
 | 8 | worker event ordering | PASS | real_machine | orchestrator case1 `_chain_assertions`：6 事件嚴格有序 |
 | 9 | event replay test | PASS | real_machine | case1 重開 store 後 `replay_events` 仍為 6 事件 |
@@ -46,17 +52,45 @@
 | `realmachine_workspace_boundary_acceptance.py` | case1-5（含 4 項拒絕場景） | rc=0 |
 | `realmachine_stdio_acceptance.py` | workflow + propose/commit 正式 PDF | rc=0 |
 | `realmachine_csv_chinese_acceptance.py` | 中文 CSV → XY 工作流 | rc=0 |
+| `realmachine_mcp_boundary_acceptance.py` | MCP 鏈邊界 4 案例（KF-023） | 4/4 PASS |
+| `realmachine_core_tools_acceptance.py` | add_layer ×2 + read_state + clip + intersection（第 6 項） | 6/6 PASS |
 
-## 邊界覆蓋範圍聲明（KF-023，安全官 2026-10-15 審查）
+## 本輪修復的真機鏈缺陷（2026-10-15）
+
+除 KF-023（MCP 鏈邊界）外，本輪為補齊第 6 項與對齊 xls/xlsx 驗收，在真機上
+揭露並修復了三個舊棧缺陷（詳見 `KNOWN_FAILURES.md`）：
+
+- **KF-025（已修）**：`.xlsx` 的 add_xy_table 在邊界政策下完全不可用——bridge 的
+  Excel→CSV 暫存 CSV 建在 `%TEMP%`，被 worker 邊界正確拒絕。改為暫存落政策根
+  （cleanup 護欄同步擴充但未放寬）。
+- **KF-026（已修）**：worker 錯誤被完全遮蔽——含中文路徑的 traceback 使 Py2
+  `json.dumps` 崩潰、結果檔變 0 bytes，父行程只看到 JSON 解析錯誤。harness 新增
+  `_text()` 逐編碼正規化 + 父行程結構化錯誤。**此缺陷先前遮蔽了所有 worker 錯誤**。
+- **KF-024 / KF-027（OPEN，已真機記錄）**：legacy `propose_change` 對 GP／xy 動作
+  非無副作用（同 spec 的 propose→commit 撞 `ERROR 000725`）；模板 codegen 鏈不支援
+  `.xlsx`（無 Excel 預處理）。驗收腳本以獨立輸出路徑／格式無關動作繞開並如實記錄。
+
+## 邊界覆蓋範圍聲明（KF-023，2026-10-15 已修復）
 
 本報告第 7.2/POC 第 7 章與矩陣第 6/13/15 項所引用的越界拒絕證據，覆蓋範圍是
 **v2.5 Buffer 垂直切片**（buffer worker 的 input_layer/output_path，
-`realmachine_workspace_boundary_acceptance.py` 5/5 PASS）。**舊棧 MCP 工具鏈
-（read_state/propose_change/confirm_commit）的工作區邊界尚未實作**
-（KF-023：`arcpy_adapter_utils.py:122` 恆 True，runner env 黑名單漏授權路徑
-變數）。本輪為使 stdio/csv 驗收腳本通過而補設的 `ARCGIS_WORKSPACE_ROOT`
-目前只是**程式碼註記**——server/worker 都不讀它，不構成資安控制，相關腳本的
-通過不代表 MCP 鏈有邊界。KF-023 修復前，不得以本矩陣宣稱 MCP 鏈邊界已覆蓋。
+`realmachine_workspace_boundary_acceptance.py` 5/5 PASS）。
+
+**2026-10-15 晚已補齊舊棧 MCP 鏈**（KF-023）：安全官審查提出後，真機實測
+確認「模板 codegen 鏈」此前完全沒有邊界（root 外 project_path 的 read_state
+成功、root 外 output_path 的 confirm_commit 真的寫檔）。修復方式：MCP tool
+入口單點把關（`arcmap_mcp_server/server_boundary.py`，涵蓋 project_path 與
+change_spec 的 output_path/data_path/**table_path**/_arcgis_bridge_xy_output_dir）
++ adapter 鏈補 `arcpy_legacy_spec_paths.py` + runner env 黑名單改樣式攔截。
+真機驗收 `tests/realmachine_mcp_boundary_acceptance.py` 4/4 PASS（合法路徑仍
+成功、三類越界全部結構化拒絕且不落地）。**複查補漏**：模板鏈 add_xy_table 的
+`table_path` 原未納入檢查，而它的輸出寫到 `dirname(table_path)/_xy_converted`
+——不檢就是「輸出落地在政策根之外」的寫入漏洞，已補入兩份 SPEC_PATH_KEYS
+（單元 17 項，含 table_path 越界）。
+
+**殘留**：preview/staging 相關的六個環境 consumer（ARCGIS_PREVIEW_DIR 等）與
+`symbology_layer_file`（唯讀樣式檔）仍屬 KF-015/D-018 追蹤範圍，尚未納入政策根
+約束。
 
 ## 本輪修復的測試設施缺陷
 
@@ -68,10 +102,11 @@ export 節點只到預覽，正式 PDF 需經核准閘——補上 `propose_chan
 
 ## 解除 blocked 的前置條件（依序）
 
-1. add_layer / clip / intersection 真機驗收腳本（第 6 項 3/5 缺口）。
-2. Pro runtime 授權（解鎖第 21、22 項與 KF-003）。
-3. 長時 GP 作業環境（解鎖第 10 項真機取消，KF-016）。
-4. Claude review（第 66 節清單最後一項）。
+1. Pro runtime 授權（解鎖第 21、22 項與 KF-003）。
+2. 長時 GP 作業環境（解鎖第 10 項真機取消，KF-016）。
+3. Claude review（第 66 節清單最後一項）。
+
+（add_layer / clip / intersection 真機驗收已於 2026-10-15 完成，第 6 項轉 PASS。）
 
 不得以 unit/mock 結果宣稱 Phase 1 PASS；不得以「程式碼已存在」將 NOT_TESTED
 升級為通過。
