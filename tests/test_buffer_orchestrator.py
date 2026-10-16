@@ -60,6 +60,10 @@ class _StubHandle:
     def finished(self):
         return True
 
+    @property
+    def finished_status(self):
+        return "cancelled"  # KF-033：合作收尾，不是正常成功
+
 
 def _orchestrator(tmp_path, worker=None):
     store = RunStoreRepository(tmp_path / "runs.db")

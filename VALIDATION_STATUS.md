@@ -350,6 +350,7 @@ pytest 子行程 "No module named pytest"（user site-packages 解析失敗）�
 | `realmachine_xlsx_acceptance.py`（重寫） | workflow add_xy_table + propose/commit export_layout + **模板鏈 .xlsx add_xy_table（KF-027）** | 5/5 PASS |
 | `realmachine_stdio_acceptance.py`（強化） | workflow + propose/commit（propose 現已斷言成功） | rc=0 |
 | `realmachine_phase1_gate_matrix.py` | **22 項探針/驗收**（第三輪，新增 S3 鏈腳本接線） | 全 PASS、exit 0（`.tmp/phase1_gate_run7b.log`，9m28s） |
+| `realmachine_phase1_gate_matrix.py` | **22 項探針/驗收**（第四輪，第 10 項 cancel 升級 real_machine：`realmachine_cancel_acceptance.py` 接線 58.8s 4/4） | 全 PASS、exit 0（`.tmp/phase1_gate_run8.log`，10m21s） |
 
 ### 2b. KF-027 修復（2026-10-16）
 
@@ -410,18 +411,45 @@ outside_workspace / output_path`，且目錄與檔案不落地）。
 共用 Py2 片段抽出為 `tests/realmachine_verify.py`（polygon 生成 + 五項驗收），
 避免驗收腳本間漂移。新腳本已接線進 Gate 矩陣 ACCEPTANCE 清單。
 
+### 2e. KF-033：GP 中途取消的 GIL 競賽（KF-016 真機收尾的副產品）
+
+Gate 第 10 項「cancel」的真機缺口（KF-016 殘留）本輪以誠實長時 GP 關閉：
+`tests/realmachine_cancel_acceptance.py` 用 **10,000 個點的 500m Buffer**
+（相鄰 111m 間距的點產生重疊 union）作長時作業——`.tmp/probe_cancel_timing.py`
+50ms 粒度實測：t_reg=0.26s（registry 登記）→ t_out=8.03s（arcpy 建出 100B
+輸出頭檔，即 GP 起點）→ 輸出逐批寫到 26MB → t_done=23.76s（boot 7.8s +
+GP 16s）。固定 10s 延遲的 cancel 落 GP 起點後 ~2s。
+
+過程中實證一個真實產品缺陷（KF-033）並修復：
+
+| 觀察 | 事實 |
+|---|---|
+| 修復前（run1/run2，5m Buffer） | GP 只有 ~1s，10s 延遲落 GP 完成之後；換 500m 後 run2 仍 FAIL：cancel 落 GP 中段但事件鏈為 `RunFinished{succeeded}`、無 CANCEL_ACK/CLEANUP、輸出留在磁碟，且 `cancel_run` 誤回 `cancelled_cooperatively` |
+| 根因 | arcpy 的 `Buffer_analysis` 全程持 GIL；stdin watcher 雖在 GP 中途收到 CANCEL_REQUEST 的位元組卻排不到 GIL，旗標遲至 GP 返回後 ~5ms 才設上；檢查點緊隨 GP 返回在微秒級執行——docstring 原設計「GP 返回後檢查點生效」被競賽擊敗 |
+| 修復（兩條互補） | (1) `arcmap_buffer_worker.py`：`_await_cancel` 有界確認窗口（0.3s/10ms 輪詢旗標，poll 的 sleep 讓出 GIL 給 watcher），兩個檢查點前等旗標；(2) `execution_runtime.py` + `worker_process.py`：`handle.finished_status` 辨別 FINISHED 的 payload.status，正常收尾（succeeded/failed）勝出競賽時回 `already_finished` 而非謊報 |
+| 修復後（run3） | 4/4 PASS：合作取消 → CANCEL_ACK+CLEANUP+FINISHED{cancelled}+輸出清除（26MB 家族由 `_discard_partial_output` 清）；強制（grace 2s）→ kill → RUN_CANCEL_TIMEOUT+FINISHED{cancelled}+輸出移除；not_active 語義 |
+
+單元回歸：`tests/test_cancel_race_kf033.py`（新檔 4 項，確定性模擬競賽不靠
+睡眠：post-GP 窗口、pre-GP 窗口、正常收尾→already_finished、cancelled
+收尾→合作對照）。第 10 項已從矩陣 STATIC_ITEMS（unit+integr）移入
+ACCEPTANCE 清單（real_machine），避免同一項雙重計入。
+
 ### 3. Gate 判定
 
-矩陣第三輪（run7b，9m28s）**22/22 項全 PASS、exit 0**——含本輪接線的 Gate 1
-第三項腳本 `realmachine_spec_s3_chain_acceptance.py`（11/11，見 2d）。第 10 項
-cancel 為 unit+integr PASS、real_machine NOT_TESTED。KF-004 缺口維持
-10（真機取消，KF-016）/21（跨產品矩陣，KF-003）/22（單平台）——皆為矩陣
-**本機不可測**項。**Gate 維持 No-Go**（不以 unit/mock 升級；
-NOT_TESTED 永不當 PASS）。
+矩陣第四輪（run8，含本輪接線的 `realmachine_cancel_acceptance.py`）
+**22/22 項全 PASS、exit 0**：第 10 項 cancel 由 unit+integr **升級為
+real_machine**（4/4：合作取消落 10k 點 500m Buffer 的 GP 中段 →
+CANCEL_ACK+CLEANUP+FINISHED{cancelled}+輸出清除；強制取消（grace 2s）→
+kill → RUN_CANCEL_TIMEOUT 鏈；not_active 語義）。Gate 1 第三項
+`realmachine_spec_s3_chain_acceptance.py` 續為 11/11（見 2d）。過程中實證
+並修復 KF-033（arcpy 持 GIL 使 GP 中途取消被檢查點競賽吞掉，見 2e）。
+KF-004 缺口縮小為 21（跨產品矩陣，KF-003，需 Pro runtime）/22（單平台，
+需其他平台）——皆為矩陣**本機不可測**項。**Gate 維持 No-Go**（不以
+unit/mock 升級；NOT_TESTED 永不當 PASS）。
 
 ⚠️ 矩陣執行註記：unit/integration 項以 `sys.executable -m pytest` 執行，必須用
 **具 pytest 的解譯器**跑矩陣（本機 `C://Program Files\Python39\python.exe`）；
-用 `.venv-mcp`（MCP server 專用、無 pytest）跑會讓 8 個靜態項全數假 FAIL
+用 `.venv-mcp`（MCP server 專用、無 pytest）跑會讓靜態項全數假 FAIL
 （run7 實測：真機 9 項全 PASS 但靜態 8 項全 FAIL，rc=127/1 誤導）。
 
 ### 4. 文件同步
@@ -434,3 +462,9 @@ NOT_TESTED 永不當 PASS）。
 - `DECISIONS.md`：新增 D-026、D-027、D-028。
 - `GOLDEN_DATASET_SPEC.md`：G-02 Intersect → real_machine PASS。
 - `VALIDATION_STATUS.md`：本節。
+- （run8 追加）`PHASE1_VALIDATION_REPORT.md` 第 10 項 cancel：unit+integr →
+  real_machine PASS（`realmachine_cancel_acceptance.py` 4/4 接線）；剩餘缺口
+  縮小為 21/22。`KNOWN_FAILURES.md`：新增 KF-033（GP 中途取消的 GIL 競賽）
+  → RESOLVED (unit + real_machine)；KF-016 補真機 4/4；KF-004 缺口改為
+  21/22。`DECISIONS.md`：新增 D-033。矩陣腳本：第 10 項自 STATIC_ITEMS 移入
+  ACCEPTANCE 清單。

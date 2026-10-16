@@ -33,12 +33,22 @@ class ArcGISWorkerProcess:
         self._timeout = timeout_seconds
         self._process: subprocess.Popen | None = None
         self._finished = threading.Event()
+        self._finished_payload: dict | None = None
         self._killed = False
 
     @property
     def finished(self) -> bool:
         """FINISHED 事件是否已收到（取消競態防護的重查點）。"""
         return self._finished.is_set()
+
+    @property
+    def finished_status(self) -> str | None:
+        """FINISHED 的 payload.status；未收到 FINISHED 時 None。
+
+        KF-033：cancel_run 的合作分支用它區辨「因取消而 FINISHED」與「正常
+        收尾勝出取消競賽」——後者不得回報 cancelled_cooperatively。
+        """
+        return (self._finished_payload or {}).get("status")
 
     def run(self, request: bytes) -> Iterator[dict]:
         """送出單筆 REQUEST，逐行驗證 stdout protocol；stderr 走暫存檔避免管線死鎖。
@@ -82,6 +92,7 @@ class ArcGISWorkerProcess:
                         break
                     yield item
                     if item.get("event_type") == "FINISHED":
+                        self._finished_payload = item.get("payload") or {}
                         self._finished.set()
                         break
                 reader.join(1.0)

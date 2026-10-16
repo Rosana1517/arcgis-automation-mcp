@@ -61,13 +61,18 @@ class ExecutionRuntime:
 
         回傳四種語義：
         - "not_active"：registry 無此 run（從未執行或已反註冊）
-        - "already_finished"：send_cancel 時程序已退出——正常收尾與取消的
-          競態，無需也不該再取消
-        - "cancelled_cooperatively"：grace 內收到 FINISHED
+        - "already_finished"：send_cancel 時程序已退出——或取消遲於最後檢查點，
+          run 已帶正常終態（succeeded/failed）收尾；正常收尾與取消的競態，
+          無需也不該再取消
+        - "cancelled_cooperatively"：grace 內收到**因取消而發出**的 FINISHED
         - "cancelled_forced"：wait 逾時 → kill → 補記 RUN_CANCEL_TIMEOUT 鏈
 
         競態防護：wait_finished 逾時後、kill 之前重查 handle.finished——FINISHED
-        若剛好在此窗口抵達，仍走合作分支，不誤殺已正常收尾的 run。
+        若剛好在此窗口抵達，仍走合作分支，不誤殺已正常收尾的 run。另 KF-033：
+        wait_finished 為真只保證「FINISHED 已抵達」，不保證是取消造成的——GP
+        後收尾窗口內抵達的取消會看到正常 succeeded 的 FINISHED，此時必須回
+        already_finished 而不是謊報 cancelled_cooperatively（見 handle
+        .finished_status）。
         """
         entry = self._registry.get(run_id)
         if entry is None:
@@ -79,6 +84,8 @@ class ExecutionRuntime:
         except WorkerProcessError:
             return "already_finished"
         if handle.wait_finished(grace_seconds) or handle.finished:
+            if handle.finished_status in ("succeeded", "failed"):
+                return "already_finished"
             return "cancelled_cooperatively"
         handle.kill()
         # send_cancel 的控制 sequence 未進 store，Error 直接落在該格（相鄰兩格補記）。

@@ -157,6 +157,11 @@ ACCEPTANCE = [
     # export_layout + intersection，含五項驗收（幾何／CRS／欄位／輸出／原始
     # 資料未變更）；KF-030/031 修復後節點鏈（Phase A）也一併覆蓋（11/11）
     ("realmachine_spec_s3_chain_acceptance.py", str(VENV_PY)),
+    # Gate 第 10 項 cancel：取消階梯的真機兩級（合作／強制）＋ not_active 語義
+    # （4/4）。10k 點 500m Buffer 作誠實長時 GP（GP ~16s），cancel 落 GP 中段；
+    # KF-033 修復前 arcpy 持 GIL 使 GP 中途取消恆降級成 succeeded，現由檢查點
+    # 的有界確認窗口忠實執行（CANCEL_ACK+CLEANUP+FINISHED{cancelled}）
+    ("realmachine_cancel_acceptance.py", PY3),
 ]
 
 
@@ -189,7 +194,8 @@ def run_acceptance_scripts() -> None:
 # ── 10-12,14,17-22：unit/integration 靶向 pytest 實跑 ────────────────
 
 STATIC_ITEMS = [
-    ("cancel", "test_worker_cancel.py test_buffer_orchestrator.py", "unit+integr"),
+    # 第 10 項 cancel 已由 realmachine_cancel_acceptance.py 以 real_machine 層級
+    # 覆蓋（unit+integr 仍在完整套件內執行，不再重複計入本矩陣）
     ("timeout", "test_execution_runtime.py test_execution_supervisor.py", "unit+integr"),
     ("crash_recovery", "test_recovery.py test_arcpy_legacy_adapter_commit_recovery.py", "unit"),
     ("lock_handling", "test_jobs_store.py", "unit"),

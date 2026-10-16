@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import threading
+import time
 
 PROTOCOL_VERSION = "1.0"
 
@@ -88,7 +89,9 @@ class _CancelWatch(object):
 
     架構限制（如實記錄，不是實作偏好）：Py2.7 Windows 管線無非阻塞讀取
     （select 只支援 socket），arcpy 阻塞中無法被中斷——CANCEL_ACK 最早只能在
-    GP 呼叫返回後的檢查點發出。
+    GP 呼叫返回後的檢查點發出。且 arcpy 全程持 GIL，旗標可能遲至 GP 返回後
+    才設上：檢查點一律走 _await_cancel 的有界窗口（KF-033）等它，不靠
+    運氣。
     """
 
     def __init__(self):
@@ -123,6 +126,30 @@ def _start_cancel_watcher(run_id, watch):
     return thread
 
 
+# KF-033：檢查點前的取消確認窗口。真機實測（2026-10-16，10k 點 500m Buffer，
+# .tmp/probe_cancel_timing.py）：arcpy 的 Buffer_analysis 全程持 GIL——watcher
+# 的 readline 雖在 GP 中途就收到 CANCEL_REQUEST 的位元組卻排不到 GIL；GP 返回
+# 後檢查點在微秒級就執行，旗標總是遲 ~5ms 才設上，「GP 中途取消」因此恆降級
+# 成 succeeded（cancel_run 還會誤回 cancelled_cooperatively——execution_runtime
+# 有對稱防護）。兩個檢查點前輪詢旗標最多一個窗口：取消在途中抵達就能被忠實
+# 執行（CANCEL_ACK + 清除部分輸出 + FINISHED{cancelled}）；無取消時每個檢查
+# 點只多花一個窗口（輪詢的 sleep 讓出 GIL，watcher 隨即在窗口內完成設旗）。
+_CANCEL_ACK_WINDOW_SECONDS = 0.3
+_CANCEL_ACK_POLL_SECONDS = 0.01
+
+
+def _await_cancel(watch):
+    """有界等待 watcher 設上取消旗標；watch 為 None（無取消支援）時直接 False。"""
+    if watch is None:
+        return False
+    deadline = time.time() + _CANCEL_ACK_WINDOW_SECONDS
+    while not watch.cancel_requested():
+        if time.time() >= deadline:
+            return False
+        time.sleep(_CANCEL_ACK_POLL_SECONDS)
+    return True
+
+
 def execute_request(request, arcpy_module, workspace_root=None, cancel_watch=None):
     """回傳 events；測試可注入 fake arcpy，正式入口才 import arcpy。
 
@@ -133,8 +160,9 @@ def execute_request(request, arcpy_module, workspace_root=None, cancel_watch=Non
     舊字串形式 "500 Meters" 由轉換器接受。
 
     cancel_watch：有 .cancel_requested() -> bool 的物件（None=無取消支援）。
-    兩個檢查點：GP 之前（什麼都沒做→nothing_to_clean）與 GP 成功之後
-    （刪部分輸出→cleaned）。arcpy 阻塞中無法中斷，見 _CancelWatch 說明。
+    兩個檢查點（_await_cancel 的有界窗口，見 KF-033 註解）：GP 之前（什麼都
+    沒做→nothing_to_clean）與 GP 成功之後（刪部分輸出→cleaned）。arcpy 阻塞
+    中無法中斷，見 _CancelWatch 說明。
     """
     run_id = request.get("run_id", "")
     payload = request.get("payload", {})
@@ -173,7 +201,7 @@ def execute_request(request, arcpy_module, workspace_root=None, cancel_watch=Non
     if arcpy_module.Exists(args["output_path"]):
         return events + [_event("ERROR", run_id, start + 1, {"normalized_error": "OUTPUT_EXISTS"}),
                          _event("FINISHED", run_id, start + 2, {"status": "failed"})]
-    if cancel_watch is not None and cancel_watch.cancel_requested():
+    if _await_cancel(cancel_watch):
         return events + [
             _event("CANCEL_ACK", run_id, start + 1, {}),
             _event("CLEANUP", run_id, start + 2,
@@ -184,7 +212,7 @@ def execute_request(request, arcpy_module, workspace_root=None, cancel_watch=Non
     try:
         value = "%s %s" % (distance["value"], distance["unit"])
         arcpy_module.Buffer_analysis(args["input_layer"], args["output_path"], value)
-        if cancel_watch is not None and cancel_watch.cancel_requested():
+        if _await_cancel(cancel_watch):
             removed = _discard_partial_output(args["output_path"])
             return events + [
                 _event("CANCEL_ACK", run_id, start + 3, {}),

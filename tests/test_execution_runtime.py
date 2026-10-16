@@ -81,6 +81,10 @@ class _CancellableWorker:
     def wait_finished(self, timeout_seconds):
         return self._cancelled.wait(timeout_seconds)
 
+    @property
+    def finished_status(self):
+        return "cancelled"  # KF-033：合作收尾，不是正常成功
+
 
 class _StubbornHandle:
     """強制型：不回應取消；wait_finished/finished 恆 False。"""
