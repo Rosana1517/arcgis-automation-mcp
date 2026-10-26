@@ -20,3 +20,16 @@
 ## 證據等級
 
 `real_machine` 高於 `integration`，`integration` 高於 `unit`，`unit` 高於 `mock`，`documentation` 不得單獨宣稱功能完成。
+
+## 宣判卫生铁律（VERDICT HYGIENE）
+
+為防止「很多沒解決卻顯示解決」的過斷言復發，下列八條為**硬規則**，任何狀態宣稱都必須遵守：
+
+- **R1 機器運行時狀態 ≠ 代碼正確性**：GP / ArcGIS 響應性是揮發性的（曾反覆卡死→自癒），代碼正確性才可復現。兩者嚴格分開報告。
+- **R2 三件套取證**：每條「通過 / 解決」結論必須綁定 `取證時間 + 取證命令 + 原始輸出`；缺任一即視為無效宣稱。
+- **R3 狀態靠生成、不靠斷言**：統一用 `python verify_status.py [--probe-gp]` 產出**帶時間戳**的狀態快照；口頭「全綠」不被接受。
+- **R4 新鮮度過期**：任何狀態快照 > 24h 自動標 `STALE`；review / CI 必須重生成。
+- **R5 Flaky 隔離**：已知 flaky 入 `tests/FLAKY_REGISTRY.txt`，**不計入「全綠」**，單列跟蹤並記錄 flake 率。
+- **R6 EXE 護欄常識**：`dist_exe_smoke` 在改 src 後變紅是**預期行為**（護欄要求 EXE 不落後源碼），重建即可，**不是回歸**；禁止用 `touch` 改 EXE 時間戳繞過。
+- **R7 瞬態故障只描述、不宣判**：GP 卡死只能記「as of HH:MM 卡死，依賴機器層恢復（ArcMap GUI / 重啟 License Manager / Repair）」，**禁止**寫「已修復 / 已解決 / 自愈」。
+- **R8 審查門**：任何狀態宣稱缺 R2 三件套或過期（R4），review 必須打回，不得在「未驗證」上蓋通過章。
