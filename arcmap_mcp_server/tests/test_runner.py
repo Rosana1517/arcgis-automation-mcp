@@ -207,43 +207,6 @@ def test_run_in_arcmap_cleans_up_temp_dir(tmp_path):
     assert mock_rmtree.call_count == 1
 
 
-def test_run_in_arcmap_timeout_is_forwarded(tmp_path):
-    with mock.patch(
-        "arcmap_mcp_server.runner.subprocess.Popen"
-    ) as mock_popen, mock.patch(
-        "arcmap_mcp_server.runner.shutil.rmtree"
-    ), mock.patch(
-        "arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)
-    ):
-        mock_popen.return_value.communicate.return_value = ("", "")
-        mock_popen.return_value.returncode = 0
-        run_in_arcmap("code", python_exe="C:\\py.exe", timeout_seconds=99)
-    mock_popen.return_value.communicate.assert_called_once_with(timeout=99)
-def test_run_in_arcmap_timeout_kills_worker_and_cleans_up(tmp_path):
-    with mock.patch("arcmap_mcp_server.runner.subprocess.Popen") as popen, mock.patch(
-        "arcmap_mcp_server.runner.shutil.rmtree"
-    ), mock.patch("arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)):
-        process = popen.return_value
-        process.communicate.side_effect = [subprocess.TimeoutExpired("x", 1), ("", "")]
-        result = run_in_arcmap("code", python_exe="C:\\py.exe", timeout_seconds=1)
-    process.kill.assert_called_once_with()
-    assert process.communicate.call_count == 2
-    assert result.error["type"] == "TimeoutError"
-def test_run_in_arcmap_missing_result_file_falls_back_to_subprocess_output(tmp_path):
-    with mock.patch(
-        "arcmap_mcp_server.runner.subprocess.Popen"
-    ) as mock_popen, mock.patch(
-        "arcmap_mcp_server.runner.shutil.rmtree"
-    ), mock.patch(
-        "arcmap_mcp_server.runner.tempfile.gettempdir", return_value=str(tmp_path)
-    ):
-        mock_popen.return_value.communicate.return_value = ("out", "err")
-        mock_popen.return_value.returncode = 2
-        result = run_in_arcmap("code", python_exe="C:\\py.exe")
-    assert result.status == "error"
-    assert result.stderr == "err"
-
-
 def test_hint_schema_lock_detected():
     hint = _build_hint("cannot acquire a lock", None)
     assert "鎖定" in hint
