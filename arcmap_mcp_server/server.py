@@ -103,6 +103,7 @@ def _file_not_found(project_path: str) -> dict[str, Any]:
 # 實作拆到 server_boundary.py 維持本檔 300 行上限；policy 邏輯唯一來源是
 # arcgis_automation.workspace_paths。
 from .server_boundary import guard_workspace_boundary as _guard_workspace_boundary  # noqa: E402
+from . import qgis_route  # noqa: E402 -- 雙棲 Phase 3b：.qgs 專案分流到 QgisAdapter
 
 
 def _tool_result(result: ArcGISExecutionResult) -> dict[str, Any]:
@@ -161,6 +162,8 @@ def read_state(project_path: str) -> dict[str, Any]:
     boundary = _guard_workspace_boundary(project_path=project_path)
     if boundary:
         return boundary
+    if qgis_route.is_qgis_project(project_path):
+        return qgis_route.read_state(project_path)
     if not os.path.isfile(project_path):
         return _file_not_found(project_path)
     result = _run(scripts.build_read_state_code(project_path), timeout_seconds=30)
@@ -207,6 +210,8 @@ def propose_change(
                                          preview_path=preview_path)
     if boundary:
         return boundary
+    if qgis_route.is_qgis_project(project_path):
+        return qgis_route.propose_change(project_path, change_spec, preview_path)
     if not os.path.isfile(project_path):
         return _file_not_found(project_path)
     _AUDIT.info(
@@ -243,6 +248,8 @@ def confirm_commit(
                                          change_spec=change_spec)
     if boundary:
         return boundary
+    if qgis_route.is_qgis_project(project_path):
+        return qgis_route.confirm_commit(project_path, change_spec, dry_run=dry_run)
     if not os.path.isfile(project_path):
         return _file_not_found(project_path)
     _AUDIT.info(
