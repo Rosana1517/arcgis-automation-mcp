@@ -49,6 +49,52 @@ def test_buffer_distance_kilometers_scaled_to_metres(tmp_path):
     assert "DISTANCE=2000" in calls[0]
 
 
+_GEOGCS_PRJ = ('GEOGCS["GCS_TWD_1997",DATUM["D_TWD_1997",'
+               'SPHEROID["GRS_1980",6378137.0,298.257222101]],'
+               'PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]')
+_PROJCS_PRJ = 'PROJCS["TWD97_TM2",GEOGCS["GCS_TWD_1997",...],UNIT["Meter",1.0]]'
+
+
+def _make_shp_with_prj(tmp_path, name, prj_text):
+    (tmp_path / (name + ".shp")).write_text("x", encoding="utf-8")
+    (tmp_path / (name + ".prj")).write_text(prj_text, encoding="utf-8")
+    return str(tmp_path / (name + ".shp"))
+
+
+def test_buffer_geographic_input_reprojects_then_buffers(tmp_path):
+    calls = []
+    src = _make_shp_with_prj(tmp_path, "mrt_geo", _GEOGCS_PRJ)
+    spec = {"action": "buffer", "input_layer": src,
+            "output_path": str(tmp_path / "out.shp"), "distance": "300 Meters"}
+    with _ws(tmp_path):
+        out = _adapter(calls).propose_change(str(tmp_path / "p.qgs"), spec, str(tmp_path / "x.png"))
+    assert len(calls) == 2
+    assert "native:reprojectlayer" in calls[0] and "TARGET_CRS=EPSG:3826" in calls[0]
+    assert "native:buffer" in calls[1] and "DISTANCE=300" in calls[1]
+    assert "reprojected to EPSG:3826" in out["diff_summary"]
+
+
+def test_buffer_geographic_input_honours_projected_crs_override(tmp_path):
+    calls = []
+    src = _make_shp_with_prj(tmp_path, "mrt_geo", _GEOGCS_PRJ)
+    spec = {"action": "buffer", "input_layer": src, "output_path": str(tmp_path / "o.shp"),
+            "distance": "300 Meters", "projected_crs": "EPSG:32651"}
+    with _ws(tmp_path):
+        _adapter(calls).propose_change(str(tmp_path / "p.qgs"), spec, str(tmp_path / "x.png"))
+    assert "TARGET_CRS=EPSG:32651" in calls[0]
+
+
+def test_buffer_projected_input_skips_reproject(tmp_path):
+    calls = []
+    src = _make_shp_with_prj(tmp_path, "mrt_proj", _PROJCS_PRJ)
+    spec = {"action": "buffer", "input_layer": src,
+            "output_path": str(tmp_path / "o.shp"), "distance": "300 Meters"}
+    with _ws(tmp_path):
+        out = _adapter(calls).propose_change(str(tmp_path / "p.qgs"), spec, str(tmp_path / "x.png"))
+    assert len(calls) == 1 and "native:buffer" in calls[0]
+    assert "reprojected" not in out["diff_summary"]
+
+
 def test_clip_and_intersection_dispatch(tmp_path):
     calls = []
     with _ws(tmp_path):

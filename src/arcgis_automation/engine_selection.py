@@ -24,6 +24,9 @@ from arcgis_automation.jobs_store import (
 )
 
 ENGINE_ENV_VAR = "ARCGIS_ENGINE"
+# 指向任意 QGIS 安裝根目錄（含非標準路徑，如 OSGeo4W 裝在 D:\安裝位置）。
+# 最高優先序，讓 glob 清單涵蓋不到的安裝也能被 detect_qgis 認得。
+QGIS_ROOT_ENV_VAR = "ARCGIS_QGIS_ROOT"
 VALID_ENGINES = frozenset({ADAPTER_QGIS, ADAPTER_ARCPY_LEGACY, ADAPTER_ARCPY_PRO})
 _ARCPY_FAMILY = frozenset({ADAPTER_ARCPY_LEGACY, ADAPTER_ARCPY_PRO})
 
@@ -51,11 +54,17 @@ class EngineSelectionError(Exception):
 def detect_qgis(
     globs: Iterable[str] | None = None,
     isdir: Callable[[str], bool] = os.path.isdir,
+    env: dict | None = None,
 ) -> Optional[str]:
     """回傳偵測到的 QGIS 安裝根目錄；找不到回 None。
 
-    globs / isdir 可注入以利測試（不碰真實檔案系統）。
+    優先序：環境變數 ARCGIS_QGIS_ROOT（指向任意安裝根，含非標準路徑）＞ 內建
+    glob 清單。globs / isdir / env 可注入以利測試（不碰真實檔案系統）。
     """
+    source = os.environ if env is None else env
+    root = (source.get(QGIS_ROOT_ENV_VAR, "") or "").strip()
+    if root and isdir(root):
+        return root
     patterns = list(globs) if globs is not None else _QGIS_INSTALL_GLOBS
     for pattern in patterns:
         for path in sorted(_glob.glob(pattern)):

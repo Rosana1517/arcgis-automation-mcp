@@ -12,9 +12,17 @@ from arcgis_automation.adapters.qgis_geoprocessing import (
     build_buffer_argv,
     build_clip_argv,
     build_intersection_argv,
+    build_reproject_argv,
     resolve_qgis_process,
     run_algorithm,
 )
+
+
+def test_build_reproject_argv():
+    argv = build_reproject_argv(_EXE, "in.shp", "out.shp", "EPSG:3826")
+    assert "native:reprojectlayer" in argv
+    assert "TARGET_CRS=EPSG:3826" in argv
+    assert "INPUT=in.shp" in argv and "OUTPUT=out.shp" in argv
 
 _EXE = r"C:\QGIS\bin\qgis_process.bat"
 

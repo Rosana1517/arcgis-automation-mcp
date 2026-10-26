@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 from typing import Any, Callable, List
 
 from arcgis_automation.distance_contract import canonicalize_distance
@@ -23,12 +24,19 @@ from arcgis_automation.adapters.qgis_geoprocessing import (
     build_buffer_argv,
     build_clip_argv,
     build_intersection_argv,
+    build_reproject_argv,
     resolve_qgis_process,
     run_algorithm,
 )
 from arcgis_automation.workspace_paths import ensure_path_within_workspace
 
 _SUPPORTED_ACTIONS = frozenset({"buffer", "clip", "intersection"})
+
+# 地理座標（度）資料做公尺緩衝前要先投影到的公尺制 CRS。本專案資料為台灣 TWD97，
+# 預設 EPSG:3826（TWD97/TM2）；可用 change_spec["projected_crs"] 或環境變數
+# ARCGIS_BUFFER_PROJECTED_CRS 覆寫。
+DEFAULT_PROJECTED_CRS = "EPSG:3826"
+_PROJECTED_CRS_ENV_VAR = "ARCGIS_BUFFER_PROJECTED_CRS"
 
 # 各 action 的必填欄位（除 output_path 外），與 arcpy change_spec 對齊。
 _REQUIRED_INPUTS = {
@@ -112,10 +120,20 @@ class QgisAdapter:
         if action == "buffer":
             distance = canonicalize_distance(change_spec.get("distance", "100 Meters"))
             units = distance["value"] * (1000 if distance["unit"] == "Kilometers" else 1)
-            argv = build_buffer_argv(exe, inputs["input_layer"], output, units)
-            self._run_algo(argv)
-            return "buffer %s -> %s (distance=%s %s)" % (
-                inputs["input_layer"], output, distance["value"], distance["unit"])
+            src = inputs["input_layer"]
+            reprojected_to = None
+            if self._is_geographic(src):
+                # 地理座標：DISTANCE 會被當「度」，必須先投影到公尺制 CRS 再切。
+                reprojected_to = (change_spec.get("projected_crs")
+                                  or os.environ.get(_PROJECTED_CRS_ENV_VAR)
+                                  or DEFAULT_PROJECTED_CRS)
+                tmp = os.path.join(tempfile.mkdtemp(prefix="qgis-reproj-"), "reproj.shp")
+                self._run_algo(build_reproject_argv(exe, src, tmp, reprojected_to))
+                src = tmp
+            self._run_algo(build_buffer_argv(exe, src, output, units))
+            note = " (reprojected to %s)" % reprojected_to if reprojected_to else ""
+            return "buffer %s -> %s (distance=%s %s)%s" % (
+                inputs["input_layer"], output, distance["value"], distance["unit"], note)
         if action == "clip":
             argv = build_clip_argv(exe, inputs["input_features"], inputs["clip_features"], output)
             self._run_algo(argv)
@@ -127,6 +145,19 @@ class QgisAdapter:
         self._run_algo(argv)
         return "intersection %s & %s -> %s" % (
             inputs["input_features"], inputs["join_features"], output)
+
+    def _is_geographic(self, path: str) -> bool:
+        """輸入是否為地理座標系（度）。MVP 只讀 shapefile 的 .prj（ESRI WKT）：
+        GEOGCS 開頭＝地理、PROJCS 開頭＝投影。非 .shp 或讀不到視為投影（不額外投影）。"""
+        if os.path.splitext(path)[1].lower() != ".shp":
+            return False
+        prj = os.path.splitext(path)[0] + ".prj"
+        try:
+            with open(prj, "r", encoding="utf-8", errors="replace") as fh:
+                text = fh.read().strip().upper()
+        except OSError:
+            return False
+        return text.startswith("GEOGCS")
 
     def _list_layers(self, project_path: str) -> list[str]:
         """best-effort：從 .qgs（純 XML）取 <layername>；非 .qgs 或讀取失敗回 []。"""

@@ -61,6 +61,19 @@ def build_buffer_argv(
     ]
 
 
+def build_reproject_argv(exe: str, input_path: str, output_path: str, target_crs: str) -> List[str]:
+    """native:reprojectlayer 的 argv：把輸入投影到 target_crs（如 EPSG:3826）。
+
+    地理座標（度）資料要先投影到公尺制 CRS，native:buffer 的 DISTANCE 才是公尺。
+    """
+    return [
+        exe, "run", "native:reprojectlayer", "--",
+        "INPUT=%s" % input_path,
+        "TARGET_CRS=%s" % target_crs,
+        "OUTPUT=%s" % output_path,
+    ]
+
+
 def build_clip_argv(exe: str, input_path: str, overlay_path: str, output_path: str) -> List[str]:
     return [
         exe, "run", "native:clip", "--",

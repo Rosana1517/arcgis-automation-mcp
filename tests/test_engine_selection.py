@@ -114,3 +114,21 @@ def test_detect_qgis_finds_first_existing_install_dir():
 
 def test_detect_qgis_returns_none_when_nothing_matches():
     assert engine_selection.detect_qgis(globs=[r"C:\nope\QGIS *"], isdir=lambda p: False) is None
+
+
+def test_detect_qgis_env_root_overrides_globs():
+    """ARCGIS_QGIS_ROOT 指向非標準安裝根（如 D:\\安裝位置）時，最高優先直接採用。"""
+    got = engine_selection.detect_qgis(
+        globs=[r"C:\never\QGIS *"],
+        isdir=lambda p: p == "D:\\安裝位置",
+        env={"ARCGIS_QGIS_ROOT": "D:\\安裝位置"},
+    )
+    assert got == "D:\\安裝位置"
+
+
+def test_detect_qgis_env_root_not_a_dir_falls_through():
+    got = engine_selection.detect_qgis(
+        globs=[r"C:\nope\QGIS *"], isdir=lambda p: False,
+        env={"ARCGIS_QGIS_ROOT": "D:\\gone"},
+    )
+    assert got is None
