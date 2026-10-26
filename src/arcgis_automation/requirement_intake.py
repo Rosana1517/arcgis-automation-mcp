@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from arcgis_automation import engine_router
+from arcgis_automation.engine_selection import select_engine
 from arcgis_automation.jobs_store import JobsStore
 from arcgis_automation.llm_client import LLMClient
 from arcgis_automation.mcp_tools import MCPTools
@@ -19,7 +19,9 @@ class RequirementIntake:
         store: JobsStore,
         llm: LLMClient,
         mcp_tools: MCPTools,
-        detect_adapter: Callable[[], str] = engine_router.detect_adapter,
+        # 雙棲：依專案路徑選引擎（.qgs→qgis、.mxd→arcpy…）。可注入替身；無參呼叫
+        # 相容舊行為（退回自動偵測）。
+        detect_adapter: Callable[..., str] = select_engine,
     ) -> None:
         self._store = store
         self._llm = llm
@@ -39,8 +41,8 @@ class RequirementIntake:
         return spec
 
     def start_new_job(self, requirement_spec: dict[str, Any], target_project_path: str) -> str:
-        """自動偵測這台機器該用的 Adapter，不需要呼叫端手動指定（修正原規劃缺口）。"""
-        adapter_used = self._detect_adapter()
+        """依專案路徑選引擎（雙棲）：.qgs→qgis、.mxd→arcpy 家族，呼叫端不需手動指定。"""
+        adapter_used = self._detect_adapter(target_project_path)
         return self._store.create_job(target_project_path, adapter_used, requirement_spec)
 
     def translate_revision(self, job_id: str, instruction: str) -> dict[str, Any]:

@@ -10,7 +10,14 @@ from unittest import mock
 
 import pytest
 
-from arcgis_automation.jobs_store import ADAPTER_ARCPY_PRO, JobsStore
+from arcgis_automation.engine_router import DetectedEnvironment
+from arcgis_automation.engine_selection import select_engine
+from arcgis_automation.jobs_store import (
+    ADAPTER_ARCPY_LEGACY,
+    ADAPTER_ARCPY_PRO,
+    ADAPTER_QGIS,
+    JobsStore,
+)
 from arcgis_automation.mcp_tools import MCPTools
 from arcgis_automation.requirement_intake import RequirementIntake
 
@@ -82,6 +89,33 @@ def test_start_new_job_uses_detected_adapter_not_manual_input(intake):
     job = store.get_job(job_id)
     assert job is not None
     assert job["adapter_used"] == ADAPTER_ARCPY_PRO
+
+
+def _dual_selector():
+    """以注入替身的 select_engine：arcpy 偵測回 legacy、QGIS 視為已安裝。"""
+    return lambda project_path: select_engine(
+        project_path,
+        detect_environment=lambda: DetectedEnvironment(ADAPTER_ARCPY_LEGACY, "C:\\py.exe"),
+        detect_qgis_fn=lambda: "C:\\QGIS",
+    )
+
+
+def test_start_new_job_routes_qgis_project_to_qgis_engine(tmp_path):
+    store = JobsStore(tmp_path / "jobs.db")
+    mcp_tools = MCPTools(store=store, adapters={ADAPTER_QGIS: FakeAdapter()},
+                         preview_dir=tmp_path / "previews")
+    ri = RequirementIntake(store, FakeLLMClient(), mcp_tools, detect_adapter=_dual_selector())
+    job_id = ri.start_new_job({}, str(tmp_path / "proj.qgs"))
+    assert store.get_job(job_id)["adapter_used"] == ADAPTER_QGIS
+
+
+def test_start_new_job_routes_mxd_project_to_arcpy_engine(tmp_path):
+    store = JobsStore(tmp_path / "jobs.db")
+    mcp_tools = MCPTools(store=store, adapters={ADAPTER_ARCPY_LEGACY: FakeAdapter()},
+                         preview_dir=tmp_path / "previews")
+    ri = RequirementIntake(store, FakeLLMClient(), mcp_tools, detect_adapter=_dual_selector())
+    job_id = ri.start_new_job({}, str(tmp_path / "map.mxd"))
+    assert store.get_job(job_id)["adapter_used"] == ADAPTER_ARCPY_LEGACY
 
 
 def test_translate_revision_reads_state_then_asks_llm(intake):
