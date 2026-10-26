@@ -1,0 +1,113 @@
+"""QgisAdapter 單元測試（雙棲 Phase 2）：以 fake 後端驗證 dispatch、工作區邊界、
+距離契約、預覽/提交、read_state；不需安裝 QGIS。"""
+from __future__ import annotations
+
+import os
+from unittest import mock
+
+import pytest
+
+from arcgis_automation.adapters.qgis_adapter import QgisAdapter, UnsupportedActionError
+from arcgis_automation.adapters.qgis_geoprocessing import QgisBackendError
+from arcgis_automation.workspace_paths import WorkspaceBoundaryError
+
+
+def _adapter(recorder):
+    return QgisAdapter(
+        qgis_root=r"C:\QGIS",
+        resolve_exe=lambda *a, **k: r"C:\QGIS\bin\qgis_process.bat",
+        run_algo=lambda argv: recorder.append(argv) or {"success": True},
+    )
+
+
+def _ws(tmp_path):
+    return mock.patch.dict(os.environ, {"ARCGIS_WORKSPACE_ROOT": str(tmp_path)})
+
+
+def test_buffer_propose_runs_and_summarizes(tmp_path):
+    calls = []
+    spec = {
+        "action": "buffer",
+        "input_layer": str(tmp_path / "mrt.shp"),
+        "output_path": str(tmp_path / "mrt_300m.shp"),
+        "distance": "300 Meters",
+    }
+    with _ws(tmp_path):
+        out = _adapter(calls).propose_change(str(tmp_path / "p.qgs"), spec, str(tmp_path / "prev.png"))
+    assert out["success"] is True
+    assert "buffer" in out["diff_summary"] and "distance=300" in out["diff_summary"]
+    argv = calls[0]
+    assert "native:buffer" in argv and "DISTANCE=300" in argv
+
+
+def test_buffer_distance_kilometers_scaled_to_metres(tmp_path):
+    calls = []
+    spec = {"action": "buffer", "input_layer": str(tmp_path / "a.shp"),
+            "output_path": str(tmp_path / "o.shp"), "distance": "2 Kilometers"}
+    with _ws(tmp_path):
+        _adapter(calls).propose_change(str(tmp_path / "p.qgs"), spec, str(tmp_path / "x.png"))
+    assert "DISTANCE=2000" in calls[0]
+
+
+def test_clip_and_intersection_dispatch(tmp_path):
+    calls = []
+    with _ws(tmp_path):
+        a = _adapter(calls)
+        a.propose_change(str(tmp_path / "p.qgs"), {
+            "action": "clip", "input_features": str(tmp_path / "a.shp"),
+            "clip_features": str(tmp_path / "b.shp"), "output_path": str(tmp_path / "c.shp")},
+            str(tmp_path / "1.png"))
+        a.propose_change(str(tmp_path / "p.qgs"), {
+            "action": "intersection", "input_features": str(tmp_path / "a.shp"),
+            "join_features": str(tmp_path / "d.shp"), "output_path": str(tmp_path / "e.shp")},
+            str(tmp_path / "2.png"))
+    assert "native:clip" in calls[0]
+    assert "native:intersection" in calls[1]
+
+
+def test_unsupported_action_raises(tmp_path):
+    with _ws(tmp_path), pytest.raises(UnsupportedActionError):
+        _adapter([]).propose_change(str(tmp_path / "p.qgs"),
+                                    {"action": "dissolve", "output_path": str(tmp_path / "o.shp")},
+                                    str(tmp_path / "x.png"))
+
+
+def test_missing_required_field_raises(tmp_path):
+    with _ws(tmp_path), pytest.raises(ValueError):
+        _adapter([]).propose_change(str(tmp_path / "p.qgs"),
+                                    {"action": "buffer", "output_path": str(tmp_path / "o.shp")},
+                                    str(tmp_path / "x.png"))
+
+
+def test_output_outside_workspace_rejected(tmp_path):
+    spec = {"action": "buffer", "input_layer": str(tmp_path / "a.shp"),
+            "output_path": r"C:\somewhere\else\o.shp", "distance": "300 Meters"}
+    with _ws(tmp_path), pytest.raises(WorkspaceBoundaryError):
+        _adapter([]).propose_change(str(tmp_path / "p.qgs"), spec, str(tmp_path / "x.png"))
+
+
+def test_confirm_commit_refuses_overwrite(tmp_path):
+    out = tmp_path / "exists.shp"
+    out.write_text("x", encoding="utf-8")
+    spec = {"action": "buffer", "input_layer": str(tmp_path / "a.shp"),
+            "output_path": str(out), "distance": "300 Meters"}
+    with _ws(tmp_path), pytest.raises(QgisBackendError):
+        _adapter([]).confirm_commit(str(tmp_path / "p.qgs"), spec)
+
+
+def test_confirm_commit_writes_when_output_absent(tmp_path):
+    calls = []
+    spec = {"action": "buffer", "input_layer": str(tmp_path / "a.shp"),
+            "output_path": str(tmp_path / "new.shp"), "distance": "300 Meters"}
+    with _ws(tmp_path):
+        out = _adapter(calls).confirm_commit(str(tmp_path / "p.qgs"), spec)
+    assert out["success"] is True and len(calls) == 1
+
+
+def test_read_state_reports_supported_actions_and_layers(tmp_path):
+    qgs = tmp_path / "proj.qgs"
+    qgs.write_text("<qgis><layername>捷運</layername><layername>公園</layername></qgis>",
+                   encoding="utf-8")
+    state = _adapter([]).read_state(str(qgs))
+    assert state["supported_actions"] == ["buffer", "clip", "intersection"]
+    assert state["layers"] == ["捷運", "公園"]

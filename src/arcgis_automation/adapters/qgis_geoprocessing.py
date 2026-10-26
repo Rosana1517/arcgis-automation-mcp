@@ -1,0 +1,111 @@
+"""QGIS 地理處理後端（雙棲 Phase 2 MVP）：以 qgis_process 執行 buffer/clip/intersection。
+
+設計見 deliverables/gstack/dual-engine-qgis-arcgis-plan-2026-10-26.md §5。
+- argv 建構為純函式，可單元測試，不需安裝 QGIS。
+- run_algorithm 的 subprocess runner 可注入，測試以替身驗證行為。
+- 真機驗證（實際跑出成果檔）待 QGIS 乾淨重裝後補（本機 QGIS 安裝不完整）。
+
+為何用 qgis_process 而非 ogr2ogr：native:buffer / native:intersection 直接對應，
+ogr2ogr 需 SQLite dialect 的 ST_Buffer/ST_Intersection 較迂迴；clip 兩者皆可，
+為一致性統一走 qgis_process。
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+from typing import Callable, List, Optional
+
+from arcgis_automation.engine_selection import detect_qgis
+
+# qgis_process 在 standalone / OSGeo4W 安裝下的候選相對路徑。
+_QGIS_PROCESS_RELPATHS = (
+    os.path.join("bin", "qgis_process-qgis.bat"),
+    os.path.join("bin", "qgis_process.bat"),
+    os.path.join("bin", "qgis_process.exe"),
+)
+
+
+class QgisBackendError(Exception):
+    """QGIS 後端無法定位 qgis_process，或演算法執行失敗。"""
+
+
+def resolve_qgis_process(
+    qgis_root: Optional[str] = None,
+    isfile: Callable[[str], bool] = os.path.isfile,
+    detect_root: Callable[[], Optional[str]] = detect_qgis,
+) -> str:
+    """定位 qgis_process 可執行檔；找不到拋 QgisBackendError。root/isfile 可注入測試。"""
+    root = qgis_root or detect_root()
+    if not root:
+        raise QgisBackendError("未偵測到 QGIS 安裝，無法定位 qgis_process。")
+    for rel in _QGIS_PROCESS_RELPATHS:
+        candidate = os.path.join(root, rel)
+        if isfile(candidate):
+            return candidate
+    raise QgisBackendError("在 QGIS 安裝（%s）下找不到 qgis_process。" % root)
+
+
+def build_buffer_argv(
+    exe: str, input_path: str, output_path: str, distance_units: float,
+    segments: int = 5, dissolve: bool = False,
+) -> List[str]:
+    """native:buffer 的 argv。DISTANCE 以圖層座標單位計（投影為公尺者即公尺）。"""
+    return [
+        exe, "run", "native:buffer", "--",
+        "INPUT=%s" % input_path,
+        "DISTANCE=%s" % distance_units,
+        "SEGMENTS=%d" % segments,
+        "DISSOLVE=%s" % ("true" if dissolve else "false"),
+        "END_CAP_STYLE=0", "JOIN_STYLE=0", "MITER_LIMIT=2",
+        "OUTPUT=%s" % output_path,
+    ]
+
+
+def build_clip_argv(exe: str, input_path: str, overlay_path: str, output_path: str) -> List[str]:
+    return [
+        exe, "run", "native:clip", "--",
+        "INPUT=%s" % input_path,
+        "OVERLAY=%s" % overlay_path,
+        "OUTPUT=%s" % output_path,
+    ]
+
+
+def build_intersection_argv(exe: str, input_path: str, overlay_path: str, output_path: str) -> List[str]:
+    return [
+        exe, "run", "native:intersection", "--",
+        "INPUT=%s" % input_path,
+        "OVERLAY=%s" % overlay_path,
+        "OUTPUT=%s" % output_path,
+    ]
+
+
+def run_algorithm(
+    argv: List[str],
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    timeout_seconds: int = 300,
+) -> dict:
+    """執行 qgis_process argv，回傳結構化結果。runner 可注入（測試不需真的 QGIS）。
+
+    qgis_process 成功時 returncode=0；非 0 視為失敗並保留 stderr 供診斷。
+    stdin 用 DEVNULL：與 engine_router 探測同理，避免繼承 MCP 長連線 stdin 卡住。
+    """
+    try:
+        completed = runner(
+            argv,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout_seconds,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise QgisBackendError("qgis_process 執行失敗：%s" % exc)
+    if completed.returncode != 0:
+        raise QgisBackendError(
+            "qgis_process 回傳非零（%s）：%s"
+            % (completed.returncode, (completed.stderr or "").strip()[:500]))
+    return {
+        "success": True,
+        "returncode": completed.returncode,
+        "stdout": completed.stdout or "",
+        "stderr": completed.stderr or "",
+    }
