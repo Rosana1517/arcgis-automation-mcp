@@ -50,14 +50,35 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB 請求體上限
 store = WorkflowStore()
 _APP_DIR = Path(__file__).resolve().parent
 
-# ── Token 認證（可選）──────────────────────────────────────────────────────────
+# ── Token 認證 ────────────────────────────────────────────────────────────────
+# 2026-10-20（商業化 A5）：未設定 ARCGIS_API_TOKEN 時，原本是「直接放行」——
+# 等於誰都能打這支 API。現在改成 fail closed：
+#   1. 沒設 token → 只信任本機迴環（本機開發仍可用），非迴環來源一律 503；
+#   2. 有設 token → 缺／錯 header 一律 401；
+#   3. main() 額外把關：非迴環 host 卻沒設 token，直接拒絕啟動（不 listen）。
+# 為什麼迴環要放行：token 若存在，本機任何程式從環境變數就讀得到，對「本機
+# 惡意程式」這個威脅模型並沒有增加保護；token 真正守的是網路暴露面。
 _REQUIRED_TOKEN = os.environ.get("ARCGIS_API_TOKEN", "").strip()
+_LOOPBACK_ADDRS = {"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"}
+_NON_LOOPBACK_BIND_HINT = (
+    "拒絕啟動：監聽位址 {host} 不是本機迴環，卻未設定 ARCGIS_API_TOKEN。"
+    "請設定 ARCGIS_API_TOKEN，或只用 --host 127.0.0.1（預設）本機使用。"
+)
+
+
+def _is_loopback(addr: str | None) -> bool:
+    return (addr or "").strip().lower() in _LOOPBACK_ADDRS
 
 
 def _token_required(f):
     @functools.wraps(f)
     def wrapper(*args, **kwargs):
         if not _REQUIRED_TOKEN:
+            if not _is_loopback(request.remote_addr):
+                return jsonify({
+                    "ok": False,
+                    "error": "伺服器未設定 ARCGIS_API_TOKEN，非本機來源的請求已拒。",
+                }), 503
             return f(*args, **kwargs)
         token = request.headers.get("X-API-Token", "").strip()
         if token != _REQUIRED_TOKEN:
@@ -244,8 +265,15 @@ def main():
     parser.add_argument("--host", default="127.0.0.1", help="監聽位址（預設 127.0.0.1）")
     args = parser.parse_args()
 
+    # A5：非迴環監聽卻沒設 token → 拒絕啟動。與其 listen 之後再靠路由層擋，
+    # 不如在綁定之前就失敗，避免「忘了設 token 卻已對外開洞」這個窗口。
+    if not _is_loopback(args.host) and not _REQUIRED_TOKEN:
+        raise SystemExit(_NON_LOOPBACK_BIND_HINT.format(host=args.host))
+
     print(f"ArcGIS 工作流編輯器 → http://{args.host}:{args.port}")
     print(f"工作流儲存目錄：{store._base_dir}")
+    if not _REQUIRED_TOKEN:
+        print("警告：未設定 ARCGIS_API_TOKEN，目前已限制僅接受本機迴環請求。")
     print("按 Ctrl+C 停止")
     app.run(host=args.host, port=args.port, debug=False)
 

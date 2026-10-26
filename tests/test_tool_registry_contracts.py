@@ -17,7 +17,7 @@ def ready_arcmap() -> CapabilityProfile:
 
 def test_registry_exposes_first_wave_tools() -> None:
     names = {tool.name for tool in ToolRegistry().list_tools()}
-    assert names == {"add_layer", "buffer", "clip", "intersection", "export_layout"}
+    assert names == {"add_layer", "buffer", "clip", "intersection", "export_layout", "kml_export"}
 
 
 def test_tool_request_requires_declared_arguments() -> None:
@@ -25,6 +25,13 @@ def test_tool_request_requires_declared_arguments() -> None:
     errors = ToolRegistry().validate_tool_call(request, ready_arcmap())
     assert "missing required argument: output_path" in errors
     assert "missing required argument: distance" in errors
+
+
+def test_kml_export_requires_project_layer_output() -> None:
+    request = ToolRequest("kml_export", {"layer": "roads"}, "req-kml")
+    errors = ToolRegistry().validate_tool_call(request, ready_arcmap())
+    assert "missing required argument: project_path" in errors
+    assert "missing required argument: output_path" in errors
 
 
 def test_unknown_tool_is_rejected() -> None:

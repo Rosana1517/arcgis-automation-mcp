@@ -247,3 +247,49 @@ def test_cancel_run_unknown_run_is_not_active(tmp_path):
     runtime = ExecutionRuntime(FakeWorker(), ExecutionSupervisor(
         RunStoreRepository(tmp_path / "runs.db")))
     assert runtime.cancel_run(str(uuid4())) == "not_active"
+
+
+class _NoTerminalWorker:
+    """事件流中途結束卻沒有 FINISHED：取消落在 GP flush 窗口或 worker 半路死亡。
+
+    真機上這會讓 run 永久停在 running，GUI 永遠顯示「取消中」（殭屍 run）。
+    """
+
+    def request(self, run_id, payload):
+        return {"run_id": run_id, **payload}
+
+    def run(self, request):
+        yield _event("STARTED", request["run_id"], 2)
+        yield _event("PROGRESS", request["run_id"], 3, {"completed": 0, "total": 1})
+
+
+def _accepted(store, run_id):
+    """先落一筆 RunAccepted（worker 的 sequence 從 2 起算）。"""
+    from arcgis_automation.application_contracts import ApplicationEvent
+    store.append_event(ApplicationEvent(
+        str(uuid4()), run_id, "RunAccepted", "2026-01-01T00:00:00Z", {}, 1, run_id))
+
+
+def test_execute_reconciles_missing_terminal_event(tmp_path):
+    """事件流結束仍無終態 → 補寫 RunFinished{failed, reconciled}，不留殭屍 run。"""
+    store = RunStoreRepository(tmp_path / "runs.db")
+    run_id = store.create_run(str(uuid4()), "plan", "arcmap")
+    _accepted(store, run_id)
+    plan = ExecutionPlan(run_id, "buffer", "1.0", {}, "arcmap", "plan")
+    ExecutionRuntime(_NoTerminalWorker(), ExecutionSupervisor(store)).execute(plan)
+    replay = store.replay_events(run_id)
+    assert replay[-1]["event_type"] == "RunFinished"
+    assert replay[-1]["payload"] == {"status": "failed", "reconciled": True}
+    assert store.get_run(run_id)["status"] == "failed"
+
+
+def test_execute_keeps_worker_terminal_event_untouched(tmp_path):
+    """worker 自己發了終態 → 補寫不得覆蓋（不重複寫 RunFinished）。"""
+    store = RunStoreRepository(tmp_path / "runs.db")
+    run_id = store.create_run(str(uuid4()), "plan", "arcmap")
+    _accepted(store, run_id)
+    plan = ExecutionPlan(run_id, "buffer", "1.0", {}, "arcmap", "plan")
+    ExecutionRuntime(FakeWorker(), ExecutionSupervisor(store)).execute(plan)
+    finished = [e for e in store.replay_events(run_id) if e["event_type"] == "RunFinished"]
+    assert len(finished) == 1
+    assert finished[0]["payload"] == {"status": "succeeded"}

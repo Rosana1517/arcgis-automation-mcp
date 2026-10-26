@@ -37,14 +37,18 @@ class ExecutionRuntime:
     def __init__(self, worker: ArcGISWorkerProcess, supervisor: ExecutionSupervisor) -> None:
         self._worker, self._supervisor = worker, supervisor
         self._registry = ActiveRunRegistry()
+        # 已送出取消請求的 run（供事件流結束後判定補寫 cancelled 或 failed）
+        self._cancel_requested: set[str] = set()
 
     @property
     def registry(self) -> ActiveRunRegistry:
         return self._registry
 
     def execute(self, plan: ExecutionPlan) -> int:
+        # start_sequence=1：accept() 不再預寫 RunAccepted，worker 的 ACCEPTED 就是
+        # 該 run 的第一個事件（QA S8：避免兩條同名 RunAccepted）。
         request = self._worker.request(plan.run_id, {
-            "tool_id": plan.tool_id, "arguments": plan.arguments, "start_sequence": 2,
+            "tool_id": plan.tool_id, "arguments": plan.arguments, "start_sequence": 1,
         })
         self._registry.register(plan.run_id, self._worker, plan.arguments.get("output_path"))
         try:
@@ -55,6 +59,15 @@ class ExecutionRuntime:
             return count
         finally:
             self._registry.unregister(plan.run_id)
+            # 事件流已結束卻無終態（取消落在 GP flush 窗口、worker 半路死亡）→
+            # 補寫 RunFinished，否則 run 永久停在 running（GUI 永遠「取消中」）。
+            try:
+                self._supervisor.ensure_terminal(
+                    plan.run_id, cancelled=plan.run_id in self._cancel_requested)
+            except Exception:  # 補寫是盡力而為，不得掩蓋 worker 的原始例外
+                pass
+            finally:
+                self._cancel_requested.discard(plan.run_id)
 
     def cancel_run(self, run_id: str, grace_seconds: int = 30) -> str:
         """SPEC §17/§30 取消階梯：合作 → graceful cleanup → wait timeout → forced kill。
@@ -83,6 +96,7 @@ class ExecutionRuntime:
             handle.send_cancel(run_id, sequence)
         except WorkerProcessError:
             return "already_finished"
+        self._cancel_requested.add(run_id)
         if handle.wait_finished(grace_seconds) or handle.finished:
             if handle.finished_status in ("succeeded", "failed"):
                 return "already_finished"

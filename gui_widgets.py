@@ -264,7 +264,7 @@ def browse_data_source(data_sources: list, parent_window=None) -> None:
     paths = filedialog.askopenfilenames(
         parent=parent_window, title="選擇資料來源檔案",
         filetypes=[("Shapefile", "*.shp"),
-                   ("Geodatabase", "*.gdb *.mdb *.accdb"),
+                   ("Geodatabase", "*.gdb *.mdb"),
                    ("KML / KMZ", "*.kml *.kmz"),
                    ("Excel 檔案", "*.xlsx *.xls"),
                    ("CSV 檔案", "*.csv"),

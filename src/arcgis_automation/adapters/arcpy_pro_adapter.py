@@ -1,11 +1,9 @@
-"""ArcGIS Pro Adapter，實作 GISAdapter Protocol。
-
-spec: arcgis-automation-v1-spec.md Child Issue #4。
-
-⚠️ 已知限制：本檔案的邏輯只能用注入的假 arcpy module 做 Unit 測試（本機沒有 ArcGIS Pro
-授權可跑）。真正對著 arcpy.mp 的 Integration 測試要等有授權的機器才能跑，之前沒驗證過
-的地方是 propose_change 匯出預覽時,對記憶體中的 CIM 物件做的暫時性修改會不會被
-ArcGIS Pro 的其他背景行為（如自動儲存）意外持久化——這點要在真實環境驗證。
+"""ArcGIS Pro Adapter，實作 GISAdapter Protocol。spec: arcgis-automation-v1-spec.md Child Issue #4。
+⚠️ 已知限制：只能用注入的假 arcpy module 做 Unit 測試（本機無 ArcGIS Pro 授權），真正對著
+arcpy.mp 的 Integration 測試要等有授權的機器；之前沒驗證過的地方是 propose_change 匯出預覽
+時對記憶體中 CIM 物件的暫時性修改會不會被 ArcGIS Pro 的背景行為（如自動儲存）意外持久化。
+另：confirm_commit 保存前設 relativePaths=False（saveACopy 到暫存目錄會污染數據來源路徑，
+Legacy/MCP 兩路已真機實證，見 cadastral-10km-demo-2026-10-23.md §4.2）。
 """
 from __future__ import annotations
 
@@ -137,6 +135,7 @@ class ArcPyProAdapter:
         self._apply_change(project, change_spec)
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_path = str(Path(tmp_dir) / "commit.aprx")
+            project.relativePaths = False
             project.saveACopy(tmp_path)
             os.replace(tmp_path, project_path)
         return {"success": True, "unsupported_options": []}

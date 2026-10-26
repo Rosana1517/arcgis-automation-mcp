@@ -255,3 +255,7 @@ class TestSavePathTraversal:
                            data=json.dumps({"workflow": wf}),
                            content_type="application/json")
         assert resp.status_code == 400
+
+
+# ── A5 的 Token fail-closed 測試已拆到 test_workflow_server_token.py ─────────
+# （同一份 class 放兩個檔案會重複蒐集；原檔加上它超過 300 行上限）

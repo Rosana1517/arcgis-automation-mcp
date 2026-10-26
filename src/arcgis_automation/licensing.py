@@ -22,20 +22,19 @@ HKLM\\SOFTWARE\\Microsoft\\Cryptography\\MachineGuid。這個值在系統安裝�
   1. 開發者準備一個「授權金鑰檔案」（例如 license-secret.key），內容只有一行：
      一串隨機 bytes 的十六進位字串（至少 64 個十六進位字元）。
      這個檔案不進版控，不隨程式一起發行。
-  2. 開發者在自己機器上設定環境變數 ARCgis_LICENSE_SECRET_PATH 指向該檔案，
+  2. 開發者在自己機器上設定環境變數 ARCGIS_LICENSE_SECRET_PATH 指向該檔案，
      然後跑 issuer 工具（见 src/arcgis_automation/tools/generate_license.py）產出授權碼。
   3. 程式運行時，licensing.py 依序嘗試以下來源讀取 secret：
-     a. ARCgis_LICENSE_SECRET_PATH 環境變數指向的檔案路徑
+     a. ARCGIS_LICENSE_SECRET_PATH 環境變數指向的檔案路徑
      b. 同目錄下的 license-secret.key 檔案
-     c. 若都沒有，且 ARCGIS_TEST_MODE=1（測試/開發情境），才回退到內建的預設
-        測試金鑰；正式模式（ARCGIS_TEST_MODE 未設或不是 "1"）下前兩個來源都
-        找不到就直接拋出 SecretUnavailableError 拒絕算出授權碼，不悄悄用一個
-        寫在原始碼裡、任何看過原始碼的人都知道的固定值蓋過去——那樣等於讓
-        HMAC 金鑰形同公開，授權機制形同虛設。2026-09-20 code review 抓到：
-        這個模組原本不分測試/正式模式，只要忘記部署 license-secret.key 就會
-        靜默退化成公開金鑰，跟本專案其他地方「缺配置就直接拒絕啟動」的哲學
-        （LLMConfigMissingError、BridgeTimeoutConfigError）不一致，已收斂成
-        同一套規則。
+     兩者都找不到就拋出 SecretUnavailableError 拒絕算出授權碼，不悄悄用一個
+     寫在原始碼裡、任何看過原始碼的人都知道的固定值蓋過去——那樣等於讓
+     HMAC 金鑰形同公開，授權機制形同虛設。2026-09-20 code review 抓到：
+     這個模組原本不分測試/正式模式，只要忘記部署 license-secret.key 就會
+     靜默退化成公開金鑰，跟本專案其他地方「缺配置就直接拒絕啟動」的哲學
+     （LLMConfigMissingError、BridgeTimeoutConfigError）不一致，已收斂成
+     同一套規則；2026-10-20（商業化 A3）更把「ARCGIS_TEST_MODE=1 即可退回
+     內建 _DEFAULT_SECRET_HEX」這條測試捷徑一併刪除，詳見本檔末尾 A3 註記。
   4. 把算出來的授權碼（64 個十六進位字元）交付給客戶存成 license.key。
 
 用 HMAC 而非「直接對 machine_id 取 sha256」的理由：純 hash 沒有金鑰，任何人只要
@@ -48,28 +47,28 @@ HKLM\\SOFTWARE\\Microsoft\\Cryptography\\MachineGuid。這個值在系統安裝�
 因為金鑰檔案與程式是分開管理的，權限控管更彈性。
 若要更高安全性，必須升級到線上授權伺服器方案（PRD 已明確排除，留待未來）。
 
-2026-09-20：get_secret() 找不到 license-secret.key／環境變數時，正式模式下
-會直接拋出 SecretUnavailableError 拒絕啟動，不再靜默退回內建的
-_DEFAULT_SECRET_HEX——後者是寫在公開原始碼裡的固定值，先前忘記部署
-license-secret.key 就會讓授權驗證形同虛設而完全沒有察覺。_DEFAULT_SECRET_HEX
-現在只在 ARCGIS_TEST_MODE=1 時才會被使用，僅供本機測試/開發用。
+2026-10-20（商業化 A3）：徹底移除「ARCGIS_TEST_MODE=1 時退回內建
+_DEFAULT_SECRET_HEX」這條 fallback。那個值是公開原始碼裡的固定值，只要有任何
+環境走到它，照著作 HMAC 就能自行核發任意機器的合法授權碼，授權驗證等於沒做。
+現在無論哪種模式，找不到 secret 來源就是 SecretUnavailableError——寧可拒啟。
+副作用：測試不再靠這把公開金鑰（tests/test_licensing.py 改為每案自備臨時
+secret），開發機則需要在模組同目錄放一把真正的 license-secret.key。
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
 import os
+import sys
 import winreg
 from pathlib import Path
 
 _MACHINE_GUID_REG_PATH = r"SOFTWARE\Microsoft\Cryptography"
 _MACHINE_GUID_VALUE_NAME = "MachineGuid"
 
-_DEFAULT_SECRET_HEX = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2"
-
 DEFAULT_LICENSE_FILE_NAME = "license.key"
 _DEFAULT_SECRET_FILE_NAME = "license-secret.key"
-_ENV_SECRET_PATH = "ARCgis_LICENSE_SECRET_PATH"
+_ENV_SECRET_PATH = "ARCGIS_LICENSE_SECRET_PATH"
 
 
 class MachineIdUnavailableError(Exception):
@@ -95,13 +94,37 @@ def _read_secret_from_path(path: Path) -> bytes | None:
         return None
 
 
-def get_secret() -> bytes:
-    """讀取授權金鑰（secret）：優先從環境變數，其次同目錄下的 secret 檔案。
+def _secret_file_candidates() -> list[Path]:
+    """secret 檔案的候選路徑（環境變數由呼叫端優先處理），依序嘗試。
 
-    兩者都找不到時：ARCGIS_TEST_MODE=1（測試/開發情境）才回退到內建的預設
-    測試金鑰；正式模式下直接拋出 SecretUnavailableError——這個金鑰寫在公開
-    的原始碼裡，正式環境若真的用到它，授權驗證就形同虛設，寧可拒絕啟動也
-    不要靜默蓋過去。
+    2026-10-20（商業化 B1）新增 exe 同目錄這一支：PyInstaller 打包後
+    `Path(__file__).parent` 指向執行期的 `_MEIPASS` 暫存解壓目錄，不是使用者
+    看到的 exe 旁邊。`.env`／`license.key` 都透過 `executable_dir()`
+    （= `Path(sys.executable).parent`）查找，secret 卻只认 `_MEIPASS`，
+    而 `--add-data` 又刻意不把金鑰打進 exe——兩邊一夾，A3 移除內建金鑰後
+    客戶機上的 exe 將完全找不到 secret、授權驗證一律拒啟，EXE 等於無法交付。
+    這裡補上「exe 同目錄」，讓 secret 與 .env／license.key 遵循同一套部署規則。
+    """
+    candidates = [Path(__file__).resolve().parent / _DEFAULT_SECRET_FILE_NAME]
+    if getattr(sys, "frozen", False):
+        candidates.append(
+            Path(sys.executable).resolve().parent / _DEFAULT_SECRET_FILE_NAME
+        )
+    return candidates
+
+
+def get_secret() -> bytes:
+    """讀取授權金鑰（secret）：先看環境變數，其次 secret 檔案候選路徑。
+
+    全部找不到就拋出 SecretUnavailableError，**沒有任何 fallback**：
+    2026-10-20（商業化 A3）移除了「ARCGIS_TEST_MODE=1 時退回內建公開金鑰」
+    這條分支。那個值寫在公開原始碼裡，任何正式環境只要走到它，用心的人就能
+    照著算出一堆合法授權碼，授權驗證等於沒做——寧可拒絕啟動也不要蓋過去。
+
+    注意這把 secret 是**對稱**金鑰：客戶機驗證授權時也需要它，所以它本來就
+    會出現在交付包裡（exe 同目錄或經其他管道交付，不進 exe 本體）。它的作用是
+    讓「搬到沒這把金鑰的機器上無法自行簽發」，不是端對端保密。真正不能發生的
+    是它變成公開常識。
     """
     env_path = os.environ.get(_ENV_SECRET_PATH, "").strip()
     if env_path:
@@ -109,18 +132,16 @@ def get_secret() -> bytes:
         if secret is not None:
             return secret
 
-    caller_dir = Path(__file__).resolve().parent
-    secret_file = caller_dir / _DEFAULT_SECRET_FILE_NAME
-    secret = _read_secret_from_path(secret_file)
-    if secret is not None:
-        return secret
-
-    if os.environ.get("ARCGIS_TEST_MODE", "").strip() == "1":
-        return bytes.fromhex(_DEFAULT_SECRET_HEX)
+    for candidate in _secret_file_candidates():
+        secret = _read_secret_from_path(candidate)
+        if secret is not None:
+            return secret
 
     raise SecretUnavailableError(
         f"找不到授權金鑰來源：請設定 {_ENV_SECRET_PATH} 環境變數指向金鑰檔案，"
-        f"或在本模組同目錄下放置 {_DEFAULT_SECRET_FILE_NAME}。"
+        f"或在本模組同目錄下放置 {_DEFAULT_SECRET_FILE_NAME}"
+        f"（exe 版則放在 exe 同目錄）。"
+        f"（本模組不再提供任何內建預設金鑰。）"
     )
 
 

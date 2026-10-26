@@ -114,9 +114,24 @@ class ArcMapLegacyAdapter(object):
         _ensure_change_spec_paths(change_spec)  # KF-023：宣告期的輸出路徑先過邊界
         mxd = self._arcpy.mapping.MapDocument(project_path)
         apply_spec = change_spec
-        if change_spec.get("_preview_mode") and change_spec.get("_preview_output_path"):
+        if change_spec.get("_preview_mode"):
+            # 隔離鐵律：預覽模式一律不得寫正式 output_path。若呼叫端只帶
+            # _preview_mode 而缺 _preview_output_path（繞過 MCPTools 的直接
+            # 呼叫），派生一個隔離的 preview 輸出路徑，避免 preview 直寫正式
+            # 路徑（2026-10-26 修 kml_export 隔離缺口，case4）。
             apply_spec = dict(change_spec)
-            apply_spec["output_path"] = change_spec["_preview_output_path"]
+            preview_target = change_spec.get("_preview_output_path")
+            if not preview_target:
+                formal_out = change_spec.get("output_path") or ""
+                ext = os.path.splitext(formal_out)[1] or ".out"
+                if preview_path:
+                    pdir = os.path.dirname(preview_path) or tempfile.gettempdir()
+                    stem = os.path.splitext(os.path.basename(preview_path))[0]
+                else:
+                    pdir = tempfile.gettempdir()
+                    stem = "preview"
+                preview_target = os.path.join(pdir, stem + "_preview" + ext)
+            apply_spec["output_path"] = preview_target
         if change_spec.get("action") == "export_layout":
             if not preview_path:
                 raise ValueError("export_layout preview requires an isolated preview_path")
@@ -161,6 +176,7 @@ class ArcMapLegacyAdapter(object):
         cleanup_backup = True
         try:
             tmp_path = os.path.join(tmp_dir, "commit.mxd")
+            mxd.relativePaths = False  # 2026-10-23 真機實證：saveACopy 到暫存目錄會污染 dataSource，見 demo 報告 §4.2
             mxd.saveACopy(tmp_path)
             del mxd
             if os.path.exists(project_path):
@@ -219,41 +235,18 @@ class ArcMapLegacyAdapter(object):
             self._arcpy.mapping.AddLayer(df, new_layer)
             return {"summary": "added layer from %s" % data_path, "unsupported_options": []}
 
-        if action == "add_xy_table":
-            return _data_sources.add_xy_table(self._arcpy, df, change_spec)
-
-        if action == "buffer":
-            return _apply_buffer(self, df, change_spec)
-
-        if action == "clip":
-            return _apply_clip(self, df, change_spec)
-
-        if action == "intersection":
-            return _apply_intersection(self, df, change_spec)
-
-        if action == "polygon_to_point":
-            return _apply_polygon_to_point(self, df, change_spec)
-
-        if action == "kml_export":
-            return _apply_kml_export(self, df, change_spec)
-
-        if action == "create_feature_class":
-            return _apply_create_feature_class(self, df, change_spec)
-
-        if action == "start_editing":
-            return _apply_start_editing(self, df, change_spec)
-
-        if action == "add_feature":
-            return _apply_add_feature(self, df, change_spec)
-
-        if action == "add_field":
-            return _apply_add_field(self, df, change_spec)
-
-        if action == "calculate_field":
-            return _apply_calculate_field(self, df, change_spec)
-
-        if action == "export_to_excel":
-            return _apply_export_to_excel(self, df, change_spec)
+        if action == "add_xy_table": return _data_sources.add_xy_table(self._arcpy, df, change_spec)
+        if action == "buffer": return _apply_buffer(self, df, change_spec)
+        if action == "clip": return _apply_clip(self, df, change_spec)
+        if action == "intersection": return _apply_intersection(self, df, change_spec)
+        if action == "polygon_to_point": return _apply_polygon_to_point(self, df, change_spec)
+        if action == "kml_export": return _apply_kml_export(self, df, change_spec)
+        if action == "create_feature_class": return _apply_create_feature_class(self, df, change_spec)
+        if action == "start_editing": return _apply_start_editing(self, df, change_spec)
+        if action == "add_feature": return _apply_add_feature(self, df, change_spec)
+        if action == "add_field": return _apply_add_field(self, df, change_spec)
+        if action == "calculate_field": return _apply_calculate_field(self, df, change_spec)
+        if action == "export_to_excel": return _apply_export_to_excel(self, df, change_spec)
 
         if action == "add_legend":
             return {"summary": "", "unsupported_options": ["arcpy_mapping_no_add_legend"]}

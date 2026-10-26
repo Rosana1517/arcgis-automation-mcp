@@ -38,7 +38,11 @@ _MAX_PENDING_PREVIEWS = 32
 
 
 class BufferOrchestrator:
-    """純組裝、不做邏輯：把契約層零件接成 preview／execute／cancel 三個入口。"""
+    """純組裝、不做邏輯：把契約層零件接成 preview／execute／cancel 三個入口。
+
+    tool_id 標明本編排器服務的工具（預設 "buffer" 維持垂直切片相容）；
+    registry 仍是唯一合約權威——未註冊的 tool_id 在 preview 即被拒。
+    """
 
     def __init__(
         self,
@@ -47,12 +51,14 @@ class BufferOrchestrator:
         service: ToolExecutionService,
         runtime: ExecutionRuntime,
         run_store: RunStoreRepository,
+        tool_id: str = "buffer",
     ) -> None:
         self._registry = registry
         self._profile = profile
         self._service = service
         self._runtime = runtime
         self._run_store = run_store
+        self._tool_id = tool_id
         self._pending: dict[str, ApplicationCommand] = {}
 
     def preview(self, arguments: dict) -> dict:
@@ -61,7 +67,7 @@ class BufferOrchestrator:
         不建 run、不寫事件。registry 或 service 任一回報錯誤 → ToolValidationError
         （沿用 application_service 的錯誤語言）。
         """
-        request = ToolRequest("buffer", arguments, str(uuid4()), execution_mode="preview")
+        request = ToolRequest(self._tool_id, arguments, str(uuid4()), execution_mode="preview")
         errors = self._registry.validate_tool_call(request, self._profile)
         if errors:
             raise ToolValidationError("; ".join(errors))
@@ -80,6 +86,16 @@ class BufferOrchestrator:
         閘門失敗（digest 不符／approved_by 空）讓 ExecutionValidationError
         自然拋出。
         """
+        submitted = self.submit(arguments, approved_by, preview_digest)
+        return self.run_plan(submitted["plan"])
+
+    def submit(self, arguments: dict, approved_by: str, preview_digest: str) -> dict:
+        """preview 後的 accept：同步建立 durable run（狀態 accepted）並回傳 plan。
+
+        與 execute() 的差別只在「不立刻跑 runtime」——讓呼叫端可以先建 run、
+        再排隊執行，使 run 在排隊期間即可被 RunState 查到（GUI 佇列可見性，
+        QA S1）。回傳 {"run_id", "plan"}；plan 交給 run_plan() 執行。
+        """
         command = self._pending.get(preview_digest)
         if command is None:
             raise ExecutionValidationError("preview_digest does not match any pending preview")
@@ -88,6 +104,10 @@ class BufferOrchestrator:
         payload = {**command.payload, "approved_by": approved_by, "preview_digest": preview_digest}
         plan = self._service.accept(replace(command, payload=payload))
         self._pending.pop(preview_digest, None)
+        return {"run_id": plan.run_id, "plan": plan}
+
+    def run_plan(self, plan) -> dict:
+        """執行已 accept 的 plan（阻塞到 worker 收尾）；回傳終態摘要。"""
         event_count = self._runtime.execute(plan)
         run = self._run_store.get_run(plan.run_id)
         status = run["status"] if run else "unknown"
@@ -101,7 +121,7 @@ class BufferOrchestrator:
         return ApplicationCommand(
             str(uuid4()), "ExecuteToolCommand", utc_now(), ORCHESTRATOR_ACTOR,
             BUFFER_SLICE_PROJECT_ID,
-            {"tool_id": "buffer", "arguments": arguments, "runtime_id": self._profile.backend},
+            {"tool_id": self._tool_id, "arguments": arguments, "runtime_id": self._profile.backend},
         )
 
     def _remember(self, command: ApplicationCommand, digest: str) -> None:

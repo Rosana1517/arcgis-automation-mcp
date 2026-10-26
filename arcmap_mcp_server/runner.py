@@ -222,7 +222,7 @@ def _build_arcmap_subprocess_env(workspace: str | None = None) -> dict[str, str]
         "LLM_API_KEY", "LLM_BASE_URL", "OPENAI_BASE_URL",
     }
     # KF-023/M-1b：專案自己的授權 secret 路徑（licensing.py 的
-    # ARCgis_LICENSE_SECRET_PATH 等）不在上方逐條名單裡，改以樣式攔截——
+    # ARCGIS_LICENSE_SECRET_PATH 等）不在上方逐條名單裡，改以樣式攔截——
     # 任何含 SECRET / TOKEN / LICENSE 的金鑰類變數一律不傳給 ArcMap
     # 子進程，避免逐條名單再次漏掉未來新增的變數。
     drop_fragments = ("SECRET", "TOKEN", "LICENSE")

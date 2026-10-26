@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from unittest import mock
 
+from arcgis_automation import licensing
 from arcgis_automation.adapters.arcpy_adapter_utils import MissingSeedProjectError
 from arcgis_automation.jobs_store import ADAPTER_ARCPY_LEGACY, JobsStore
 from arcgis_automation.licensing import LicenseInvalidError
@@ -19,13 +20,21 @@ from real_flow_core import FlowOutcome, run_flow
 
 
 def test_run_flow_fails_when_license_secret_unavailable_in_production_mode(tmp_path, monkeypatch):
-    """2026-09-20 抓到：licensing.get_secret() 正式模式下找不到 secret 來源
-    要拒絕啟動（不能悄悄退回公開的預設測試金鑰）。這裡驗證 run_flow 真的
-    接住這個例外、回傳 FAILED 且不會往下跑到環境偵測那一步，而不是只在
-    licensing 模組自己的單元測試裡驗證過、run_flow 這條整合路徑卻沒人測過。
+    """2026-09-20 抓到：licensing.get_secret() 找不到 secret 來源要拒絕啟動
+    （不能悄悄退回公開的預設測試金鑰）。這裡驗證 run_flow 真的接住這個例外、
+    回傳 FAILED 且不會往下跑到環境偵測那一步，而不是只在 licensing 模組自己
+    的單元測試裡驗證過、run_flow 這條整合路徑卻沒人測過。
+
+    2026-10-20（A3）後這支測試的前提被現實破壞过一次：dev 機為了 continuity
+    在 src/arcgis_automation/ 放了一把真的 license-secret.key，get_secret()
+    於是成功、流程改為死在 HMAC 比對（「此授權碼與本機不符」），不再是
+    「任何地方都找不到 secret」。這裡把模組目錄那一支的預設檔名改到不存在的
+    名字，重現「部署完全沒放金鑰」的現場；環境變數那一支也一併刪除。
     """
     monkeypatch.setenv("ARCGIS_TEST_MODE", "0")  # 明確模擬正式模式
-    monkeypatch.delenv("ARCgis_LICENSE_SECRET_PATH", raising=False)
+    monkeypatch.delenv("ARCGIS_LICENSE_SECRET_PATH", raising=False)
+    monkeypatch.setattr(licensing, "_DEFAULT_SECRET_FILE_NAME",
+                        "license-secret.key.absent-for-this-test")
 
     logs: list[str] = []
     with mock.patch("real_flow_core.read_license_key", return_value="any-key-string"):

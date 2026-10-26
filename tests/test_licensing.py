@@ -4,9 +4,10 @@
 不對應就在跑任何 ArcGIS 操作之前明確拒絕（見 PRD.md 第 7 節錯誤狀態）。
 
 secret 來源優先順序（由 get_secret() 實作）：
-  1. ARCgis_LICENSE_SECRET_PATH 環境變數指向的檔案路徑
+  1. ARCGIS_LICENSE_SECRET_PATH 環境變數指向的檔案路徑
   2. 同目錄下的 license-secret.key 檔案
-  3. 回退到預設的測試金鑰（僅供開發/測試用）
+  3. 都沒有就拋出 SecretUnavailableError——2026-10-20（A3）之後不再有任何
+     內建預設金鑰可回退，也沒有 ARCGIS_TEST_MODE 捷徑
 """
 from __future__ import annotations
 
@@ -29,12 +30,19 @@ from arcgis_automation.licensing import (
 
 
 @pytest.fixture(autouse=True)
-def _test_mode_env(monkeypatch):
-    """本檔案大多數測試呼叫 generate_license_key()/get_secret() 不明確帶
-    secret，依賴 get_secret() 的 fallback 分支——2026-09-20 起這條分支只在
-    ARCGIS_TEST_MODE=1 時可用（正式模式拒絕 fallback，見 licensing.py），
-    這裡整個模組層級開 test mode，語意上完全吻合「這是測試環境」。"""
-    monkeypatch.setenv("ARCGIS_TEST_MODE", "1")
+def _isolated_secret(tmp_path, monkeypatch):
+    """每個案例都發一把臨時 secret（寫進 tmp_path 並用環境變數指向它）。
+
+    2026-10-20 A3 之前，本檔靠 `ARCGIS_TEST_MODE=1` 讓 get_secret() 退回
+    內建的公開預設金鑰；那個值寫在原始碼裡，任何環境走到它都等於授權可被自
+    行偽造，因此整條 fallback 已移除。改成自備 secret 還有兩個好處：
+    測試不再依賴開發者機器上剛好有 license-secret.key，也不會因此學會依賴
+    一把「大家都知道」的金鑰。
+    """
+    secret_file = tmp_path / "test-secret.key"
+    secret_file.write_text("ab" * 32, encoding="utf-8")  # 32 bytes
+    monkeypatch.setenv("ARCGIS_LICENSE_SECRET_PATH", str(secret_file))
+    monkeypatch.delenv("ARCGIS_TEST_MODE", raising=False)
 
 
 # ── 基本授權驗證 ──────────────────────────────────────────────────────
@@ -135,39 +143,42 @@ def test_generate_license_key_with_explicit_secret(tmp_path):
 
 # ── secret 來源 ───────────────────────────────────────────────────────
 
-def test_get_secret_falls_back_to_default_hex_in_test_mode(tmp_path, monkeypatch):
-    """測試模式（ARCGIS_TEST_MODE=1，由 autouse fixture 設定）下，沒有外部
-    secret 檔案、沒有環境變數時，回退到預設測試金鑰。"""
-    monkeypatch.delenv("ARCgis_LICENSE_SECRET_PATH", raising=False)
-    # 不建立 license-secret.key，讓 get_secret() 走預設分支
-    with mock.patch.object(Path, "__truediv__", return_value=tmp_path / "nowhere.key"):
-        secret = get_secret()
-    assert isinstance(secret, bytes)
-    assert len(secret) == 32  # 預設 hex 是 64 個字元 → 32 bytes
+def test_get_secret_has_no_built_in_default_fallback(monkeypatch, tmp_path):
+    """A3 驗收：任何模式下都不得退回「寫在原始碼裡的公開預設金鑰」。
 
-
-def test_get_secret_raises_in_production_mode_without_any_source(tmp_path, monkeypatch):
-    """2026-09-20 抓到：正式模式（ARCGIS_TEST_MODE 未設或不是 "1"）下，
-    找不到任何外部 secret 來源時必須拒絕啟動，不能悄悄用公開的預設金鑰蓋過去
-    ——那個值寫在原始碼裡，正式環境用到它等於授權驗證形同虛設。"""
-    monkeypatch.setenv("ARCGIS_TEST_MODE", "0")  # 覆蓋 autouse fixture，模擬正式模式
-    monkeypatch.delenv("ARCgis_LICENSE_SECRET_PATH", raising=False)
+    2026-10-20 前 ARCGIS_TEST_MODE=1 會退回內建 _DEFAULT_SECRET_HEX；那個值
+    等於公開的授權簽發器。現在：就算開著 TEST_MODE，沒有外部 secret 來源就
+    必須拒絕——寧可起不了服務，也不要讓人照原始碼算出合法授權碼。
+    """
+    monkeypatch.setenv("ARCGIS_TEST_MODE", "1")  # 連測試模式都不得放行
+    monkeypatch.delenv("ARCGIS_LICENSE_SECRET_PATH", raising=False)
+    # 讓「模組同目錄的 license-secret.key」也找不到
     with mock.patch.object(Path, "__truediv__", return_value=tmp_path / "nowhere.key"):
         with pytest.raises(SecretUnavailableError):
             get_secret()
 
 
+def test_get_secret_raises_without_any_source_in_every_mode(monkeypatch, tmp_path):
+    """不管 TEST_MODE 設成什麼，找不到 secret 來源都必須拒絕啟動。"""
+    monkeypatch.delenv("ARCGIS_LICENSE_SECRET_PATH", raising=False)
+    for mode in ("0", "1", "", "banana"):
+        monkeypatch.setenv("ARCGIS_TEST_MODE", mode)
+        with mock.patch.object(Path, "__truediv__", return_value=tmp_path / "nowhere.key"):
+            with pytest.raises(SecretUnavailableError):
+                get_secret()
+
+
 def test_get_secret_reads_from_env_var_path(tmp_path, monkeypatch):
-    """ARCgis_LICENSE_SECRET_PATH 指向有效檔案時，優先使用該檔案的 secret。"""
+    """ARCGIS_LICENSE_SECRET_PATH 指向有效檔案時，優先使用該檔案的 secret。"""
     secret_file = tmp_path / "my-secret.key"
     secret_hex = "deadbeef" * 4  # 32 bytes
     secret_file.write_text(secret_hex, encoding="utf-8")
 
-    monkeypatch.setenv("ARCgis_LICENSE_SECRET_PATH", str(secret_file))
+    monkeypatch.setenv("ARCGIS_LICENSE_SECRET_PATH", str(secret_file))
     try:
         secret = get_secret()
     finally:
-        monkeypatch.delenv("ARCgis_LICENSE_SECRET_PATH", raising=False)
+        monkeypatch.delenv("ARCGIS_LICENSE_SECRET_PATH", raising=False)
 
     assert secret == bytes.fromhex(secret_hex)
 
@@ -178,7 +189,7 @@ def test_get_secret_reads_from_local_file(tmp_path, monkeypatch):
     secret_hex = "cafebbbb" * 4  # 32 bytes
     secret_file.write_text(secret_hex, encoding="utf-8")
 
-    monkeypatch.delenv("ARCgis_LICENSE_SECRET_PATH", raising=False)
+    monkeypatch.delenv("ARCGIS_LICENSE_SECRET_PATH", raising=False)
     # 直接 mock _read_secret_from_path 讓它回傳我們要的 secret
     with mock.patch(
         "arcgis_automation.licensing._read_secret_from_path",
@@ -194,13 +205,17 @@ def test_get_secret_env_takes_priority_over_file(tmp_path, monkeypatch):
     env_hex = "11111111" * 8  # 32 bytes
     env_file.write_text(env_hex, encoding="utf-8")
 
-    monkeypatch.setenv("ARCgis_LICENSE_SECRET_PATH", str(env_file))
+    monkeypatch.setenv("ARCGIS_LICENSE_SECRET_PATH", str(env_file))
     try:
         secret = get_secret()
     finally:
-        monkeypatch.delenv("ARCgis_LICENSE_SECRET_PATH", raising=False)
+        monkeypatch.delenv("ARCGIS_LICENSE_SECRET_PATH", raising=False)
 
     assert secret == bytes.fromhex(env_hex)
+
+
+# ── exe 版（sys.frozen）的 secret 來源測試已拆到 test_licensing_frozen_secret.py
+# （同一批案例放兩個檔案會重複蒐集；原檔加上它超過 300 行上限）
 
 
 # ── 安全 ──────────────────────────────────────────────────────────────

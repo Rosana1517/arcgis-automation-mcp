@@ -79,6 +79,17 @@ def test_build_confirm_commit_code_returns_compilable():
     compile(code, "<confirm>", "exec")
 
 
+def test_build_confirm_commit_code_disables_relative_paths():
+    """2026-10-23 真機實證：saveACopy 到暫存目錄時 ArcMap 按暫存檔位置重算相對
+    路徑，rename 回原位後圖層 dataSource 全被污染（每輪開+存累加一層
+    ..\\..\\Desktop\\Project 2），後續 GP action 即 ERROR 000732。產品路徑必須
+    在保存前關閉相對路徑儲存——tests/realmachine_*.py 驗收腳本早已一律如此。"""
+    spec = {"action": "add_layer", "data_path": r"C:\data.shp", "_mxd_path": r"C:\a.mxd"}
+    code = scripts.build_confirm_commit_code(spec)
+    assert "mxd.relativePaths = False" in code
+    compile(code, "<confirm>", "exec")
+
+
 def test_safe_repr_produces_valid_json_string():
     obj = {"action": "add_layer", "data_path": "C:\\foo"}
     result = scripts._safe_repr(obj)

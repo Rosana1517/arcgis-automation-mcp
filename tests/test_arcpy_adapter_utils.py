@@ -158,30 +158,36 @@ def test_find_layer_assets_returns_absolute_paths(tmp_path):
     assert {os.path.basename(p) for p in result} == {"a.lyr", "b.lyrx", "c.lyr"}
 
 
-def test_find_layer_assets_ignores_non_lyr_files(tmp_path):
+def test_find_layer_assets_includes_add_layer_formats(tmp_path):
+    # add_layer 實際接受的格式都應出現（2026-10-23 修：此前只認 .lyr/.lyrx，
+    # LLM 看不到 .shp/.kml 就保守規劃 0 步驟）
     (tmp_path / "a.lyr").write_bytes(b"")
     (tmp_path / "b.shp").write_bytes(b"")
-    (tmp_path / "c.txt").write_bytes(b"")
-    (tmp_path / "d.lyrx").write_bytes(b"")
+    (tmp_path / "c.kml").write_bytes(b"")
+    (tmp_path / "d.kmz").write_bytes(b"")
+    (tmp_path / "e.txt").write_bytes(b"")
+    (tmp_path / "f.dbf").write_bytes(b"")
 
     result = find_layer_assets(str(tmp_path))
 
     basenames = [os.path.basename(p) for p in result]
-    assert "a.lyr" in basenames
-    assert "d.lyrx" in basenames
-    assert "b.shp" not in basenames
-    assert "c.txt" not in basenames
+    assert set(basenames) == {"a.lyr", "b.shp", "c.kml", "d.kmz"}
 
 
-def test_find_layer_assets_returns_empty_list_for_missing_dir():
+def test_find_layer_assets_accepts_project_file_path(tmp_path):
+    # 2026-10-23 修：read_state 傳的是 .mxd 專案檔路徑，此前 isdir(檔案)=False
+    # 導致 disk_available_layers 恆為空。現在傳檔案應改掃父目錄。
+    (tmp_path / "trace_points3.shp").write_bytes(b"")
+    project = tmp_path / "project.mxd"
+    project.write_bytes(b"")
+
+    result = find_layer_assets(str(project))
+
+    assert [os.path.basename(p) for p in result] == ["trace_points3.shp"]
+
+
+def test_find_layer_assets_returns_empty_list_for_missing_path():
     result = find_layer_assets("/nonexistent/path/that/does/not/exist")
-    assert result == []
-
-
-def test_find_layer_assets_returns_empty_list_for_file_not_dir(tmp_path):
-    f = tmp_path / "not_a_dir.lyr"
-    f.write_bytes(b"")
-    result = find_layer_assets(str(f))
     assert result == []
 
 

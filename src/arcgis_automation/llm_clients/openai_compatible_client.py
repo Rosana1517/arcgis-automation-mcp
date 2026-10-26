@@ -109,7 +109,7 @@ _PLAN_SYSTEM_PROMPT = (
     "geometry_type（POINT/POLYGON，預設 POLYGON）、可選 attributes（屬性字典）；"
     "add_field 用於在既有圖層上新增欄位，需要 layer（圖層名稱）跟 fields（陣列，每筆含 name/type，type 為 TEXT/DOUBLE/LONG/SHORT）；"
     "calculate_field 用於計算欄位值，需要 layer（圖層名稱）、field（欄位名）、expression（arcpy 表達式字串，如 !SHAPE.area!）、可選 expression_type（預設 PYTHON_9.3）；"
-    "export_to_excel 用於把圖層匯出成 Excel，需要 layer（圖層名稱）、output_path（.xlsx/.xls 路徑）、可選 fields（欄位清單，預設全部）、可選 where_clause（SQL WHERE 條件）；"
+    "export_to_excel 用於把圖層匯出成 Excel，需要 layer（圖層名稱）、output_path（必須是 .xls 路徑——ArcMap 10.4.1 的 TableToExcel 不支援 .xlsx，會回 ERROR 000814）、可選 where_clause（SQL WHERE 條件）；"
     "add_legend 目前兩個引擎都不支援（arpy.mapping 無 AddLegend API），"
     '規劃此 action 時會回報 unsupported_options：["arpy_mapping_no_add_legend"]，'
     "使用者需手動在 ArcMap/ArcGIS Pro 裡插入圖例。"

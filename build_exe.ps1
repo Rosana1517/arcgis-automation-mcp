@@ -8,7 +8,9 @@
 #   dist\arcgis_automation_smoke_test_gui.exe  ← 對話框版，雙擊直接用，推薦給不熟命令列的人
 #   dist\arcgis_automation_smoke_test_cli.exe  ← 命令列版，給熟命令列的人（console 互動輸入
 #                                                中文字有 codepage 亂碼風險，已知限制，見 GUI 版說明）
-# 兩顆都要跟目標機器上的 .env 放同一個資料夾再執行。
+# 搬到沒裝開發環境的機器上執行時，請在「目標機器上手動建立自己的 .env」
+# （LLM_BASE_URL／LLM_API_KEY／LLM_MODEL 等），不要把開發機的 .env 複製過去
+# ——那裡面是明文的 LLM API 金鑰。相關警告邏輯見 generate_mcp_config.py。
 
 param(
   [string]$GuiName = "arcgis_automation_smoke_test_gui",
@@ -40,6 +42,10 @@ Write-Host "使用 PyInstaller $pyinstallerCheck"
 # 新增一個被它 import 的檔案，這裡就要跟著加一行，不會自動偵測。
 # 2026-08-31 又補充：arcpy_adapter_utils.py 與 arcpy_legacy_geoprocessing.py
 # 同理由 adapter 的 import 清單帶入，一并加入 --add-data。
+# 2026-10-21（B1）又補充：上面這個「手動同步」第三次失效（workspace_paths.py
+# 等 8 個漏列），已改由 tests/test_build_exe_data_coverage.py 以 AST 走
+# legacy_bridge_worker.py 的 import 閉包、機械比對本清單——漏一個就測試紅。
+# 手工清單仍保留（PyInstaller 需要明確條目），但從此有人把關。
 # 2026-08-31 補充：gui_presets / engine_router / jobs_store / llm_clients/* 等
 # 子模組因 __init__.py 為空，PyInstaller 靜態分析無法追蹤，必須同時加入
 # --add-data 與 --hidden-import，否則 GUI 只會顯示卡片、按鈕全無作用。
@@ -66,6 +72,18 @@ $allArcGisData = @(
   "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_license_fallback.py;arcgis_automation/adapters",
   "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_bridge_temp.py;arcgis_automation/adapters",
   "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_editing.py;arcgis_automation/adapters",
+  # 2026-10-21（B1 真機驗收）補：worker 端 import 閉包走訪後發現漏了這 8 個。
+  # 漏列的症狀是 Py2.7 worker 在 _MEIPASS 裡 ImportError（workspace_paths.py 第一個炸），
+  # 與 2026-08-29 的 arcpy_legacy_data_sources.py 同一型。現在由
+  # tests/test_build_exe_data_coverage.py 機械比對閉包與本清單，漏一個就紅。
+  "--add-data", "src/arcgis_automation/workspace_paths.py;arcgis_automation",
+  "--add-data", "src/arcgis_automation/errors.py;arcgis_automation",
+  "--add-data", "src/arcgis_automation/legacy_bridge_diagnostics.py;arcgis_automation",
+  "--add-data", "src/arcgis_automation/legacy_bridge_gp_diagnostics.py;arcgis_automation",
+  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_adapter_ops.py;arcgis_automation/adapters",
+  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_kml_fallback.py;arcgis_automation/adapters",
+  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_spec_paths.py;arcgis_automation/adapters",
+  "--add-data", "src/arcgis_automation/adapters/arcpy_legacy_xy_table.py;arcgis_automation/adapters",
   "--add-data", "src/arcgis_automation/llm_clients/__init__.py;arcgis_automation/llm_clients",
   "--add-data", "src/arcgis_automation/llm_clients/agent_registry.py;arcgis_automation/llm_clients",
   "--add-data", "src/arcgis_automation/llm_clients/openai_compatible_client.py;arcgis_automation/llm_clients",
@@ -129,4 +147,5 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host "打包完成：dist\$GuiName.exe（推薦，雙擊即可用）"
 Write-Host "          dist\arcgis_automation_smoke_test_cli.exe（命令列版）"
-Write-Host "搬去別台機器前，記得把 .env（LLM_BASE_URL/LLM_API_KEY/LLM_MODEL）一起複製到 exe 同資料夾。"
+Write-Host "搬去別台機器前，請在該台機器上手動建立自己的 .env（LLM_BASE_URL／LLM_API_KEY／LLM_MODEL）。"
+Write-Host "不要複製開發機的 .env——裡面是明文 LLM API 金鑰，複製過去等於把金鑰留在客戶機上。"

@@ -14,7 +14,27 @@ def _resolve_add_layer_source(arcpy, data_path):
     if not data_path:
         return data_path
     ext = os.path.splitext(data_path)[1].lower()
-    if ext in (".lyr", ".lyrx", ".shp", ".gdb", ".mdb", ".accdb"):
+    # 2026-10-20 與適配器端同步（真機實證）：
+    #  1) .accdb 在 ArcGIS Desktop 10.4.1 不存在——CreatePersonalGDB 傳 .accdb
+    #     會靜默產出 .mdb，所以任何 .accdb 路徑都解析不到資料集。
+    #  2) 地理資料庫「根目錄」不是圖層，Layer() 對它一律拋
+    #     ValueError: Object: CreateObject Layer invalid data source。
+    # 兩者都要在呼叫 Layer() 前就給出看得懂的錯誤。訊息刻意用 ASCII：這段程式
+    # 碼是嵌進 Py2.7 子行程執行的，中文 bytes 在錯誤回傳的 JSON 序列化上會炸
+    # （已踩過 'ascii' codec can't decode 的坑）。
+    lowered = data_path.lower()
+    if ext == ".accdb" or ".accdb\\\\" in lowered or ".accdb/" in lowered:
+        raise IOError(
+            "add_layer does not support .accdb: ArcGIS Desktop 10.4.1 has no .accdb "
+            "format (CreatePersonalGDB silently writes .mdb instead). Use .mdb or a "
+            "file geodatabase (.gdb): " + data_path
+        )
+    if ext in (".gdb", ".mdb") and os.path.exists(data_path):
+        raise IOError(
+            "add_layer got a geodatabase root, which is not a layer. Pass the feature "
+            "class inside it instead, e.g. <gdb>\\\\<feature class>: " + data_path
+        )
+    if ext in (".lyr", ".lyrx", ".shp", ".gdb", ".mdb"):
         return data_path
     if ext in (".kml", ".kmz"):
         name = os.path.splitext(os.path.basename(data_path))[0]

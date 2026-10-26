@@ -11,6 +11,7 @@ from arcgis_automation.adapters.arcpy_adapter_utils import (
     _normalize_coordinates,
     _validate_calc_expression,
     _validate_where_clause,
+    _warm_up_arcpy,
 )
 from arcgis_automation.errors import GeoprocessingError
 
@@ -19,7 +20,6 @@ def _apply_export_to_excel(self, df, change_spec):
     """把圖層匯出成 Excel 檔案。"""
     layer_name = change_spec["layer"]
     output_path = change_spec["output_path"]
-    fields = change_spec.get("fields")
     where_clause = change_spec.get("where_clause")
 
     layers = self._arcpy.mapping.ListLayers(df, layer_name)
@@ -28,24 +28,30 @@ def _apply_export_to_excel(self, df, change_spec):
         raise LayerNotFoundError("找不到圖層：%s" % layer_name)
     fc = layers[0].dataSource
 
-    out_format = change_spec.get("output_format", "XLSX")
-    if out_format not in ("XLS", "XLSX"):
+    out_format = change_spec.get("output_format", "XLS")
+    if out_format != "XLS":
         raise ValueError(
-            "export_to_excel 的 output_format 只接受 XLS 或 XLSX：%s" % out_format
+            "export_to_excel 在 ArcMap 10.4.1 只支援 XLS：%s" % out_format
         )
-    if not output_path.lower().endswith((".xls", ".xlsx")):
+    # ArcMap 10.4.1 的 TableToExcel 只吃 .xls。真機 2026-10-18 實證：
+    # 同一個資料集寫 .xls 成功（5632 B），寫 .xlsx 一律
+    # ERROR 000814 Invalid file type —— .xlsx 是 ArcGIS Pro 的能力，
+    # 這裡不能假裝支援（改名 .xls→.xlsx 會產出 Excel 打不開的檔案）。
+    if not output_path.lower().endswith(".xls"):
         raise ValueError(
-            "export_to_excel 的 output_path 副檔名必須是 .xls 或 .xlsx：%s" % output_path
+            "export_to_excel 在 ArcMap 10.4.1 只支援 .xls（TableToExcel 對 .xlsx 會回 "
+            "ERROR 000814 Invalid file type，.xlsx 需 ArcGIS Pro 後端）：%s" % output_path
         )
 
     _ensure_output_dir(output_path)
     _validate_where_clause(where_clause)
-    field_map = None
-    if fields is not None:
-        field_map = ";".join(fields)
-
+    # TableToExcel_conversion 的簽名是 (in_table, out_excel_file,
+    # use_field_alias_as_column_header=True, use_domain_and_subtype_description=False)
+    # ——沒有 field_map / output_format 參數（那是 ArcGIS Pro 的觀念）。輸出格式由
+    # 副檔名決定；fields 子集不被支援，需全欄位匯出。舊寫法把 field_map 當第 3 參、
+    # "XLSX" 當第 4 參，真機報 ERROR 000800（參數值無效）。
     try:
-        self._arcpy.TableToExcel_conversion(fc, output_path, field_map, out_format)
+        self._arcpy.TableToExcel_conversion(fc, output_path)
     except Exception as exc:
         raise GeoprocessingError("export_to_excel 失敗：%s" % exc)
 
@@ -112,28 +118,14 @@ def _apply_calculate_field(self, df, change_spec):
         raise LayerNotFoundError("找不到圖層：%s" % layer_name)
     fc = layers[0].dataSource
 
+    # CalculateField 對 shapefile / file gdb 可直接執行，不需要 Editor 會話。
+    # 舊寫法用 MapDocument("CURRENT")（僅在 ArcMap 應用程式內有效）＋
+    # MapDocument("") 的 fallback，在橋接/worker 子行程（無 ArcMap 會話）必炸
+    # AssertionError: Invalid MXD filename（真機 2026-10-18 實證）。
     try:
-        mxd = self._arcpy.mapping.MapDocument("CURRENT")
-        editor = self._arcpy.da.Editor(mxd)
-        editor.startEditing(False, True)
-        editor.startOperation()
-        try:
-            self._arcpy.CalculateField_management(fc, field, expr, "PYTHON")
-        finally:
-            editor.stopOperation()
-            editor.stopEditing(True)
-    except Exception:
-        # MapDocument("CURRENT") unavailable in unit-test mock; fall back to empty string
-        mxd = self._arcpy.mapping.MapDocument("")
-        editor = self._arcpy.da.Editor(mxd)
-        editor.startEditing(False, True)
-        editor.startOperation()
-        try:
-            self._arcpy.CalculateField_management(fc, field, expr, "PYTHON")
-        finally:
-            editor.stopOperation()
-            editor.stopEditing(True)
-        del mxd
+        self._arcpy.CalculateField_management(fc, field, expr, "PYTHON")
+    except Exception as exc:
+        raise GeoprocessingError("calculate_field 失敗：%s" % exc)
 
     return {"summary": "calculate_field on %s.%s" % (layer_name, field), "unsupported_options": []}
 
@@ -181,24 +173,22 @@ def _apply_create_feature_class(self, df, change_spec):
 
 
 def _apply_start_editing(self, df, change_spec):
-    """開啟 feature class 的編輯階段。"""
+    """開啟 feature class 的編輯階段。
+
+    編輯階段（da.Editor）是 ArcMap **應用程式內**的概念：真機 2026-10-18 實證
+    MapDocument("CURRENT") 在獨立 Py2.7 子行程必失敗（CreateObject cannot open
+    map document），而 bridge / worker 每次都開新行程，會話本來就無法延續。
+    因此明示不支援，而不是假裝成功。insert/calculate 類操作不需要編輯階段。
+    """
     layer_name = change_spec["layer"]
 
     layers = self._arcpy.mapping.ListLayers(df, layer_name)
     if not layers:
         from arcgis_automation.adapters.arcpy_legacy_adapter import LayerNotFoundError
         raise LayerNotFoundError("找不到圖層：%s" % layer_name)
-    fc = layers[0].dataSource
 
-    try:
-        mxd = self._arcpy.mapping.MapDocument("CURRENT")
-        editor = self._arcpy.da.Editor(mxd)
-        editor.startEditing(fc, False)
-        editor.startOperation()
-    except Exception as exc:
-        raise GeoprocessingError("start_editing 失敗：%s" % exc)
+    return {"summary": "", "unsupported_options": ["edit_session_requires_arcmap_application"]}
 
-    return {"summary": "start_editing %s" % layer_name, "unsupported_options": []}
 
 def _apply_add_feature(self, df, change_spec):
     """向圖層加入新要素（點 / 多邊形）。"""
@@ -215,13 +205,10 @@ def _apply_add_feature(self, df, change_spec):
 
     inserted_count = 0
     cursor = None
-    editor = None
+    # InsertCursor 對 shapefile / file gdb 可直接寫入，不需要 da.Editor 編輯階段
+    # （那需要 ArcMap 會話，見 _apply_start_editing 的說明）。
     try:
-        mxd = self._arcpy.mapping.MapDocument("CURRENT")
-        editor = self._arcpy.da.Editor(mxd)
-        editor.startEditing(fc, False)
-        editor.startOperation()
-
+        _warm_up_arcpy(self._arcpy, fc)
         attribute_fields = list(attributes.keys())
         cursor_fields = ["SHAPE@"] + attribute_fields
 
@@ -237,13 +224,6 @@ def _apply_add_feature(self, df, change_spec):
     finally:
         if cursor is not None:
             del cursor
-        if editor is not None:
-            try:
-                editor.stopOperation()
-                editor.stopEditing(True)
-            except Exception:
-                pass
-            del editor
 
     return {
         "summary": "add_feature on %s: inserted %d features"

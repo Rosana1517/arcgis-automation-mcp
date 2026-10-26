@@ -8,6 +8,8 @@ input type 都回 ERROR 000814（真機驗證發現），改用這支手刻 KML 
 from __future__ import print_function
 from __future__ import unicode_literals
 
+from arcgis_automation.adapters.arcpy_adapter_utils import _warm_up_arcpy
+
 
 def generate_kml_from_layer(self, lyr, output_path, extension):
     """LayerToKML 失敗時的 pure-Python fallback。
@@ -24,6 +26,7 @@ def generate_kml_from_layer(self, lyr, output_path, extension):
     doc = ET.SubElement(root, "Document")
     ET.SubElement(doc, "name").text = lyr.name or "export"
 
+    _warm_up_arcpy(self._arcpy, ds)
     for row in self._arcpy.da.SearchCursor(ds, ["SHAPE@", "OID@"]):
         geom = row[0]
         oid = row[1]

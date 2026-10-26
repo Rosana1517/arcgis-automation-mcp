@@ -59,12 +59,15 @@ def _run_count(store):
         return connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
 
 
+_EXPECTED_CHAIN = ["RunAccepted", "RunStarted", "Progress", "Result", "RunFinished"]
+
+
 def _chain_assertions(store, run_id):
     """回傳事件鏈斷言的理由清單（空=通過）。"""
     problems = []
     replay = store.replay_events(run_id)
     types_ = [event["event_type"] for event in replay]
-    expected = ["RunAccepted", "RunAccepted", "RunStarted", "Progress", "Result", "RunFinished"]
+    expected = _EXPECTED_CHAIN
     if types_ != expected:
         problems.append("event types %r != %r" % (types_, expected))
     sequences = [event["sequence"] for event in replay]
@@ -140,7 +143,7 @@ def main():
         problems.extend(_chain_assertions(RunStoreRepository(db_path), result["run_id"]))
         # 重開 store（同路徑新連線）→ 事件仍在（WAL 持久性）
         reopened = RunStoreRepository(db_path)
-        if len(reopened.replay_events(result["run_id"])) != 6:
+        if len(reopened.replay_events(result["run_id"])) != len(_EXPECTED_CHAIN):
             problems.append("events lost after reopening store")
         _record("case1_full_chain", "FAIL" if problems else "PASS", "; ".join(problems))
     except Exception as exc:  # 真機例外一律記 FAIL 附原因，不吞

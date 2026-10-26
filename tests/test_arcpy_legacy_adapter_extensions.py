@@ -35,26 +35,38 @@ def _make_fake_arcpy(layer_names: list[str]):
     return fake_arcpy, fake_mapping, df, layers
 
 
-def test_add_layer_accepts_gdb_mdb_accdb_directly(tmp_path):
-    """.gdb/.mdb/.accdb 地理資料庫路徑直接原樣傳給 arcpy.mapping.Layer()，
-    ArcMap 10.x 會自動解析為 Feature Class，不需要額外轉換。"""
+def test_add_layer_rejects_gdb_mdb_root_and_accdb(tmp_path):
+    """地理資料庫「根目錄」不是圖層，.accdb 則根本不存在這格式。
+
+    真機 2026-10-20 實證：
+      Layer('...\\foo.mdb') / Layer('...\\foo.gdb')
+        → ValueError: Object: CreateObject Layer invalid data source
+      CreatePersonalGDB_management('x.accdb') → 磁碟上產出 x.mdb（副檔名被改寫）
+    舊版把三者都原樣傳給 Layer()，等於承諾了做不到的事。
+    """
     fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
 
-    for ext in (".gdb", ".mdb", ".accdb"):
-        gdb_path = tmp_path / f"roads{ext}"
-        gdb_path.mkdir()
+    for ext in (".gdb", ".mdb"):
+        root = tmp_path / f"roads{ext}"
+        root.mkdir()
+        with pytest.raises(IOError, match="根目錄"):
+            adapter.propose_change(
+                str(tmp_path / "a.mxd"),
+                {"action": "add_layer", "data_path": str(root)},
+                str(tmp_path / "p.png"),
+            )
+    fake_mapping.Layer.assert_not_called()
 
+    accdb = tmp_path / "roads.accdb"
+    accdb.mkdir()
+    with pytest.raises(IOError, match=r"不支援 \.accdb"):
         adapter.propose_change(
             str(tmp_path / "a.mxd"),
-            {"action": "add_layer", "data_path": str(gdb_path)},
+            {"action": "add_layer", "data_path": str(accdb)},
             str(tmp_path / "p.png"),
         )
-
-        fake_mapping.Layer.assert_called_once_with(str(gdb_path))
-        fake_mapping.AddLayer.assert_called_once()
-        fake_mapping.Layer.reset_mock()
-        fake_mapping.AddLayer.reset_mock()
+    fake_mapping.Layer.assert_not_called()
 
 
 def test_export_layout_with_jpeg_output_path_calls_export_to_jpeg(tmp_path):
@@ -117,12 +129,16 @@ def test_gdb_dir_name_matches_root_and_fc_paths():
 
 
 def test_add_layer_accepts_gdb_fc_path(tmp_path):
-    """folder-style FC 路徑（C:\\data\\foo.gdb\\roads）也要直接原樣傳給 arcpy.mapping.Layer()。"""
+    """folder-style FC 路徑（C:\\data\\foo.gdb\\roads）也要直接原樣傳給 arcpy.mapping.Layer()。
+
+    注意不能 mkdir 造目錄：真機的要素類在磁碟上不是獨立項目，目錄反而會被
+    誤判成「資料庫根目錄」而拒絕。存在性由 arcpy.Exists 回答。
+    """
     fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    fake_arcpy.Exists.return_value = True
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
 
     fc_path = str(tmp_path / "roads.gdb" / "roads")
-    (tmp_path / "roads.gdb" / "roads").mkdir(parents=True)
 
     adapter.propose_change(
         str(tmp_path / "a.mxd"),

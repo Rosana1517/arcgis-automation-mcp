@@ -76,6 +76,7 @@ def _configured_run_store_path(run_store_path: Path | None) -> Path:
 def build_buffer_orchestrator(
     detect_environment: Callable[[], DetectedEnvironment] = engine_router.detect_environment,
     run_store_path: Path | None = None,
+    tool: str = "buffer",
 ) -> BufferOrchestrator:
     """組裝根：v2.5 契約層 Buffer 垂直切片入口（D-015 / KF-012）。
 
@@ -107,7 +108,7 @@ def build_buffer_orchestrator(
     registry = ToolRegistry()
     runtime = ExecutionRuntime(worker, ExecutionSupervisor(run_store))
     service = ToolExecutionService(registry, run_store, profile)
-    return BufferOrchestrator(registry, profile, service, runtime, run_store)
+    return BufferOrchestrator(registry, profile, service, runtime, run_store, tool_id=tool)
 
 
 class LLMConfigMissingError(Exception):

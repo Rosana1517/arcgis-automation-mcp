@@ -99,14 +99,18 @@ def test_add_layer_with_unsupported_extension_rejected(tmp_path):
     active_map.addDataFromPath.assert_not_called()
 
 
-def test_add_layer_accepts_gdb_mdb_accdb_directly(tmp_path):
-    """2026-08-29：.gdb/.mdb/.accdb 地理資料庫路徑直接原樣傳給 addDataFromPath，
-    不需要轉換——跟 arcpy_legacy_adapter.py 同步。"""
-    for ext in (".gdb", ".mdb", ".accdb"):
+def test_add_layer_accepts_gdb_mdb_but_rejects_accdb(tmp_path):
+    """.gdb/.mdb 原樣傳給 addDataFromPath；.accdb 明確拒絕。
+
+    2026-10-20 與 legacy 端同步：ArcMap 10.4.1 真機實證 CreatePersonalGDB 傳
+    .accdb 會靜默產出 .mdb，ArcGIS 全系列都沒有 .accdb 這個格式，不得再列進
+    支援清單。Pro 端本機無安裝，此處只保證契約一致，未做真機驗證。
+    """
+    for ext in (".gdb", ".mdb"):
         fake_arcpy, project, active_map, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
         adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
         gdb_path = tmp_path / f"roads{ext}"
-        gdb_path.mkdir()  # 目錄存在即可，addDataFromPath 接受地理資料庫路徑
+        gdb_path.mkdir()
 
         adapter.propose_change(
             str(tmp_path / "a.aprx"),
@@ -116,6 +120,18 @@ def test_add_layer_accepts_gdb_mdb_accdb_directly(tmp_path):
 
         active_map.addDataFromPath.assert_called_once_with(str(gdb_path))
         active_map.reset_mock()
+
+    fake_arcpy, project, active_map, *_ = _make_fake_arcpy(["roads"], ["Layout1"])
+    adapter = ArcPyProAdapter(arcpy_module=fake_arcpy)
+    accdb_path = tmp_path / "roads.accdb"
+    accdb_path.mkdir()
+    with pytest.raises(ValueError, match=r"\.accdb"):
+        adapter.propose_change(
+            str(tmp_path / "a.aprx"),
+            {"action": "add_layer", "data_path": str(accdb_path)},
+            str(tmp_path / "p.png"),
+        )
+    active_map.addDataFromPath.assert_not_called()
 
 
 def test_gdb_dir_name_matches_root_and_fc_paths():

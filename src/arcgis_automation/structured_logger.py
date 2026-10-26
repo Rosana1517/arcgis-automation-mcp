@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -44,11 +45,30 @@ class StructuredLogger:
         self._f = open(self._log_path, "w", encoding="utf-8")  # noqa: SIM115 — 由 logger 自行關閉
 
     def __call__(self, message: str) -> None:
-        self._log_fn(message)
+        self._console(message)
         severity = _detect_severity(message)
         ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
         self._f.write(f"[{ts}] [{severity}] {message.rstrip()}\n")
         self._f.flush()
+
+    def _console(self, message: str) -> None:
+        """主控台編碼可能容不下所有字元——2026-10-23 真機實測：Windows cp950
+        主控台遇到錯誤摘要的 SEV 標記（🔵 等 emoji）直接 UnicodeEncodeError，
+        把整個流程行程炸掉（commit 已成功、匯總段猝死）。先以主控台編碼的替身
+        重試（中文保留、emoji 換掉）；再不行退回純 ASCII 至少不崩。log 檔案端
+        仍寫完整 UTF-8 原文，資訊不丟。"""
+        try:
+            self._log_fn(message)
+            return
+        except UnicodeEncodeError:
+            pass
+        encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+        for enc in (encoding, "ascii"):
+            try:
+                self._log_fn(message.encode(enc, "replace").decode(enc, "replace"))
+                return
+            except UnicodeEncodeError:
+                continue
 
     def close(self) -> None:
         try:

@@ -1,4 +1,5 @@
 .env
+license-secret.key
 LLM測試.txt
 license.key
 *.db
@@ -70,6 +71,8 @@ test_assets/api_run/*.pdf
 test_assets/**/jobs.db*
 # 空白專案種子：全 repo 一律不入庫（Esri 範本衍生資產，見上方 /blank_seed.mxd 政策）
 test_assets/blank_seed.mxd
+# 版面三項驗收用的種子 mxd（取自 ArcGIS 官方範本 LandscapeClassic.mxd，EULA 同上不入庫）
+test_assets/layout_seed.mxd
 # 工具本機狀態與 runtime log：非產品碼
 .workbuddy-ai/
 logs/

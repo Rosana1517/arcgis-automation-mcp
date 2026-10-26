@@ -26,7 +26,7 @@ _ARGUMENTS = {"input_layer": "roads", "output_path": "out.shp",
 
 
 class _FakeWorker:
-    """完整事件鏈的合作型 worker；sequence 接在 store 的 RunAccepted(1) 之後。"""
+    """完整事件鏈的合作型 worker；sequence 從 start_sequence（1）起算。"""
 
     def request(self, run_id, payload):
         return {"run_id": run_id, **payload}
@@ -105,11 +105,10 @@ def test_execute_runs_full_chain_and_persists_events(tmp_path):
     assert result["terminal"] == "succeeded"
     assert result["event_count"] == 5  # runtime ingest 的 worker 事件數
     replay = store.replay_events(result["run_id"])
-    # 兩個 RunAccepted：「durable 核准接受」(seq 1，service.accept 寫) 與
-    # 「worker 傳輸確認」(seq 2，runtime ingest)——序列真實樣貌。
+    # 單一 RunAccepted：accept() 只建 run（不寫事件），worker 的 ACCEPTED 是唯一登記事件。
     assert [event["event_type"] for event in replay] == [
-        "RunAccepted", "RunAccepted", "RunStarted", "Progress", "Result", "RunFinished"]
-    assert [event["sequence"] for event in replay] == [1, 2, 3, 4, 5, 6]
+        "RunAccepted", "RunStarted", "Progress", "Result", "RunFinished"]
+    assert [event["sequence"] for event in replay] == [1, 2, 3, 4, 5]
     assert replay[-1]["payload"] == {"status": "succeeded"}
 
 

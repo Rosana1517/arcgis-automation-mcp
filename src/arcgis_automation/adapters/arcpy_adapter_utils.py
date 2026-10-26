@@ -132,45 +132,46 @@ def ensure_legacy_mxd_path(arcpy_module, project_path):
 
 
 def find_layer_assets(project_path):
-    """掃描 project_path 目錄及其直接子目錄，回傳所有 .lyr/.lyrx 檔案的絕對路徑列表。
+    """掃描專案目錄及其直接子目錄，回傳可加入地圖的資料檔案絕對路徑列表。
 
     ⚠️ Python 2/3 相容（不用 pathlib、f-string、型別註解）。
 
-    project_path 若不存在或不是目錄，回傳空列表而不報錯。
-    只掃一層子目錄（不遞迴），因為 .lyr/.lyrx 通常放在專案同目錄或 data/、layers/
-    這類直接子資料夾裡，深度再深容易掃到使用者不希望被碰的目錄。
+    project_path 可以是專案檔（.mxd/.aprx）或目錄：傳專案檔時掃它的父目錄——
+    read_state 就是傳專案檔路徑進來的（2026-10-23 修：此前直接 os.path.isdir
+    判斷，檔案路徑恆為 False，disk_available_layers 永遠是空列表，LLM 看不到
+    磁碟上任何可加入的資料，保守規劃出 0 步驟、整條流程空轉）。
+    副檔名涵蓋 add_layer 實際接受的格式：.lyr/.lyrx/.shp/.kml/.kmz。
+    project_path 若不存在，回傳空列表而不報錯；只掃一層子目錄（不遞歸）。
     """
-    if not os.path.isdir(project_path):
+    if os.path.isfile(project_path):
+        scan_root = os.path.dirname(os.path.abspath(project_path))
+    elif os.path.isdir(project_path):
+        scan_root = os.path.abspath(project_path)
+    else:
         return []
     result = []
     seen = set()
-    _extensions = (".lyr", ".lyrx")
-    dirs_to_scan = [project_path]
+    _extensions = (".lyr", ".lyrx", ".shp", ".kml", ".kmz")
+    subdirs = []
     try:
-        entries = os.listdir(project_path)
+        for entry in os.listdir(scan_root):
+            full = os.path.join(scan_root, entry)
+            if os.path.isdir(full):
+                subdirs.append(full)
     except OSError:
         return []
-    for entry in entries:
-        full = os.path.join(project_path, entry)
-        if os.path.isfile(full):
-            ext = os.path.splitext(entry)[1].lower()
-            if ext in _extensions and full not in seen:
-                seen.add(full)
-                result.append(full)
-        elif os.path.isdir(full):
-            dirs_to_scan.append(full)
-    for d in dirs_to_scan[1:]:
+    for d in [scan_root] + subdirs:
         try:
-            sub_entries = os.listdir(d)
+            entries = os.listdir(d)
         except OSError:
             continue
-        for entry in sub_entries:
+        for entry in entries:
             full = os.path.join(d, entry)
-            if os.path.isfile(full):
-                ext = os.path.splitext(entry)[1].lower()
-                if ext in _extensions and full not in seen:
-                    seen.add(full)
-                    result.append(full)
+            if (os.path.isfile(full)
+                    and os.path.splitext(entry)[1].lower() in _extensions
+                    and full not in seen):
+                seen.add(full)
+                result.append(full)
     return result
 
 
@@ -283,3 +284,14 @@ def _ensure_output_dir(output_path):
 
 
 _require_output_dir = _ensure_output_dir
+
+
+def _warm_up_arcpy(arcpy_module, probe_path):
+    """Py2.7 arcpy 冷啟動地雷：`da.*Cursor` 若是該行程「第一個」arcpy 呼叫，
+    會回 `RuntimeError: cannot open <path>`（真機 ArcMap 10.4.1 實證
+    2026-10-18，同路徑先跑 Exists/ListFields 就正常）。開游標前先碰一次
+    Exists 完成惰性初始化。探測失敗不影響主流程，交由呼叫端自己報錯。"""
+    try:
+        arcpy_module.Exists(probe_path)
+    except Exception:
+        pass

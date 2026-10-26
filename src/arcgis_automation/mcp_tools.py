@@ -88,7 +88,13 @@ class MCPTools:
         change_spec = getattr(adapter, "preprocess_change_spec", lambda cs: cs)(change_spec)
         preview_change_spec = dict(change_spec)
         output_path = preview_change_spec.get("output_path")
-        if output_path and preview_change_spec.get("action") in {"buffer", "clip", "intersection"}:
+        # 隔離清單：這些 action 的 propose 會產出真實資料集，必須先重導向到
+        # 預覽路徑（_preview_mode + _preview_output_path），否則 propose 直接寫
+        # 正式路徑、confirm_commit 必被 OUTPUT_EXISTS 擋死（kml_export 真機實證
+        # 的隔離缺口）。adapter 只在兩欄齊備時才重導向（arcpy_legacy_adapter.py
+        # 的 _preview_mode 分支），故兩者必須同時設定。
+        if output_path and preview_change_spec.get("action") in {
+                "buffer", "clip", "intersection", "kml_export"}:
             suffix = Path(str(output_path)).suffix
             # KF-031：shapefile 資料集名稱不接受連字號（ArcMap ERROR 000354
             # "The name contains invalid characters"），job_id（UUID）的連字號

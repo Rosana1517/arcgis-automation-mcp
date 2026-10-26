@@ -23,6 +23,12 @@ result_path = sys.argv[2]
 
 payload = json.loads(io.open(payload_path, 'r', encoding='utf-8').read())
 # inject unicode_literals so \uXXXX literals (non-ASCII paths) decode as unicode
+# CAVEAT (real machine, ArcMap 10.4.1 / Py2.7, 2026-10-18): arcpy.da.*Cursor
+# requires a *byte str* dataset path. A unicode path raises
+# RuntimeError: cannot open '<path>'. Because the line below makes every string
+# literal unicode, payload code that feeds a literal path to da.SearchCursor /
+# UpdateCursor / InsertCursor must call .encode('ascii') (8.3 short path) or
+# .encode('mbcs') first. arcpy.ListFields / Describe / Exists accept unicode.
 code = u"from __future__ import unicode_literals\n" + payload['code']
 
 stdout_buf = io.StringIO()

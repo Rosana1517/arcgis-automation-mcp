@@ -89,6 +89,13 @@ def default_tool_definitions() -> list[ToolDefinition]:
             supported_backends=["arcmap"],
             execution_mapping="export_layout",
         ),
+        ToolDefinition(
+            name="kml_export",
+            description="將 ArcMap 專案中的圖層匯出為 KML/KMZ",
+            input_schema=_schema(["project_path", "layer", "output_path"]),
+            supported_backends=["arcmap"],
+            execution_mapping="kml_export",
+        ),
     ]
 
 

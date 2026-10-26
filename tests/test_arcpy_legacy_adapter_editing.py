@@ -73,14 +73,13 @@ def test_create_feature_class_rejects_invalid_geometry_type(tmp_path):
         adapter.propose_change(str(tmp_path / "a.mxd"), {"action": "create_feature_class", "output_path": str(tmp_path / "z.shp"), "geometry_type": "CUBE"}, str(tmp_path / "p.png"))
 
 
-def test_start_editing_calls_editor_and_operation(tmp_path):
+def test_start_editing_reports_unsupported_session(tmp_path):
+    """編輯階段需要 ArcMap 會話（MapDocument("CURRENT") 在子行程必失敗），
+    故明示不支援，而不是假裝開好會話。"""
     fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["districts"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
     fc_layer = mock.Mock(dataSource=r"C:\data\districts.shp")
     fake_mapping.ListLayers.return_value = [fc_layer]
-
-    mock_editor = mock.Mock()
-    fake_arcpy.da.Editor.return_value = mock_editor
 
     result = adapter.propose_change(
         str(tmp_path / "a.mxd"),
@@ -88,9 +87,9 @@ def test_start_editing_calls_editor_and_operation(tmp_path):
         str(tmp_path / "p.png"),
     )
 
-    assert result["success"] is True
-    mock_editor.startEditing.assert_called_once()
-    mock_editor.startOperation.assert_called_once()
+    assert result["success"] is False
+    assert "edit_session_requires_arcmap_application" in result["unsupported_options"]
+    fake_arcpy.da.Editor.assert_not_called()
 
 
 def test_start_editing_layer_not_found_raises(tmp_path):
@@ -162,7 +161,7 @@ def test_export_to_excel_calls_conversion_and_returns_row_count(tmp_path):
     fake_mapping.ListLayers.return_value = [fc_layer]
     fake_arcpy.GetCount_management.return_value.getOutput.return_value = "42"
 
-    out_path = str(tmp_path / "out.xlsx")
+    out_path = str(tmp_path / "out.xls")
 
     result = adapter.propose_change(
         str(tmp_path / "a.mxd"),
@@ -179,19 +178,26 @@ def test_export_to_excel_calls_conversion_and_returns_row_count(tmp_path):
     assert "42" in result["diff_summary"]
 
 
-def test_export_to_excel_rejects_non_excel_extension(tmp_path):
+@pytest.mark.parametrize("ext", [".csv", ".xlsx"])
+def test_export_to_excel_rejects_unsupported_extension(tmp_path, ext):
+    """ArcMap 10.4.1 的 TableToExcel 只支援 .xls。真機 2026-10-18 實證：同資料集
+    寫 .xls 成功（5632 B），寫 .xlsx 一律 ERROR 000814 Invalid file type。必須明確
+    拒絕，不可靜默改名（.xls 內容掛 .xlsx 副檔名，Excel 打不開）。"""
     fake_arcpy, *_ = _make_fake_arcpy(["districts"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
 
-    with pytest.raises(ValueError, match="必須是 .xls 或 .xlsx"):
+    with pytest.raises(ValueError, match="只支援 .xls"):
         adapter.propose_change(
             str(tmp_path / "a.mxd"),
-            {"action": "export_to_excel", "layer": "districts", "output_path": str(tmp_path / "out.csv")},
+            {"action": "export_to_excel", "layer": "districts",
+             "output_path": str(tmp_path / ("out" + ext))},
             "C:\\tmp\\p.png",
         )
+    fake_arcpy.TableToExcel_conversion.assert_not_called()
 
 
 def test_add_feature_inserts_geometry(tmp_path):
+    """InsertCursor 直接寫入，不開 da.Editor 編輯階段（無 ArcMap 會話可用）。"""
     fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["districts"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
     fc_layer = mock.Mock(dataSource=r"C:\data\districts.shp")
@@ -201,25 +207,17 @@ def test_add_feature_inserts_geometry(tmp_path):
     mock_cursor.insertRow.return_value = None
     fake_arcpy.da.InsertCursor.return_value = mock_cursor
 
-    mock_editor = mock.Mock()
-    fake_arcpy.da.Editor.return_value = mock_editor
-
     result = adapter.propose_change(
         str(tmp_path / "a.mxd"),
-        {
-            "action": "add_feature",
-            "layer": "districts",
-            "points": [[121.5, 25.0]],
-            "geometry_type": "POINT",
-        },
+        {"action": "add_feature", "layer": "districts",
+         "points": [[121.5, 25.0]], "geometry_type": "POINT"},
         str(tmp_path / "p.png"),
     )
 
     assert result["success"] is True
     assert "inserted 1 features" in result["diff_summary"]
     mock_cursor.insertRow.assert_called_once()
-    mock_editor.stopOperation.assert_called_once()
-    mock_editor.stopEditing.assert_called_once_with(True)
+    fake_arcpy.da.Editor.assert_not_called()
 
 
 def test_add_feature_missing_layer_raises(tmp_path):
@@ -235,32 +233,27 @@ def test_add_feature_missing_layer_raises(tmp_path):
 
 
 def test_calculate_field_calls_management(tmp_path):
+    """直接走 CalculateField_management，不開 Editor 會話。真機 2026-10-18：
+    MapDocument("CURRENT") 在無 ArcMap 會話的子行程必失敗（CreateObject cannot
+    open map document）；CalculateField 對 shapefile / file gdb 不需要 Editor。"""
     fake_arcpy, fake_mapping, *_ = _make_fake_arcpy(["districts"])
     adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
     fc_layer = mock.Mock(dataSource=r"C:\data\districts.shp")
     fake_mapping.ListLayers.return_value = [fc_layer]
 
-    mock_editor = mock.Mock()
-    fake_arcpy.da.Editor.return_value = mock_editor
-
     result = adapter.propose_change(
         str(tmp_path / "a.mxd"),
-        {
-            "action": "calculate_field",
-            "layer": "districts",
-            "field": "area_sqm",
-            "expression": "!SHAPE.area!",
-        },
+        {"action": "calculate_field", "layer": "districts",
+         "field": "area_sqm", "expression": "!SHAPE.area!"},
         str(tmp_path / "p.png"),
     )
 
     assert result["success"] is True
-    fake_arcpy.CalculateField_management.assert_called_once()
-    calc_call = fake_arcpy.CalculateField_management.call_args
-    assert calc_call[0][1] == "area_sqm"
-    assert calc_call[0][2] == "!SHAPE.area!"
-    mock_editor.stopOperation.assert_called_once()
-    mock_editor.stopEditing.assert_called_once_with(True)
+    args = fake_arcpy.CalculateField_management.call_args[0]
+    assert args[:4] == (r"C:\data\districts.shp", "area_sqm", "!SHAPE.area!", "PYTHON")
+    fake_arcpy.da.Editor.assert_not_called()
+    for c in fake_mapping.MapDocument.call_args_list:
+        assert c[0][0] not in ("CURRENT", ""), c
 
 
 def test_add_legend_returns_unsupported_on_both_adapters(tmp_path):

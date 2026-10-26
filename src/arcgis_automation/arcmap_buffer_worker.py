@@ -166,9 +166,20 @@ def execute_request(request, arcpy_module, workspace_root=None, cancel_watch=Non
     """
     run_id = request.get("run_id", "")
     payload = request.get("payload", {})
+    tool_id = payload.get("tool_id")
+    # kml_export 的協定實作拆在獨立檔（Buffer worker 已 260 行，再漲會破 300
+    # 行紅線）。兩者共用同一支 worker script／同一條 transport：這裡只做委派，
+    # 事件協定、取消語意、邊界政策由 arcmap_kml_worker 完全同構地處理。
+    if tool_id == "kml_export":
+        try:
+            from arcgis_automation.arcmap_kml_worker import kml_export_events
+        except ImportError:  # ArcMap 腳本模式：sys.path[0]=本檔目錄
+            from arcmap_kml_worker import kml_export_events
+        return kml_export_events(request, arcpy_module,
+                                 workspace_root=workspace_root, cancel_watch=cancel_watch)
     start = int(payload.get("start_sequence", 1))
     events = [_event("ACCEPTED", run_id, start, {})]
-    if payload.get("tool_id") != "buffer":
+    if tool_id != "buffer":
         return events + [_event("ERROR", run_id, start + 1, {"normalized_error": "UNSUPPORTED_TOOL"}),
                          _event("FINISHED", run_id, start + 2, {"status": "failed"})]
     args = payload.get("arguments", {})

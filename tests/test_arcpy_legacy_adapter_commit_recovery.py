@@ -109,3 +109,24 @@ def test_confirm_commit_keeps_backup_when_rename_and_restore_both_fail(tmp_path)
     # 線索，絕對不能被清掉。
     assert (tmp_path / "a.mxd.bak").exists()
     assert (tmp_path / "a.mxd.bak").read_bytes() == b"old content"
+
+
+def test_confirm_commit_disables_relative_paths_before_save(tmp_path):
+    """2026-10-23 真機實證：saveACopy 到暫存目錄時 ArcMap 會按暫存檔位置重算相對
+    路徑，rename 回原位後所有圖層 dataSource 被污染成 ..\\..\\Desktop\\Project 2
+    形態（每輪開+存累加一層），後續 GP action 即 ERROR 000732。保存前必須關閉
+    相對路徑儲存——tests/realmachine_*.py 驗收腳本早已一律如此（demo 報告 §4.2）。
+    """
+    fake_arcpy, fake_mapping, _, _ = _make_fake_arcpy(["roads"])
+    adapter = ArcMapLegacyAdapter(arcpy_module=fake_arcpy)
+    mxd = fake_mapping.MapDocument.return_value
+    target = tmp_path / "a.mxd"
+    target.write_bytes(b"old content")
+    mxd.saveACopy.side_effect = lambda path: Path(path).write_bytes(b"new content")
+
+    result = adapter.confirm_commit(
+        str(target), {"action": "export_layout", "output_path": str(tmp_path / "x.pdf")}
+    )
+
+    assert result["success"] is True
+    assert mxd.relativePaths is False

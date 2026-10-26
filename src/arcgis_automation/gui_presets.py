@@ -198,7 +198,7 @@ TASKS = [
         "needs_image": False,
         "needs_sources": False,
         "example_image": "",
-        "example_text": "請把 districts 圖層的全部屬性欄位匯出成 Excel 檔案，儲存到 C:\\temp\\districts_export.xlsx。",
+        "example_text": "請把 districts 圖層的全部屬性欄位匯出成 Excel 檔案，儲存到 C:\\temp\\districts_export.xls。",
     },
 ]
 

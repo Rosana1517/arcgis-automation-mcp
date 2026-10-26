@@ -100,6 +100,28 @@ def test_preview_geoprocessing_uses_isolated_output_but_commit_keeps_formal_path
     assert proposed["change_token"]
 
 
+def test_preview_kml_export_uses_isolated_output_but_commit_keeps_formal_path(tools, adapter):
+    """隔離清單必須含 kml_export：propose 只寫 preview 路徑，pending 保留正式 .kml
+    （2026-10-18 真機實證缺口：清單漏了它→confirm 被 OUTPUT_EXISTS 擋死）。"""
+    captured = {}
+
+    def propose(project_path, change_spec, preview_path):
+        captured["change_spec"] = change_spec
+        return {"diff_summary": "preview", "success": True}
+
+    adapter.propose_change = propose
+    job_id = _new_job(tools)
+    formal = "C:\\formal\\layer.kml"
+    proposed = tools.propose_change(
+        job_id, {"action": "kml_export", "layer": "roads", "output_path": formal})
+
+    assert captured["change_spec"]["_preview_mode"] is True
+    assert str(tools._preview_dir) in captured["change_spec"]["output_path"]
+    assert captured["change_spec"]["output_path"].endswith(".kml")
+    assert tools._store.get_pending_change(job_id)["change_spec"]["output_path"] == formal
+    assert proposed["change_token"]
+
+
 def test_preview_gp_output_name_has_no_hyphens(tools, adapter):
     """KF-031：shapefile 資料集名稱不接受連字號（ArcMap ERROR 000354
     "The name contains invalid characters"）。job_id（UUID）的連字號必須
