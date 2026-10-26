@@ -61,6 +61,18 @@ def build_buffer_argv(
     ]
 
 
+def build_run_argv(exe: str, algorithm: str, params: dict) -> List[str]:
+    """通用 qgis_process argv：[exe, run, <algorithm>, --, K=V...]。
+
+    表驅動多演算法用（union/difference/dissolve/centroids/savefeatures/
+    joinattributesbylocation…），免得每個演算法各寫一個 build_*_argv。params 以
+    插入順序輸出（dict 保序）。"""
+    argv = [exe, "run", algorithm, "--"]
+    for key, value in params.items():
+        argv.append("%s=%s" % (key, value))
+    return argv
+
+
 def build_reproject_argv(exe: str, input_path: str, output_path: str, target_crs: str) -> List[str]:
     """native:reprojectlayer 的 argv：把輸入投影到 target_crs（如 EPSG:3826）。
 

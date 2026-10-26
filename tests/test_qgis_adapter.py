@@ -114,7 +114,7 @@ def test_clip_and_intersection_dispatch(tmp_path):
 def test_unsupported_action_raises(tmp_path):
     with _ws(tmp_path), pytest.raises(UnsupportedActionError):
         _adapter([]).propose_change(str(tmp_path / "p.qgs"),
-                                    {"action": "dissolve", "output_path": str(tmp_path / "o.shp")},
+                                    {"action": "raster_calculator", "output_path": str(tmp_path / "o.shp")},
                                     str(tmp_path / "x.png"))
 
 
@@ -155,5 +155,54 @@ def test_read_state_reports_supported_actions_and_layers(tmp_path):
     qgs.write_text("<qgis><layername>捷運</layername><layername>公園</layername></qgis>",
                    encoding="utf-8")
     state = _adapter([]).read_state(str(qgs))
-    assert state["supported_actions"] == ["buffer", "clip", "intersection"]
+    assert state["supported_actions"] == [
+        "buffer", "centroids", "clip", "difference", "dissolve",
+        "export", "intersection", "reproject", "spatial_join", "union",
+    ]
     assert state["layers"] == ["捷運", "公園"]
+
+
+def test_dissolve_union_difference_centroids_export_dispatch(tmp_path):
+    calls = []
+    a = str(tmp_path / "a.shp")
+    b = str(tmp_path / "b.shp")
+    with _ws(tmp_path):
+        ad = _adapter(calls)
+        ad.propose_change("p.qgs", {"action": "dissolve", "input_features": a,
+                                    "output_path": str(tmp_path / "d.shp")}, "1.png")
+        ad.propose_change("p.qgs", {"action": "union", "input_features": a,
+                                    "overlay_features": b, "output_path": str(tmp_path / "u.shp")}, "2.png")
+        ad.propose_change("p.qgs", {"action": "difference", "input_features": a,
+                                    "overlay_features": b, "output_path": str(tmp_path / "x.shp")}, "3.png")
+        ad.propose_change("p.qgs", {"action": "centroids", "input_features": a,
+                                    "output_path": str(tmp_path / "c.shp")}, "4.png")
+        ad.propose_change("p.qgs", {"action": "export", "input_features": a,
+                                    "output_path": str(tmp_path / "e.gpkg")}, "5.png")
+    algos = [c[2] for c in calls]  # argv[2] 是演算法名
+    assert algos == ["native:dissolve", "native:union", "native:difference",
+                     "native:centroids", "native:savefeatures"]
+    assert "OVERLAY=" + b in calls[1]  # union 帶 overlay
+
+
+def test_reproject_dispatch_and_requires_target_crs(tmp_path):
+    calls = []
+    spec = {"action": "reproject", "input_features": str(tmp_path / "a.shp"),
+            "target_crs": "EPSG:4326", "output_path": str(tmp_path / "o.shp")}
+    with _ws(tmp_path):
+        _adapter(calls).propose_change("p.qgs", spec, "x.png")
+    assert "native:reprojectlayer" in calls[0] and "TARGET_CRS=EPSG:4326" in calls[0]
+    with _ws(tmp_path), pytest.raises(ValueError):
+        _adapter([]).propose_change("p.qgs", {"action": "reproject",
+            "input_features": str(tmp_path / "a.shp"), "output_path": str(tmp_path / "o.shp")}, "x.png")
+
+
+def test_spatial_join_dispatch_with_defaults(tmp_path):
+    calls = []
+    spec = {"action": "spatial_join", "input_features": str(tmp_path / "a.shp"),
+            "join_features": str(tmp_path / "j.shp"), "output_path": str(tmp_path / "o.shp")}
+    with _ws(tmp_path):
+        _adapter(calls).propose_change("p.qgs", spec, "x.png")
+    argv = calls[0]
+    assert "native:joinattributesbylocation" in argv
+    assert "JOIN=" + str(tmp_path / "j.shp") in argv
+    assert "PREDICATE=0" in argv and "METHOD=1" in argv

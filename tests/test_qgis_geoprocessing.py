@@ -13,6 +13,7 @@ from arcgis_automation.adapters.qgis_geoprocessing import (
     build_clip_argv,
     build_intersection_argv,
     build_reproject_argv,
+    build_run_argv,
     resolve_qgis_process,
     run_algorithm,
 )
@@ -33,6 +34,12 @@ def test_build_buffer_argv_has_core_params():
     assert "INPUT=in.shp" in argv
     assert "DISTANCE=300" in argv
     assert "OUTPUT=out.shp" in argv
+
+
+def test_build_run_argv_generic():
+    argv = build_run_argv(_EXE, "native:dissolve", {"INPUT": "a.shp", "OUTPUT": "o.shp"})
+    assert argv[:4] == [_EXE, "run", "native:dissolve", "--"]
+    assert "INPUT=a.shp" in argv and "OUTPUT=o.shp" in argv
 
 
 def test_build_clip_and_intersection_argv():
