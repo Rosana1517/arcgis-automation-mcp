@@ -18,6 +18,9 @@ from typing import Any
 # 具名常數取代裸字串狀態值，打字錯誤會在載入時就被 Python 抓到，而不是變成一筆髒資料。
 ADAPTER_ARCPY_PRO = "arcpy_pro"
 ADAPTER_ARCPY_LEGACY = "arcpy_legacy"
+# 雙棲第二引擎：QGIS（GDAL / qgis_process / PyQGIS 為運算核心，無 FlexNet 授權）。
+# 引擎選擇邏輯見 engine_selection.py；對應 adapter 實作於 Phase 2 接線。
+ADAPTER_QGIS = "qgis"
 
 _DEFAULT_DB_PATH = Path.home() / ".arcgis-automation" / "jobs.db"
 
