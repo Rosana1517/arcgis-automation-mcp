@@ -29,9 +29,10 @@ if str(_PROJECT_ROOT / "src") not in sys.path:
 # 工作區根（ARCGIS_WORKSPACE_ROOT）行程內備援（app 不傳 .mcp.json 的 env、
 # 崩潰重生又用快取舊命令，故自備；細節見 env_bootstrap）。須在 import 任何讀取
 # 工作區政策的模組前完成。
-from arcmap_mcp_server.env_bootstrap import apply_workspace_root_fallback  # noqa: E402
+from arcmap_mcp_server.env_bootstrap import apply_qgis_root_fallback, apply_workspace_root_fallback  # noqa: E402,E501
 
 apply_workspace_root_fallback(_PROJECT_ROOT)
+apply_qgis_root_fallback(_PROJECT_ROOT)  # 雙棲：自備 ARCGIS_QGIS_ROOT（qgis_root.txt）
 
 from arcgis_automation.engine_router import AdapterNotFoundError, detect_environment  # noqa: E402
 from .workflow_tool import run_workflow as _run_workflow  # noqa: E402

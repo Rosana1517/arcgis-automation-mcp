@@ -60,23 +60,34 @@ def build_arcmap_subprocess_env(workspace: str | None = None) -> dict[str, str]:
     return env
 
 
-def apply_workspace_root_fallback(project_root: Path) -> None:
-    """工作區根（ARCGIS_WORKSPACE_ROOT）行程內備援。
+def _apply_root_file_fallback(project_root: Path, filename: str, env_var: str) -> None:
+    """行程內自備某環境變數：既有值優先，否則讀專案根 <filename> 的首個非空非註解行。
 
-    2026-10-26 實證：本機 Claude 桌面 app 既不把 .mcp.json 的 env 傳給 stdio
-    子行程，崩潰重生時又用快取的舊啟動命令、不重讀 .mcp.json；任何靠 app 傳遞
-    env 或切換啟動腳本的做法都不可靠。故在行程內自備：既有環境變數優先，否則
-    讀專案根 workspace_root.txt 的首個非空非註解行（路徑放設定檔而非寫死程式碼）。
+    2026-10-26 實證：本機 Claude 桌面 app 既不把 .mcp.json 的 env 傳給 stdio 子行程，
+    崩潰重生時又用快取的舊啟動命令、不重讀 .mcp.json；任何靠 app 傳遞 env 或切換啟動
+    腳本的做法都不可靠。故把路徑放設定檔（UTF-8）而非寫死程式碼，啟動時由此補上。
     """
-    if os.environ.get("ARCGIS_WORKSPACE_ROOT", "").strip():
+    if os.environ.get(env_var, "").strip():
         return
     try:
-        lines = (project_root / "workspace_root.txt").read_text(
-            encoding="utf-8").splitlines()
+        lines = (project_root / filename).read_text(encoding="utf-8").splitlines()
     except OSError:
         return
-    for line in lines:
-        line = line.strip()
-        if line and not line.startswith("#"):
-            os.environ["ARCGIS_WORKSPACE_ROOT"] = line
+    for raw in lines:
+        value = raw.strip()
+        if value and not value.startswith("#"):
+            os.environ[env_var] = value
             return
+
+
+def apply_workspace_root_fallback(project_root: Path) -> None:
+    """工作區根（ARCGIS_WORKSPACE_ROOT）行程內備援：讀專案根 workspace_root.txt。"""
+    _apply_root_file_fallback(project_root, "workspace_root.txt", "ARCGIS_WORKSPACE_ROOT")
+
+
+def apply_qgis_root_fallback(project_root: Path) -> None:
+    """QGIS 安裝根（ARCGIS_QGIS_ROOT）行程內備援：讀專案根 qgis_root.txt。
+
+    讓 detect_qgis 在 app 不傳 env 的情況下仍能認得非標準安裝根（如 D:\\安裝位置），
+    MCP server 的 .qgs 分流才連得上 QgisAdapter。"""
+    _apply_root_file_fallback(project_root, "qgis_root.txt", "ARCGIS_QGIS_ROOT")
