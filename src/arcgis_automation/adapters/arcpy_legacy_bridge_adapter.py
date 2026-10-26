@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,10 @@ try:
 except ImportError:
     openpyxl = None
 
+# 只讀 / 冪等方法：授權握手瞬態卡死時可安全退避重試（見 _call 說明）。
+# propose_change / confirm_commit 是非冪等 GP 操作，嚴格不重試（避免重複套用）。
+_IDEMPOTENT_METHODS = frozenset({"product_info", "read_state"})
+
 _WORKER_SCRIPT = Path(__file__).resolve().parent.parent / "legacy_bridge_worker.py"
 _SRC_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -58,10 +63,12 @@ KNOWN_ERRORS: dict[str, type] = {
 
 
 class BridgeTimeoutError(AdapterError):
-    """Python 2.7 worker 逾時未回應。
+    """Python 2.7 worker 逾時未回應，且（對冪等方法）已用盡所有退避重試。
 
-    不代表 arcpy 動作失敗，但也不能假設它成功——呼叫端必須視為不確定狀態，
-    不能自動重試（重試 add_layer 這類非幂等操作可能造成重複套用）。
+    不代表 arcpy 動作失敗，但也不能假設它成功——呼叫端必須視為不確定狀態。
+    注意：冪等方法（product_info / read_state）會自動退避重試，因此本例外只會
+    在「重試全部失敗」後拋出；非冪等方法（propose_change / confirm_commit）
+    不重試，首次逾時即拋出。兩者都不應由呼叫端自動重試。
     """
 
 
@@ -162,24 +169,59 @@ class ArcMapLegacyBridgeAdapter:
         """
         _cleanup_bridge_temp(change_spec)
 
+    @staticmethod
+    def _retry_backoff_seconds() -> float:
+        """冪等方法逾時重試的退避秒數（預設 2.0，指數遞增：2, 4, 8…）。
+
+        可經環境變數 ARCGIS_BRIDGE_RETRY_BACKOFF_SECONDS 調整；
+        設 0 表示不等待（測試或極低延遲場景用）。
+        """
+        raw = os.environ.get("ARCGIS_BRIDGE_RETRY_BACKOFF_SECONDS", "2.0")
+        try:
+            val = float(raw)
+        except ValueError:
+            val = 2.0
+        return max(0.0, val)
+
     def _call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         request: dict[str, Any] = {"method": method}
         request.update(params)
 
-        try:
-            completed = subprocess.run(
-                [self._python27_exe, str(_WORKER_SCRIPT)],
-                input=json.dumps(request).encode("utf-8"),
-                capture_output=True,
-                timeout=self._timeout_seconds,
-                env=self._worker_env(),
-            )
-        except subprocess.TimeoutExpired:
-            raise BridgeTimeoutError(
-                f"Legacy worker 在 {self._timeout_seconds} 秒內沒有回應（method={method}）"
-                "——不確定 arcpy 那邊實際發生了什麼，不能自動重試。"
-            )
+        # ArcGIS 授權子系統（FlexNet 供應商守護進程 ARCGIS.exe）會「間歇性」在
+        # 授權握手層級卡死：壞窗口通常很短（數秒到數分鐘），過了就自癒。這種
+        # 瞬態卡死對「只讀 / 冪等」的探針（product_info / read_state）可以安全
+        # 退避重試——每次重試都是全新 subprocess，守護進程恢復時就能成功，把
+        # 「卡死失敗」轉成「略延遲的成功」。非冪等方法（propose_change /
+        # confirm_commit）嚴格不重試（見 BridgeTimeoutError：重試會重複套用）。
+        max_retries = 0
+        if method in _IDEMPOTENT_METHODS:
+            raw = os.environ.get("ARCGIS_BRIDGE_MAX_RETRIES", "1")
+            try:
+                max_retries = max(0, int(raw))
+            except ValueError:
+                max_retries = 1
 
+        for attempt in range(1 + max_retries):
+            try:
+                completed = subprocess.run(
+                    [self._python27_exe, str(_WORKER_SCRIPT)],
+                    input=json.dumps(request).encode("utf-8"),
+                    capture_output=True,
+                    timeout=self._timeout_seconds,
+                    env=self._worker_env(),
+                )
+                break
+            except subprocess.TimeoutExpired:
+                if attempt < max_retries:
+                    time.sleep(self._retry_backoff_seconds() * (2 ** attempt))
+                    continue
+                raise BridgeTimeoutError(
+                    f"Legacy worker 在 {self._timeout_seconds} 秒內沒有回應"
+                    f"（method={method}，已重試 {max_retries} 次仍逾時）"
+                    "——不確定 arcpy 那邊實際發生了什麼，不能自動重試。"
+                )
+
+        # completed 在此必定已賦值：逾時分支已經 raise，正常分支在 break 前賦值。
         output = completed.stdout.strip().decode("utf-8") if completed.stdout else ""
         stderr_text = (
             completed.stderr.decode("utf-8", errors="replace").strip() if completed.stderr else ""
