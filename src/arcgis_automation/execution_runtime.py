@@ -25,6 +25,19 @@ class WorkerTransport(Protocol):
     @property
     def finished_status(self) -> str | None: ...
 
+    @property
+    def supports_hard_kill(self) -> bool:
+        """`kill()` 是否**真的**終止了運算核心（B-3）。
+
+        這決定強制取消後誰負責清輸出：
+        - `True`（ArcGIS：`process.kill()` 真的殺子行程）→ runtime 立刻清，
+          因為 worker 已死，不會有人再清。
+        - `False`（QGIS：`qgis_process` 是 `subprocess.run` 內部建立的，worker
+          拿不到控制碼，只能設旗標）→ 子行程最長 300 秒後自行結束，此刻刪檔
+          只會與仍在寫檔的子行程競態；清理責任交回 worker（它在子行程返回後
+          會 `_discard_partial_output`）。
+        """
+
     def request(self, run_id: str, payload: dict) -> bytes: ...
 
     def run(self, request: bytes) -> Iterator[dict]: ...
@@ -45,7 +58,11 @@ class ActiveRunRegistry:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._runs: dict[str, tuple] = {}
+        # 型別參數不可省（獨立審查 B-4）：裸 tuple 會讓 cancel_run 取出的 handle
+        # 退化成 Any，send_cancel／wait_finished／finished／finished_status／kill
+        # 全部繞過 WorkerTransport 檢查——新 worker 少實作一個成員，mypy 不會紅，
+        # 只有真的取消時才炸。
+        self._runs: dict[str, tuple[WorkerTransport, str | None]] = {}
 
     def register(self, run_id: str, handle: WorkerTransport, output_path: str | None) -> None:
         with self._lock:
@@ -55,7 +72,7 @@ class ActiveRunRegistry:
         with self._lock:
             self._runs.pop(run_id, None)
 
-    def get(self, run_id: str) -> tuple | None:
+    def get(self, run_id: str) -> tuple[WorkerTransport, str | None] | None:
         with self._lock:
             return self._runs.get(run_id)
 
@@ -105,7 +122,12 @@ class ExecutionRuntime:
           run 已帶正常終態（succeeded/failed）收尾；正常收尾與取消的競態，
           無需也不該再取消
         - "cancelled_cooperatively"：grace 內收到**因取消而發出**的 FINISHED
-        - "cancelled_forced"：wait 逾時 → kill → 補記 RUN_CANCEL_TIMEOUT 鏈
+        - "cancelled_forced"：wait 逾時 → kill → 補記 RUN_CANCEL_TIMEOUT 鏈。
+          **語義分兩種（B-3）**：worker 支援硬殺（`supports_hard_kill=True`，
+          ArcGIS）時是真的終止了運算核心，輸出由 runtime 立即清；不支援時
+          （QGIS 的 `qgis_process`）只代表「已請求強制」，子行程最長 300 秒後
+          自行結束，輸出由 worker 返回後清理。回報字串相同，真相不同——呼叫端
+          不得把它讀成「子行程已死」。
 
         競態防護：wait_finished 逾時後、kill 之前重查 handle.finished——FINISHED
         若剛好在此窗口抵達，仍走合作分支，不誤殺已正常收尾的 run。另 KF-033：
@@ -131,7 +153,12 @@ class ExecutionRuntime:
         handle.kill()
         # send_cancel 的控制 sequence 未進 store，Error 直接落在該格（相鄰兩格補記）。
         self._supervisor.record_forced_cancellation(run_id, sequence, grace_seconds)
-        _remove_quietly(output_path)
+        if handle.supports_hard_kill:
+            # worker 真的被殺死 → 沒有人會再清輸出，runtime 現在清。
+            _remove_quietly(output_path)
+        # 不能硬殺的 worker（QGIS）：qgis_process 仍可能在寫檔（最長 300s），
+        # 此刻刪只會與寫檔競態（Windows 上多數變成無效刪除）。worker 在子行程
+        # 返回後會自行 _discard_partial_output，清理責任交回給它。
         return "cancelled_forced"
 
 

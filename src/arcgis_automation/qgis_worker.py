@@ -149,6 +149,17 @@ class QgisWorker:
     def wait_finished(self, timeout_seconds: float) -> bool:
         return self._finished.wait(timeout_seconds)
 
+    @property
+    def supports_hard_kill(self) -> bool:
+        """`kill()` 殺不掉 `qgis_process`——它是 `subprocess.run` 內部建立的（B-3）。
+
+        `qgis_geoprocessing.run_algorithm` 用 `subprocess.run(..., timeout=300)`，
+        worker 拿不到 Popen 控制碼，只能設旗標。所以強制取消後子行程仍可能寫檔
+        長達 300 秒：runtime **不得**在此刻刪輸出（會與寫檔競態），清理交給
+        `_execute_events` 在子行程返回後的 `_discard_partial_output`。
+        """
+        return False
+
     def kill(self) -> None:
         """標記停止（無法殺 qgis_process 子行程，見模組 docstring）。冪等。"""
         self._killed = True

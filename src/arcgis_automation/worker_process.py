@@ -129,6 +129,15 @@ class ArcGISWorkerProcess:
         """FINISHED 是否已在 timeout 內出現（否 → 呼叫端走強制 kill 階梯）。"""
         return self._finished.wait(timeout_seconds)
 
+    @property
+    def supports_hard_kill(self) -> bool:
+        """本 worker 的 `kill()` 真的終止子行程（B-3）。
+
+        `ArcGISWorkerProcess` 用 `process.kill()` 殺掉整個 Py2.7 子行程，所以
+        強制取消後沒有人會再清輸出 → runtime 必須立刻清（見 ExecutionRuntime）。
+        """
+        return True
+
     def kill(self) -> None:
         """強制 kill；冪等（已退出或已 kill 過都不再動作）。"""
         self._killed = True
