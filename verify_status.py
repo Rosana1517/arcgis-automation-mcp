@@ -41,7 +41,10 @@ FLAKY_REGISTRY = ROOT / "tests" / "FLAKY_REGISTRY.txt"
 GP_WIRED_TEST = "tests/test_realmachine_scripts_wired.py"
 OUT_DIR = ROOT / ".tmp"
 
-_FAILED_RE = re.compile(r"^FAILED\s+(\S+)")
+# re.M 不可省：pytest 的 "FAILED ..." 行在輸出字串中段，少了 MULTILINE 時 "^"
+# 只錨定整段字串開頭，finditer 永遠抓不到 → failed_ids=[] → 分類結果變成
+# 「確定性失敗：0」，把任何真實回歸洗成全綠（獨立審查 B-1，2026-10-27）。
+_FAILED_RE = re.compile(r"^FAILED\s+(\S+)", re.M)
 
 
 def _parse_counts(out: str):
@@ -95,6 +98,15 @@ def _load_flaky() -> list[str]:
     return toks
 
 
+def _parse_failed(result: dict) -> bool:
+    """pytest 報有失敗、卻一個失敗 id 都解析不出來 → 解析壞了，不是 0 失敗。
+
+    B-1 的核心不變式：**解析失敗不得等同 0 失敗**。少了這個判定，`_FAILED_RE`
+    一旦退化（例如漏了 re.M），快照會把任何真實回歸洗成「確定性失敗：0」。
+    """
+    return result.get("failed", 0) > 0 and not result.get("failed_ids")
+
+
 def _classify_failures(failed_ids: list[str], flaky: list[str]) -> dict:
     deterministic, flaky_hit = [], []
     for fid in failed_ids:
@@ -145,13 +157,16 @@ def main() -> int:
         "reason": "omit --probe-gp to avoid hanging on a possibly-stuck GP engine"}
 
     full_cls = _classify_failures(full["failed_ids"], flaky)
+    # 解析失敗 ≠ 0 失敗（B-1）：pytest 說有 failed，卻一個 id 都抓不到，代表
+    # 解析本身壞了。這種情況必須讓快照標紅，不能渲染成「確定性失敗：0」。
+    parse_failed = _parse_failed(full)
 
     # ---- render markdown ----
     lines = []
-    lines.append(f"# 状态快照（verify_status.py 生成，严禁手改宣称）")
-    lines.append(f"")
+    lines.append("# 状态快照（verify_status.py 生成，严禁手改宣称）")
+    lines.append("")
     lines.append(f"**生成时间**：{ts}（GMT+8）")
-    lines.append(f"**取证工具**：`verify_status.py` 当场实跑，非人工断言")
+    lines.append("**取证工具**：`verify_status.py` 当场实跑，非人工断言")
     lines.append("")
     lines.append("## 机器运行时状态（GP / ArcGIS 响应性）")
     lines.append("")
@@ -171,14 +186,19 @@ def main() -> int:
                  f"**{full['failed']} failed / {full['passed']} passed / "
                  f"{full['skipped']} skipped**")
     lines.append(f"  - 取证命令：`{full['cmd']}`")
-    if full_cls["deterministic"]:
+    if parse_failed:
+        lines.append(f"  - 🔴 **宣判不可信（解析失敗）**：pytest 報 `{full['failed']} failed`，"
+                     "但一個失敗 id 都解析不出來。")
+        lines.append("    - 解析失敗**不得**等同 0 失敗；此快照不可作為「全綠」依據。"
+                     "請先修 `verify_status.py` 的 `_FAILED_RE`。")
+    elif full_cls["deterministic"]:
         lines.append(f"  - 🔴 **确定性失败（{len(full_cls['deterministic'])}）**：")
         for fid in full_cls["deterministic"]:
             lines.append(f"    - `{fid}`")
     else:
         lines.append("  - 🟢 确定性失败：0（不含已知 flaky）")
     if full_cls["flaky"]:
-        lines.append(f"  - 🟡 已知 flaky（已隔离，不计入全绿）：")
+        lines.append("  - 🟡 已知 flaky（已隔离，不计入全绿）：")
         for fid in full_cls["flaky"]:
             lines.append(f"    - `{fid}`")
     lines.append("")
@@ -215,6 +235,8 @@ def main() -> int:
         "pytest_exe": exe, "flaky_tokens": flaky,
         "deterministic_failures": full_cls["deterministic"],
         "flaky_failures": full_cls["flaky"],
+        # B-1：failed>0 但 failed_ids 為空 = 解析壞了，不是 0 失敗。
+        "failed_ids_parse_failed": parse_failed,
     }, indent=2, ensure_ascii=False), encoding="utf-8")
 
     print(md)
