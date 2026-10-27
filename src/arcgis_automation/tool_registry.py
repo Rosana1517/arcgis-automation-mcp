@@ -53,6 +53,11 @@ def _schema(required: list[str]) -> dict[str, Any]:
 
 def default_tool_definitions() -> list[ToolDefinition]:
     common = ["arcmap", "arcgis_pro"]
+    # 雙棲（P1-1）：QGIS 只標它真的做得到的工具。buffer 是 GUI 的 Buffer 垂直
+    # 切片，已由 qgis_worker 實作並真機驗證；clip／intersection 等 action 的
+    # worker 分支尚未實作，故**不**在此放行（避免 registry 過了、執行期才
+    # UNSUPPORTED_TOOL 的矛盾）。export_layout／kml_export 是 ArcMap 專屬。
+    qgis_capable = ["arcmap", "arcgis_pro", "qgis"]
     return [
         ToolDefinition(
             name="add_layer",
@@ -65,7 +70,7 @@ def default_tool_definitions() -> list[ToolDefinition]:
             name="buffer",
             description="建立輸入圖層的 buffer 輸出",
             input_schema=_schema(["input_layer", "output_path", "distance"]),
-            supported_backends=common,
+            supported_backends=qgis_capable,
             execution_mapping="buffer",
         ),
         ToolDefinition(

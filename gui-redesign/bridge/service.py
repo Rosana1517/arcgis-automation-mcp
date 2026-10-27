@@ -38,11 +38,15 @@ PORT = int(os.environ.get("ARCGIS_BRIDGE_PORT", "8765"))
 DANGER_CONFIRM_TEXT = "確認執行"
 
 sys.path.insert(0, str(BRIDGE_DIR))
+from engines import (  # noqa: E402
+    environment_snapshot, probe_qgis, qgis_root_from_config, resolve_engine)
 from jobs import default_job, stage_workspace, stringify  # noqa: E402
 from probes import MapStateProbe, layer_facts, probe_environment  # noqa: E402
 from risk import assess_risk  # noqa: E402
+from runs_view import list_runs  # noqa: E402
 from store_meta import MetaStore  # noqa: E402
-from templates import TemplateStore, TemplateValidationError  # noqa: E402
+from templates import TemplateStore, TemplateValidationError  # noqa: E402,F401 — re-exported
+from templates_api import list_templates, save_template  # noqa: E402
 from tool_router import ToolRouter  # noqa: E402
 
 
@@ -59,12 +63,32 @@ class Bridge:
         os.environ["ARCGIS_RUN_STORE"] = str(RUN_STORE_PATH)
         self.workspace = stage_workspace()
         os.environ["ARCGIS_WORKSPACE_ROOT"] = str(self.workspace)
+        # P1-1：QGIS 安裝根走 P0-3 的檔案式慣例（qgis_root.txt），GUI 與 MCP
+        # server 因此用同一套設定；probe 只讀事實、永不拋例外。
+        qgis_root_from_config(REPO_ROOT)
         from arcgis_automation import composition_root
+        from arcgis_automation.engine_router import AdapterNotFoundError
 
-        self.orchestrator = composition_root.build_buffer_orchestrator(
-            run_store_path=Path(RUN_STORE_PATH))
-        # 依 tool_id 惰性建立的編排器（buffer / kml_export 共用同一 run_store 與 workspace）。
-        self._router = ToolRouter(RUN_STORE_PATH, self.orchestrator)
+        # 雙棲（P1-1）：ArcGIS 引擎不在（未安裝或授權壞掉）時，橋接仍必須起得來
+        # ——否則只想用 QGIS 的客戶端連 GUI 都開不了。此時主編排器換成 QGIS 版
+        # （只借用它的 run store／事件流），arcmap 的請求會在 plan 階段明確報錯。
+        try:
+            self.orchestrator = composition_root.build_buffer_orchestrator(
+                run_store_path=Path(RUN_STORE_PATH))
+            self._arcmap_profile, self._arcmap_error = self.orchestrator._profile, None
+        except AdapterNotFoundError as exc:
+            from arcgis_automation.qgis_orchestration import (
+                build_qgis_buffer_orchestrator,
+            )
+            self.orchestrator = build_qgis_buffer_orchestrator(
+                run_store_path=Path(RUN_STORE_PATH))
+            self._arcmap_profile = None
+            self._arcmap_error = str(exc)
+        # 依 (引擎, tool_id) 惰性建立的編排器（共用同一 run_store 與 workspace）。
+        # ArcGIS 不在時 primary 傳 None：arcmap 請求改走惰性建立、由 composition_root
+        # 拋出明確的「找不到引擎」錯誤，而不是誤用 QGIS 的編排器。
+        self._router = ToolRouter(
+            RUN_STORE_PATH, self.orchestrator if self._arcmap_profile else None)
         self._lock = threading.Lock()       # preview（含 _pending 記憶體）序列化
         self._exec_lock = threading.Lock()  # 單一 worker 實例，執行必須序列化
         self._meta = MetaStore(LABELS_PATH, SPECS_PATH, AUDIT_PATH)
@@ -73,10 +97,27 @@ class Bridge:
         self.last_cancel: str | None = None
         self.last_cancel_run: str | None = None
         self.cancel_log: list[dict] = []
-        self.environment = probe_environment(self.orchestrator._profile)
+        # 引擎事實：QGIS 只做「有沒有裝、在哪」的檔案級探測（快）；版本探測
+        # 要起 qgis_process 子行程，延後到第一次讀 environment 才做。
+        self._qgis = probe_qgis(with_version=False)
+        self._environment = probe_environment(self.orchestrator._profile)
         self._mapstate = MapStateProbe(
             SEED_MXD, getattr(self.orchestrator._profile, "python_executable", None))
         self.reconciled = self._reconcile_orphans()
+
+    # ── 環境快照（GUI 顯示用；QGIS 版本第一次讀取時才探測）───────────
+    @property
+    def environment(self) -> dict:
+        if "engines" not in self._environment:
+            if self._qgis.get("available") and not self._qgis.get("version"):
+                self._qgis = probe_qgis(self._qgis.get("root"), with_version=True)
+            environment_snapshot(self._arcmap_profile or self.orchestrator._profile,
+                                 self._environment, self._qgis)
+        return self._environment
+
+    @property
+    def qgis_available(self) -> bool:
+        return bool(self._qgis.get("available"))
 
     # ── 作業標籤持久化（QA S7：reload 後標籤不應退回預設名）────────
     @property
@@ -103,11 +144,15 @@ class Bridge:
 
     # ── plan：零副作用預覽 + 風險分級（G-A1 第一段）──────────────
     def plan(self, text: str | None = None, arguments: dict | None = None,
-             tool: str = "buffer") -> dict:
+             tool: str = "buffer", engine: str | None = None,
+             project_path: str | None = None) -> dict:
         """自然語言（或直接給 arguments）→ 預覽 + 風險；不建 run、不寫事件。
 
         digest 由 orchestrator.preview 寫進記憶體 pending，是 /api/execute 的
         準入憑證——執行時 arguments 必須逐字相同。tool 決定 registry 合約與預設任務。
+        engine：None／"auto" 時依引數副檔名推斷（.qgs→qgis、.mxd→arcmap），
+        推不出來才用預設 arcmap——P1-1 的雙引擎入口。project_path 只作為
+        「引擎判定 + 留痕」的專案依據，會併進 arguments（GUI 用它指定 .qgs）。
         """
         if arguments is None:
             if tool == "kml_export":
@@ -117,7 +162,10 @@ class Bridge:
             stem = "buffer_output_%s_%03d" % (
                 time.strftime("%H%M%S"), int(time.time() * 1000) % 1000)
             arguments = default_job(stem)
-        orch = self._router.get(tool)
+        if project_path:
+            arguments = dict(arguments, project_path=project_path)
+        chosen = resolve_engine(engine, arguments, self.qgis_available)
+        orch = self._router.get(tool, chosen)
         with self._lock:
             preview = orch.preview(arguments)
         risk = assess_risk(arguments, str(self.workspace), self.layer_facts(), tool=tool)
@@ -125,26 +173,20 @@ class Bridge:
         label = (text or default_label).strip()
         self._meta.audit("plan", digest=preview["digest"], label=label,
                          risk_level=risk["level"], rules_version=risk["rules_version"],
-                         rules_sha256=risk["rules_sha256"])
+                         rules_sha256=risk["rules_sha256"], engine=chosen)
         return {"digest": preview["digest"], "arguments": arguments,
-                "risk": risk, "label": label, "tool": tool}
-
-    def dispatch(self, text: str) -> dict:
-        """（相容端點）自然語言 → 預覽+風險；不再自動執行（G-A1 拆除自動核准）。
-
-        正式鏈：POST /api/plan → 人工確認 → POST /api/execute。
-        """
-        return self.plan(text=text)
+                "risk": risk, "label": label, "tool": tool, "engine": chosen}
 
     # ── 執行（背景執行緒，HTTP 立即返回）──────────────────────
     def execute_async(self, arguments: dict, preview_digest: str,
                       approved_by: str, label: str, approve_text: str | None = None,
-                      tool: str = "buffer") -> dict:
+                      tool: str = "buffer", engine: str | None = None) -> dict:
         """G-A1 兩段式的第二段：digest 閘 + 真人核准 + danger typed confirmation。
 
         - preview_digest 必須是本實例先前 plan/preview 過且尚未執行的指紋
           （orchestrator.submit 比對 pending；arguments 亦須逐字相同）；
-        - tool 必須與 plan 時一致，否則 pending 落在另一個編排器上，submit 找不到；
+        - tool／engine 必須與 plan 時一致，否則 pending 落在另一個編排器上，
+          submit 找不到（雙引擎下 engine 是 pending 的另一半鍵）；
         - risk 由服務端重算（前端送來的 risk 一律丟棄——零信任）；
         - danger 且未帶 typed confirmation → RiskNotAcknowledged，不建 run。
         """
@@ -153,7 +195,8 @@ class Bridge:
             raise ValueError("approved_by 不可為空——核准必須綁定真人")
         if not preview_digest:
             raise ValueError("preview_digest 不可為空——執行前必須先 plan/preview")
-        orch = self._router.get(tool)
+        chosen = resolve_engine(engine, arguments, self.qgis_available)
+        orch = self._router.get(tool, chosen)
         risk = assess_risk(arguments, str(self.workspace), self.layer_facts(), tool=tool)
         if risk["level"] == "danger" and (approve_text or "").strip() != DANGER_CONFIRM_TEXT:
             raise RiskNotAcknowledged(risk)
@@ -164,7 +207,7 @@ class Bridge:
         self._meta.audit("execute", run_id=run_id, approved_by=approver,
                          digest=preview_digest, label=label,
                          risk_level=risk["level"], rules_version=risk["rules_version"],
-                         rules_sha256=risk["rules_sha256"])
+                         rules_sha256=risk["rules_sha256"], engine=chosen)
 
         def _run() -> None:
             with self._exec_lock:
@@ -175,14 +218,20 @@ class Bridge:
 
         threading.Thread(target=_run, daemon=True).start()
         return {"run_id": run_id, "status": "accepted",
-                "digest": preview_digest, "risk": risk}
+                "digest": preview_digest, "risk": risk, "engine": chosen}
 
     def cancel(self, run_id: str) -> dict:
-        """取消可能等到 worker 檢查點（ArcMap 啟動時可達十餘秒），故丟背景。"""
+        """取消可能等到 worker 檢查點（ArcMap 啟動時可達十餘秒），故丟背景。
+
+        雙引擎：取消必須送到「跑這一筆的那個引擎」的 runtime——run 的
+        runtime_id 就是引擎，查不到才退回主編排器（舊行為）。
+        """
+        orch = self._orchestrator_for_run(run_id)
+
         def _run() -> None:
             started = time.time()
             try:
-                self.last_cancel = self.orchestrator.cancel(run_id)
+                self.last_cancel = orch.cancel(run_id)
             except Exception as exc:
                 self.last_cancel = "%s: %s" % (type(exc).__name__, exc)
             self.last_cancel_run = run_id
@@ -209,45 +258,26 @@ class Bridge:
 
     # ── 範本（GeoAIChat 能力③：成功 run → 可復用，復走同一條鏈）──
     def templates_list(self) -> dict:
-        return {"templates": self._templates.list()}
+        return list_templates(self._templates)
 
     def templates_save(self, payload: dict) -> dict:
-        """兩種來源：
-        ① run_id——只綁 accepted/succeeded 的 run，steps 由服務端從該 run
-           自身規格重建（客戶端送的 steps 丟棄，杜絕串改，C3）；
-        ② steps——手動工作流/新增工作流，過純資料契約校驗。
-        """
-        run_id = payload.get("run_id")
-        if run_id:
-            run = self.orchestrator._run_store.get_run(str(run_id))
-            if not run or run.get("status") not in ("accepted", "succeeded"):
-                raise TemplateValidationError(
-                    "run 不存在或狀態不允許存為範本（需 accepted/succeeded）")
-            spec = self._meta.spec_for(str(run_id))
-            if not spec or not isinstance(spec.get("arguments"), dict):
-                raise TemplateValidationError("找不到該 run 的規格（run_specs 側表無記錄）")
-            args = spec["arguments"]
-            steps = [{
-                "name": "緩衝分析 Buffer_analysis",
-                "tool": "Buffer_analysis",
-                "params": [{"k": k, "v": stringify(v)} for k, v in args.items()],
-            }]
-            doc = {
-                "name": (payload.get("name") or spec.get("label") or "Buffer 範本").strip(),
-                "trigger": payload.get("trigger") or "manual",
-                "agent": payload.get("agent") or "",
-                "steps": steps,
-                "job": args,
-            }
-            return self._templates.save(doc)
-        doc = {
-            "name": payload.get("name"),
-            "trigger": payload.get("trigger") or "manual",
-            "agent": payload.get("agent") or "",
-            "steps": payload.get("steps"),
-            "job": payload.get("job"),
-        }
-        return self._templates.save(doc)
+        """業務邏輯在 templates_api（自本檔拆出：單檔 300 行上限）。"""
+        return save_template(self._templates, self._meta,
+                             self.orchestrator._run_store, payload, stringify)
+
+    def _orchestrator_for_run(self, run_id: str):
+        """找出跑這筆 run 的編排器（雙引擎取消／診斷用）；查不到退回主編排器。"""
+        try:
+            run = self.orchestrator._run_store.get_run(run_id)
+        except Exception:  # 查不到就當沒有——取消端點不得因查詢失敗而 500
+            run = None
+        runtime_id = (run or {}).get("runtime_id")
+        if runtime_id in ("qgis", "arcmap"):
+            try:
+                return self._router.get("buffer", runtime_id)
+            except Exception:
+                pass
+        return self.orchestrator
 
     def diagnostics(self) -> dict:
         """排障快照：最近一次取消的語義、背景例外、鎖與佇列狀態。"""
@@ -264,35 +294,7 @@ class Bridge:
             "reconciled_orphans": self.reconciled,
         }
 
-    # ── 查詢（轉成 GUI 可直接渲染的形狀）──────────────────────
+    # ── 查詢（轉成 GUI 可直接渲染的形狀；轉換在 runs_view）──────────
     def list_runs(self) -> list[dict]:
-        store = self.orchestrator._run_store
-        summaries = store.list_runs(limit=50)
-        specs = self._meta.specs()
-        # 批量讀取（一條 IN 查詢一次連接）：逐個 replay_events 會把 51 次
-        # SQLite 連接串進輪詢路徑，Windows 上響應被拖到 5s+（2026-10-18 實測）。
-        events_by_run = store.replay_events_many([s["run_id"] for s in summaries])
-        out = []
-        for s in summaries:
-            rid = s["run_id"]
-            events = events_by_run.get(rid, [])
-            progress = None
-            result_outputs = None
-            for ev in events:
-                if ev["event_type"] == "Progress":
-                    progress = ev["payload"]
-                elif ev["event_type"] == "Result":
-                    result_outputs = ev["payload"].get("outputs")
-            spec = specs.get(rid)
-            out.append({
-                "run_id": rid,
-                "status": s["status"],
-                "runtime_id": s.get("runtime_id"),
-                "created_at": s.get("created_at"),
-                "label": self.labels.get(rid, "Buffer run · " + rid[:8]),
-                "events": events,
-                "progress": progress,
-                "result": result_outputs,
-                "spec": spec,  # submit 當下落的規格側表（運行記錄→範本的數據源）
-            })
-        return out
+        return list_runs(self.orchestrator._run_store, self._meta.specs(),
+                         self.labels)

@@ -3,10 +3,37 @@ from __future__ import annotations
 
 import os
 import threading
+from typing import Iterator, Protocol
 
 from arcgis_automation.execution_service import ExecutionPlan
 from arcgis_automation.execution_supervisor import ExecutionSupervisor
-from arcgis_automation.worker_process import ArcGISWorkerProcess, WorkerProcessError
+from arcgis_automation.worker_process import WorkerProcessError
+
+
+class WorkerTransport(Protocol):
+    """runtime 需要的 worker 介面（雙棲：ArcGIS Py2.7 子行程與 QGIS worker 同構）。
+
+    `QgisWorker` 刻意與 `ArcGISWorkerProcess` 同介面（見 qgis_worker.py 的
+    docstring），但兩者沒有繼承關係——把 runtime 的參數標註寫死成後者，等於
+    逼 QGIS 去繼承一個含 Py2.7 啟動邏輯的具體類別。這裡改用結構型別，把
+    「runtime 到底用了哪些成員」寫成明示契約：少一個成員 mypy 立刻報錯。
+    """
+
+    @property
+    def finished(self) -> bool: ...
+
+    @property
+    def finished_status(self) -> str | None: ...
+
+    def request(self, run_id: str, payload: dict) -> bytes: ...
+
+    def run(self, request: bytes) -> Iterator[dict]: ...
+
+    def send_cancel(self, run_id: str, sequence: int) -> None: ...
+
+    def wait_finished(self, timeout_seconds: float) -> bool: ...
+
+    def kill(self) -> None: ...
 
 
 class ActiveRunRegistry:
@@ -20,7 +47,7 @@ class ActiveRunRegistry:
         self._lock = threading.Lock()
         self._runs: dict[str, tuple] = {}
 
-    def register(self, run_id: str, handle: ArcGISWorkerProcess, output_path: str | None) -> None:
+    def register(self, run_id: str, handle: WorkerTransport, output_path: str | None) -> None:
         with self._lock:
             self._runs[run_id] = (handle, output_path)
 
@@ -34,7 +61,7 @@ class ActiveRunRegistry:
 
 
 class ExecutionRuntime:
-    def __init__(self, worker: ArcGISWorkerProcess, supervisor: ExecutionSupervisor) -> None:
+    def __init__(self, worker: WorkerTransport, supervisor: ExecutionSupervisor) -> None:
         self._worker, self._supervisor = worker, supervisor
         self._registry = ActiveRunRegistry()
         # 已送出取消請求的 run（供事件流結束後判定補寫 cancelled 或 failed）

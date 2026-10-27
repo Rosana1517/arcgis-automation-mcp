@@ -93,9 +93,13 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             target = None
         if target is None or static_root not in target.parents:
-            self.send_response(403); self.end_headers(); return
+            self.send_response(403)
+            self.end_headers()
+            return
         if not target.exists():
-            self.send_response(404); self.end_headers(); return
+            self.send_response(404)
+            self.end_headers()
+            return
         ctype = ("text/html; charset=utf-8" if target.suffix == ".html"
                  else "application/javascript; charset=utf-8")
         data = target.read_bytes()
@@ -113,7 +117,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/" or path == "/index.html":
             return self._serve_static("arcgis-console.html")
         if path == "/favicon.ico":
-            self.send_response(204); self.end_headers(); return
+            self.send_response(204)
+            self.end_headers()
+            return
         if path.startswith("/vendor/"):
             return self._serve_static(path.lstrip("/"))
         if path == "/api/environment":
@@ -134,7 +140,8 @@ class Handler(BaseHTTPRequestHandler):
             after = int(qs.get("after", "0"))
             events = self.bridge.orchestrator._run_store.replay_events(rid, after_sequence=after)
             return self._send_json({"run_id": rid, "events": events})
-        self.send_response(404); self.end_headers()
+        self.send_response(404)
+        self.end_headers()
 
     def do_POST(self):
         if not self._guard_request(post=True):
@@ -148,7 +155,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self._send_json(self.bridge.plan(
                     arguments=body.get("arguments") or {},
-                    tool=body.get("tool") or "buffer"))
+                    tool=body.get("tool") or "buffer",
+                    engine=body.get("engine"),
+                    project_path=body.get("project_path")))
             except Exception as exc:
                 return self._send_json({"error": "%s: %s" % (type(exc).__name__, exc)}, code=400)
         if path == "/api/plan":
@@ -156,7 +165,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self._send_json(self.bridge.plan(
                     text=body.get("text"), arguments=body.get("arguments"),
-                    tool=body.get("tool") or "buffer"))
+                    tool=body.get("tool") or "buffer",
+                    engine=body.get("engine"),
+                    project_path=body.get("project_path")))
             except Exception as exc:
                 return self._send_json({"error": "%s: %s" % (type(exc).__name__, exc)}, code=400)
         if path == "/api/execute":
@@ -171,6 +182,7 @@ class Handler(BaseHTTPRequestHandler):
                     label=body.get("label") or "Buffer run",
                     approve_text=body.get("approve_text"),
                     tool=body.get("tool") or "buffer",
+                    engine=body.get("engine"),
                 ))
             except RiskNotAcknowledged as exc:
                 return self._send_json(
@@ -182,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             # 相容端點：現在只做「自然語言 → 預覽+風險」（G-A1 拆除自動核准）。
             body = self._read_json()
             try:
-                return self._send_json(self.bridge.dispatch(body.get("text", "")))
+                return self._send_json(self.bridge.plan(text=body.get("text", "")))
             except Exception as exc:
                 return self._send_json({"error": "%s: %s" % (type(exc).__name__, exc)}, code=400)
         if path == "/api/templates":
@@ -196,7 +208,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(self.bridge.cancel(body.get("run_id", "")))
         if path == "/api/reveal":
             return self._reveal(self._read_json().get("path") or "")
-        self.send_response(404); self.end_headers()
+        self.send_response(404)
+        self.end_headers()
 
     def _reveal(self, target: str):
         """在檔案總管選取輸出檔（QA S3）。
