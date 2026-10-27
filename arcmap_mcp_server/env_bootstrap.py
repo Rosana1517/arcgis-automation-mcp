@@ -8,7 +8,16 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
+
+_WORKSPACE_PURPOSE = (
+    "ARCGIS_WORKSPACE_ROOT 未設定，所有專案讀寫都會被工作區邊界政策拒絕"
+    "（D-018 fail closed）"
+)
+_QGIS_PURPOSE = (
+    "ARCGIS_QGIS_ROOT 未設定，QGIS（.qgs）專案不可用；ArcGIS（.mxd）路徑不受影響"
+)
 
 
 def build_arcmap_subprocess_env(workspace: str | None = None) -> dict[str, str]:
@@ -60,34 +69,61 @@ def build_arcmap_subprocess_env(workspace: str | None = None) -> dict[str, str]:
     return env
 
 
-def _apply_root_file_fallback(project_root: Path, filename: str, env_var: str) -> None:
+def _report_missing_config(path: Path, filename: str, purpose: str,
+                           empty: bool = False) -> None:
+    """缺檔／空檔時在 stderr 給出可採取行動的明確錯誤（P0-3）。
+
+    刻意不 raise：MCP client 只會把伺服器崩潰顯示成「連線中斷」，反而看不到
+    原因；留在 stderr 既讓營運者看得到，也保住 health_check／doctor 可診斷。
+    """
+    reason = "內容沒有任何非註解路徑" if empty else "檔案不存在"
+    sys.stderr.write(
+        "[arcmap_mcp_server] 設定錯誤：%s（%s）。%s。\n"
+        "  → 請複製 %s.example 為 %s，並在第一個非註解行填入實際路徑"
+        "（見 快速開始.md「部署設定」）。\n"
+        % (reason, path, purpose, filename, filename)
+    )
+    sys.stderr.flush()
+
+
+def _apply_root_file_fallback(project_root: Path, filename: str, env_var: str,
+                              purpose: str = "") -> str:
     """行程內自備某環境變數：既有值優先，否則讀專案根 <filename> 的首個非空非註解行。
 
     2026-10-26 實證：本機 Claude 桌面 app 既不把 .mcp.json 的 env 傳給 stdio 子行程，
     崩潰重生時又用快取的舊啟動命令、不重讀 .mcp.json；任何靠 app 傳遞 env 或切換啟動
     腳本的做法都不可靠。故把路徑放設定檔（UTF-8）而非寫死程式碼，啟動時由此補上。
+
+    回傳 "env"（環境變數已設定）、"file"（由檔案補上）、"missing"（無 env 且無檔）、
+    "empty"（有檔但沒有可用路徑）——供測試與啟動診斷判別，不再默默失敗。
     """
     if os.environ.get(env_var, "").strip():
-        return
+        return "env"
+    path = project_root / filename
     try:
-        lines = (project_root / filename).read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
-        return
+        _report_missing_config(path, filename, purpose or env_var)
+        return "missing"
     for raw in lines:
         value = raw.strip()
         if value and not value.startswith("#"):
             os.environ[env_var] = value
-            return
+            return "file"
+    _report_missing_config(path, filename, purpose or env_var, empty=True)
+    return "empty"
 
 
-def apply_workspace_root_fallback(project_root: Path) -> None:
+def apply_workspace_root_fallback(project_root: Path) -> str:
     """工作區根（ARCGIS_WORKSPACE_ROOT）行程內備援：讀專案根 workspace_root.txt。"""
-    _apply_root_file_fallback(project_root, "workspace_root.txt", "ARCGIS_WORKSPACE_ROOT")
+    return _apply_root_file_fallback(
+        project_root, "workspace_root.txt", "ARCGIS_WORKSPACE_ROOT", _WORKSPACE_PURPOSE)
 
 
-def apply_qgis_root_fallback(project_root: Path) -> None:
+def apply_qgis_root_fallback(project_root: Path) -> str:
     """QGIS 安裝根（ARCGIS_QGIS_ROOT）行程內備援：讀專案根 qgis_root.txt。
 
     讓 detect_qgis 在 app 不傳 env 的情況下仍能認得非標準安裝根（如 D:\\安裝位置），
     MCP server 的 .qgs 分流才連得上 QgisAdapter。"""
-    _apply_root_file_fallback(project_root, "qgis_root.txt", "ARCGIS_QGIS_ROOT")
+    return _apply_root_file_fallback(
+        project_root, "qgis_root.txt", "ARCGIS_QGIS_ROOT", _QGIS_PURPOSE)

@@ -76,3 +76,19 @@ test_assets/layout_seed.mxd
 # 工具本機狀態與 runtime log：非產品碼
 .workbuddy-ai/
 logs/
+
+# 部署設定（P0-3）：實際檔案含個人／本機路徑，不進版控。
+# 範本見同目錄的 workspace_root.txt.example / qgis_root.txt.example。
+workspace_root.txt
+qgis_root.txt
+
+# GUI 控制台（P0-6）：只納入原始碼與設計文件。
+# 以下為真機執行期產物——圖資、資料庫（*.db 已全域排除）、日誌與截圖，
+# 每次跑都會重生，體積大且與程式碼無關。
+gui-redesign/bridge/workspace/
+gui-redesign/final/shots/
+gui-redesign/bridge/*.log
+
+# 調查過程的暫存腳本與日誌（非產品碼）。
+scratchpad/
+.tmp_pytest_full.log

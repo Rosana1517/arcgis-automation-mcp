@@ -10,6 +10,13 @@ requires-python = ">=3.9"
 # 都丟 TypeError 也沒人發現。
 testpaths = ["tests", "arcmap_mcp_server/tests"]
 pythonpath = ["src", "."]
+# P0-5：pre-commit 只跑「純程式碼正確性」的測試。以下 marker 的測試需要
+# 真機／GP 引擎／最新 EXE，改由 verify_status.py 與建置流程負責。
+markers = [
+    "realmachine: 需要真機（ArcMap／QGIS／EXE）才成立的驗收測試；不進 pre-commit",
+    "gp: 需要可用的 ArcGIS GP 引擎；不進 pre-commit",
+    "dist_smoke: 驗證 dist/ EXE 新舊度；改源碼後必然轉紅（AGENTS.md R6），不進 pre-commit",
+]
 
 [tool.ruff]
 line-length = 100

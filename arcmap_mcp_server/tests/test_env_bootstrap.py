@@ -38,3 +38,31 @@ def test_workspace_root_fallback_still_works(tmp_path, monkeypatch):
     apply_workspace_root_fallback(tmp_path)
     import os
     assert os.environ["ARCGIS_WORKSPACE_ROOT"] == "C:\\ws"
+
+
+# ── P0-3：缺檔／空檔必須給出可採取行動的明確錯誤，不能默默失敗 ──────────────
+
+def test_missing_workspace_file_reports_actionable_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("ARCGIS_WORKSPACE_ROOT", raising=False)
+    status = apply_workspace_root_fallback(tmp_path)
+    err = capsys.readouterr().err
+    assert status == "missing"
+    assert "[arcmap_mcp_server] 設定錯誤" in err
+    assert "workspace_root.txt.example" in err
+    assert "fail closed" in err
+
+
+def test_empty_qgis_file_reports_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("ARCGIS_QGIS_ROOT", raising=False)
+    (tmp_path / "qgis_root.txt").write_text("# 只有註解\n\n", encoding="utf-8")
+    status = apply_qgis_root_fallback(tmp_path)
+    err = capsys.readouterr().err
+    assert status == "empty"
+    assert "qgis_root.txt.example" in err
+    assert "ArcGIS（.mxd）路徑不受影響" in err
+
+
+def test_existing_env_short_circuits_without_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ARCGIS_QGIS_ROOT", "E:\\qgis")
+    assert apply_qgis_root_fallback(tmp_path) == "env"
+    assert capsys.readouterr().err == ""

@@ -49,6 +49,7 @@ def test_run_in_arcmap_corrupt_result_file_returns_structured_error(tmp_path):
     assert result.error["type"] == "RunnerResultUnreadable"
 
 
+@pytest.mark.realmachine
 @pytest.mark.skipif(not os.path.exists(ARCGIS_PY), reason="需要 ArcMap 10.4.1 Python")
 def test_run_in_arcmap_surfaces_worker_error_with_non_ascii_message(tmp_path):
     """真機回歸：worker 錯誤訊息含中文時，仍須回報真正的 ValueError，

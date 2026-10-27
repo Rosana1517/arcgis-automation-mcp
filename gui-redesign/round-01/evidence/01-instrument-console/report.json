@@ -1,0 +1,40 @@
+[
+  {
+    "file": "page.png",
+    "state": null,
+    "size": "1280x800",
+    "zoom": 1,
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": [
+      {
+        "rule": "englishLabel",
+        "label": "中文界面里的英文大写标签",
+        "count": 11,
+        "examples": [
+          "div.meter「AGENT · GPT-5」",
+          "div.en「REGISTERED」",
+          "div.en「DECOMPOSE」"
+        ]
+      },
+      {
+        "rule": "contrastLow",
+        "label": "文字对比度不达标（正文低于 4.5:1，大字低于 3:1）",
+        "count": 30,
+        "examples": [
+          "div.no「01」（3.44:1）",
+          "div.en「REGISTERED」（3.44:1）",
+          "div.no「02」（3.44:1）"
+        ]
+      },
+      {
+        "rule": "longMeasure",
+        "label": "正文行太长",
+        "count": 1,
+        "examples": [
+          "div.field「用自然語言描述這次作業，例如：將 500m 內建」（每行约 80 字）"
+        ]
+      }
+    ]
+  }
+]

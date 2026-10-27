@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>方向 C — 指挥舱 Mission Deck</title>
+<style>
+  :root{
+    --void:#0B0D0E; --deck:#121517; --slab:#1A1E21;
+    --line:#23282C; --line-2:#2E3439;
+    --text:#E8EAE8; --dim:#8A8F94; --faint:#565C61;
+    --mint:#7BE8B0; --amber:#F5B841; --red:#FF6B57; --cyan:#6FD3E7;
+    --mono:Consolas,"Cascadia Mono",ui-monospace,Menlo,monospace;
+    --sans:"Microsoft JhengHei","PingFang TC",sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1280px;height:800px}
+  body{background:var(--void);color:var(--text);font-family:var(--sans);
+    font-size:14px;line-height:1.5;overflow:hidden;display:flex;flex-direction:column}
+
+  /* 顶部信号带 */
+  .band{height:40px;flex:none;background:var(--deck);border-bottom:1px solid var(--line);
+    display:flex;align-items:center;padding:0 20px;gap:22px;
+    font-family:var(--mono);font-size:11.5px;color:var(--dim);letter-spacing:.04em}
+  .band .clock{color:var(--text)}
+  .sig{display:flex;align-items:center;gap:6px;white-space:nowrap}
+  .led{width:6px;height:6px;flex:none}
+  .led.run{background:var(--amber)} .led.ok{background:var(--mint)}
+  .led.wait{background:var(--cyan)}
+  .band .state{margin-left:auto;color:var(--amber)}
+  .wsm{display:flex;gap:14px}
+  .wsm span{color:var(--faint)}
+  .wsm .on{color:var(--text);border-bottom:2px solid var(--amber);padding-bottom:2px}
+
+  /* 上区：巨型状态 + 核准块 */
+  .stage{flex:none;height:300px;display:flex;border-bottom:1px solid var(--line)}
+
+  .hero{flex:1;padding:26px 32px 18px;display:flex;flex-direction:column;
+    justify-content:space-between;min-width:0}
+  .hero .eyebrow{font-family:var(--mono);font-size:11px;color:var(--faint);
+    letter-spacing:.22em}
+  .hero .state{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}
+  .hero .state .word{font-size:76px;font-weight:900;line-height:1.05;
+    color:var(--amber);letter-spacing:.02em}
+  .hero .state .rid{font-family:var(--mono);font-size:24px;color:var(--text)}
+  .hero .state .rid .d{color:var(--faint)}
+  .hero .cmd{font-size:14.5px;color:var(--dim);max-width:640px;line-height:1.55}
+  .mega-read{display:flex;gap:44px;align-items:flex-end}
+  .mr .k{font-family:var(--mono);font-size:10px;color:var(--faint);letter-spacing:.16em}
+  .mr .v{font-family:var(--mono);font-size:40px;font-weight:700;line-height:1.1;
+    color:var(--text);white-space:nowrap}
+  .mr .v small{font-size:16px;color:var(--dim);font-weight:400}
+  .mr.amber .v{color:var(--amber)}
+  .mr.mint .v{color:var(--mint)}
+
+  /* 核准亮块（反白） */
+  .gate{width:300px;flex:none;background:#F2F1EC;color:#14171A;
+    display:flex;flex-direction:column;padding:18px 20px;gap:10px}
+  .gate .t{font-size:12px;font-weight:700;letter-spacing:.2em;color:#14171A;
+    border-bottom:2px solid #14171A;padding-bottom:6px}
+  .gate .rid{font-family:var(--mono);font-size:13.5px;font-weight:700}
+  .gate .cmd{font-size:12px;line-height:1.5;color:#3C403F}
+  .gate .wait{font-family:var(--mono);font-size:11px;color:#B3402A;margin-top:auto}
+  .gate .acts{display:flex;gap:8px}
+  .gate .acts span{flex:1;text-align:center;font-size:13px;font-weight:700;
+    padding:8px 0;letter-spacing:.12em}
+  .gate .yes{background:#14171A;color:#F2F1EC}
+  .gate .no{border:1.5px solid #14171A;color:#14171A}
+
+  /* 电报流 */
+  .telegraph{flex:1;min-height:0;padding:12px 20px 8px;overflow:hidden}
+  .tl-head{display:flex;gap:20px;font-family:var(--mono);font-size:10px;
+    color:var(--faint);letter-spacing:.2em;border-bottom:1px solid var(--line);
+    padding-bottom:6px;margin-bottom:6px}
+  .stream{font-family:var(--mono);font-size:12.5px;line-height:1.62}
+  .line{display:flex;gap:14px;white-space:nowrap;padding:1px 8px;margin:0 -8px}
+  .line .ts{color:var(--faint);flex:none;width:92px}
+  .line .ev{flex:none;width:170px;color:var(--dim)}
+  .line .pl{color:var(--faint);overflow:hidden;text-overflow:ellipsis}
+  .line.ok .ev{color:var(--mint)}
+  .line.wait .ev{color:var(--cyan)} .line.wait .pl{color:var(--cyan)}
+  .line.run .ev{color:var(--amber)} .line.run .pl{color:var(--amber)}
+  .line.inv{background:var(--text);color:var(--void)}
+  .line.inv .ts,.line.inv .pl{color:var(--void)}
+  .line.inv .ev{color:#B3402A;font-weight:700}
+
+  /* 指令行 */
+  .cli{flex:none;border-top:1px solid var(--line);background:var(--deck);
+    padding:12px 20px;display:flex;align-items:center;gap:14px;
+    font-family:var(--mono);font-size:14px}
+  .cli .prompt{color:var(--mint);font-weight:700}
+  .cli .in{flex:1;color:var(--faint);white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis}
+  .cli .in .caret{display:inline-block;width:9px;height:17px;background:var(--mint);
+    vertical-align:-2px;margin-left:2px;animation:blink 1.1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .cli .agent{font-size:11px;color:var(--dim);border:1px solid var(--line-2);
+    padding:5px 10px;white-space:nowrap}
+  .cli .go{background:var(--mint);color:var(--void);font-family:var(--sans);
+    font-weight:700;font-size:13.5px;padding:8px 26px;letter-spacing:.2em}
+</style>
+</head>
+<body>
+
+<!-- 顶部信号带 -->
+<div class="band">
+  <span class="clock">16:49:12</span>
+  <span class="sig"><span class="led run"></span>RUNNING ×1</span>
+  <span class="sig"><span class="led wait"></span>AWAITING ×1</span>
+  <span class="sig"><span class="led ok"></span>AGENT GPT-5</span>
+  <div class="wsm"><span class="on">自然語言</span><span>手動工作流</span><span>新增工作流</span></div>
+  <span class="state">SYSTEM · NOMINAL</span>
+</div>
+
+<div class="stage">
+  <!-- 巨型状态 -->
+  <div class="hero">
+    <div>
+      <div class="eyebrow">CURRENT RUN · 第四工位 執行</div>
+      <div class="state" style="margin-top:10px">
+        <span class="word">執行中</span>
+        <span class="rid">run<span class="d">-</span>20261016<span class="d">-</span>8f3c</span>
+      </div>
+      <div class="cmd" style="margin-top:10px">將 500m 內 10,000 個建物點位做緩衝分析，輸出到 projects 工作地理資料庫</div>
+    </div>
+    <div class="mega-read">
+      <div class="mr amber"><div class="k">進度 PCT</div><div class="v">64.1%</div></div>
+      <div class="mr"><div class="k">要素 ROWS</div><div class="v">6,412<small> / 10,000</small></div></div>
+      <div class="mr"><div class="k">寫出 WRITTEN</div><div class="v">16.8<small> MB / 26.4</small></div></div>
+      <div class="mr"><div class="k">預計剩餘 ETA</div><div class="v">7m 12s</div></div>
+    </div>
+  </div>
+
+  <!-- 核准亮块 -->
+  <div class="gate">
+    <div class="t">核准門 · GATE</div>
+    <div class="rid">run-20261016-71d2</div>
+    <div class="cmd">河川 100m 緩衝 ∩ 淹水潛勢圖層，輸出統計表 · 拆解 3 步</div>
+    <div class="acts"><span class="yes">核准</span><span class="no">退回</span></div>
+    <div class="wait">已等待 3m41s</div>
+  </div>
+</div>
+
+<!-- 电报流 -->
+<div class="telegraph">
+  <div class="tl-head"><span>TIMESTAMP</span><span>EVENT</span><span>PAYLOAD</span></div>
+  <div class="stream">
+    <div class="line ok"><span class="ts">16:44:52.908</span><span class="ev">RUN_FINISHED</span><span class="pl">run-6b01 · succeeded · 23.76s</span></div>
+    <div class="line inv"><span class="ts">16:46:31.007</span><span class="ev">APPROVAL_REQUESTED</span><span class="pl">run-71d2 · steps=3 · waiting 3m41s</span></div>
+    <div class="line"><span class="ts">16:42:07.213</span><span class="ev">RUN_REGISTERED</span><span class="pl">run-8f3c · source=nl</span></div>
+    <div class="line"><span class="ts">16:42:07.540</span><span class="ev">TOOL_CALL</span><span class="pl">env.workspace = projects.gdb</span></div>
+    <div class="line"><span class="ts">16:42:08.102</span><span class="ev">TOOL_CALL</span><span class="pl">Buffer_analysis(建物點位, 500m)</span></div>
+    <div class="line run"><span class="ts">16:49:12.446</span><span class="ev">PROGRESS</span><span class="pl">6412/10000 rows · 16.8MB · eta 7m12s</span></div>
+    <div class="line"><span class="ts">16:49:12.446</span><span class="ev">PROGRESS</span><span class="pl">batch 13/16 flushed · 0.4MB/s</span></div>
+    <div class="line"><span class="ts">16:49:12.446</span><span class="ev">PROGRESS</span><span class="pl">worker heartbeat ok · gil released</span></div>
+  </div>
+</div>
+
+<!-- 指令行 -->
+<div class="cli">
+  <span class="prompt">›</span>
+  <span class="in">用自然語言描述這次作業：將 500m 內建物點位做緩衝分析，輸出到 projects.gdb<span class="caret"></span></span>
+  <span class="agent">AGENT · GPT-5</span>
+  <span class="go">執行</span>
+</div>
+
+</body>
+</html>

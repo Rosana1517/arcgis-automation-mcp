@@ -106,7 +106,10 @@ def test_detect_qgis_finds_first_existing_install_dir():
     orig = sel._glob.glob
     sel._glob.glob = fake_glob
     try:
-        got = sel.detect_qgis(globs=globs, isdir=lambda p: True)
+        # env={} 隔離：全套件跑時，arcmap_mcp_server/tests 先 import server.py，
+        # 會由 qgis_root.txt 把 ARCGIS_QGIS_ROOT 寫進行程環境；不隔離就會
+        # 回傳真機的 D:\安裝位置，而不是本測試造的假 glob 結果。
+        got = sel.detect_qgis(globs=globs, isdir=lambda p: True, env={})
     finally:
         sel._glob.glob = orig
     assert got == r"C:\Program Files\QGIS 3.20.1"

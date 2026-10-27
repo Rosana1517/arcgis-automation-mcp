@@ -1,6 +1,7 @@
 import json
 import zipfile
 
+from arcmap_mcp_server import diagnostics as diagnostics_module
 from arcmap_mcp_server.diagnostics import collect_diagnostics
 
 
@@ -24,8 +25,12 @@ def test_diagnostics_includes_audit_log_without_secrets(tmp_path):
 
 
 def test_diagnostics_can_include_arcmap_summary(tmp_path, monkeypatch):
+    # 直接 patch 同一個模組物件。用字串形式（"arcmap_mcp_server.diagnostics..."）
+    # 在全套件跑時可能解析到另一個模組實例，patch 靜默失效、真的去探 ArcMap，
+    # 於是 payload 沒有 health 而 KeyError——只在完整套件出現的偽紅。
     monkeypatch.setattr(
-        "arcmap_mcp_server.diagnostics._arcmap_summary",
+        diagnostics_module,
+        "_arcmap_summary",
         lambda: {"status": "success", "health": {"version": "10.4.1", "is_licensed": True}},
     )
     path = collect_diagnostics(tmp_path / "out", include_arcmap=True)

@@ -1,0 +1,39 @@
+{
+ "scope": "kml_export MCPTools-layer propose/confirm isolation + adapter-layer gap status",
+ "script": "tests/realmachine_kml_export_isolation_verify.py (273 lines)",
+ "driver": "C:/Program Files/Python39/python.exe -> ArcMapLegacyBridgeAdapter -> C:/Python27/ArcGIS10.4/python.exe",
+ "summary": "5 cases, 1 FAIL, 0 NOT_RUN (exit 1)",
+ "cases": [
+  {
+   "case": "case0_preflight",
+   "status": "PASS",
+   "reason": "layers=['trace_points3'] seeded into workspace mxd"
+  },
+  {
+   "case": "case1_generated_code_scope",
+   "status": "PASS",
+   "reason": "arcmap_mcp_server/*.py zero kml_export references; generated code raises unknown action on real Py2.7 (fail-closed); _gp_preview_output routing not applied -> isolation duty lives at MCPTools layer (mcp_tools.py:96-97)"
+  },
+  {
+   "case": "case2_mcp_propose_isolation",
+   "status": "PASS",
+   "reason": "MCPTools.propose_change sent _preview_mode=True + _preview_output_path under preview_dir; formal path zero artifact; preview KML valid pure-Python fallback 2 placemarks"
+  },
+  {
+   "case": "case3_mcp_confirm_formal",
+   "status": "PASS",
+   "reason": "MCPTools.confirm_commit success=True; formal KML 317 bytes sha256=fada512c5ba4; no OUTPUT_EXISTS"
+  },
+  {
+   "case": "case4_adapter_layer_gap",
+   "status": "FAIL",
+   "reason": "adapter-layer gap (to be fixed): arcpy_legacy_adapter.py:117-119 requires BOTH _preview_mode and _preview_output_path; single-flag direct adapter propose wrote formal path gap_formal.kml (317 bytes)"
+  }
+ ],
+ "artifacts": {
+  "mcp_propose_preview.kml": "fada512c5ba41c6f5bae5fe1112e11d94ab0c65cdd21b01d54a2f731e122db07",
+  "mcp_confirm_formal.kml": "fada512c5ba41c6f5bae5fe1112e11d94ab0c65cdd21b01d54a2f731e122db07",
+  "adapter_gap_formal.kml": "fada512c5ba41c6f5bae5fe1112e11d94ab0c65cdd21b01d54a2f731e122db07",
+  "verify.log": "deliverables/gstack/kml-mcp-isolation-2026-10-20\\verify.log"
+ }
+}

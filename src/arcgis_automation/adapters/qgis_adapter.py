@@ -5,8 +5,9 @@
 - 複用 distance_contract（D-019）與 workspace_paths（SA-01/D-018）兩套既有契約。
 - 操作「資料層」（shp/gpkg 等 OGR 格式）的路徑，不編輯 .qgs 專案本體（Phase 4）。
   read_state best-effort 從 .qgs 取圖層名。
-- preview/commit 契約同 legacy：呼叫端（mcp_tools）預覽模式會把 output_path 改寫成
-  隔離暫存，故 propose 不落地正式產物；confirm 寫正式 output_path 並拒覆寫（SPEC S2）。
+- preview/commit 契約：隔離責任在 adapter 自己（P0-1）——propose 一律寫到
+  正式輸出同層的 `_qgis_preview/`，不依賴呼叫端是否設定 `_preview_output_path`；
+  confirm 寫正式 output_path 並拒覆寫（SPEC S2）。
 """
 from __future__ import annotations
 
@@ -46,6 +47,10 @@ _SUPPORTED_ACTIONS = frozenset(
 
 _LAYERNAME_RE = re.compile(r"<layername>(.*?)</layername>", re.IGNORECASE | re.DOTALL)
 
+# propose 的隔離目錄名（與 ArcGIS 的 `_arcgis_preview` 同構）。放在正式輸出同層，
+# 因此必然仍在工作區邊界內（output_path 已先過 ensure_path_within_workspace）。
+_PREVIEW_DIR_NAME = "_qgis_preview"
+
 
 class UnsupportedActionError(ValueError):
     """change_spec 的 action 不在 QGIS 支援範圍內。"""
@@ -73,11 +78,22 @@ class QgisAdapter:
     def propose_change(
         self, project_path: str, change_spec: dict[str, Any], preview_path: str
     ) -> dict[str, Any]:
+        """預覽一律寫到 adapter 自建的隔離目錄，永不觸碰正式 output_path。
+
+        P0-1：隔離責任收進 adapter，不依賴呼叫端是否設定 `_preview_output_path`。
+        MCP server 路徑（qgis_route.py）從不設該欄位，過去因此讓 propose 直接寫
+        正式輸出，接著 confirm 被「拒絕覆寫」（SPEC S2）擋死，流程自相矛盾。
+        """
         self._require_supported(change_spec)
         inputs, output = self._resolve_paths(change_spec)
-        preview_output = change_spec.get("_preview_output_path") or output
+        preview_output = self._preview_output_for(output)
         summary = self._execute(change_spec, inputs, preview_output)
-        return {"success": True, "diff_summary": summary, "unsupported_options": []}
+        return {
+            "success": True,
+            "diff_summary": summary,
+            "unsupported_options": [],
+            "preview_output_path": preview_output,
+        }
 
     def confirm_commit(self, project_path: str, change_spec: dict[str, Any]) -> dict[str, Any]:
         self._require_supported(change_spec)
@@ -117,6 +133,19 @@ class QgisAdapter:
             raise ValueError("action '%s' 缺少 output_path" % action)
         output = ensure_path_within_workspace(change_spec["output_path"], role="output_path")
         return inputs, output
+
+    def _preview_output_for(self, output: str) -> str:
+        """回傳隔離的預覽輸出路徑（與 ArcGIS 的 `_arcgis_preview` 同構）。
+
+        放在正式輸出的同層 `_qgis_preview/`：output 已通過工作區邊界檢查，故
+        隔離目錄必在邊界內；重複 propose 只覆蓋同名檔、不在系統暫存累積。
+        副檔名保持不變，qgis_process 才能依格式寫出（.shp 會一併產生
+        .shx/.dbf/.prj 等同名側檔）。
+        """
+        absolute = os.path.abspath(output)
+        preview_dir = os.path.join(os.path.dirname(absolute), _PREVIEW_DIR_NAME)
+        os.makedirs(preview_dir, exist_ok=True)
+        return os.path.join(preview_dir, os.path.basename(absolute))
 
     def _exe(self) -> str:
         return self._resolve_exe(self._qgis_root) if self._qgis_root else self._resolve_exe()

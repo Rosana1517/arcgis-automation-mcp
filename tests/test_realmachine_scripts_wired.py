@@ -25,6 +25,10 @@ from pathlib import Path
 
 import pytest
 
+# P0-5：本檔以 subprocess 跑真機驗收腳本，需要可用的 ArcMap／GP 引擎。
+# 不進 pre-commit（該機器上引擎可能掛掉），改由 verify_status.py 手動／nightly 跑。
+pytestmark = pytest.mark.realmachine
+
 TESTS_DIR = Path(__file__).parent
 ARCGIS_PYTHON = Path(r"C:\Python27\ArcGIS10.4\python.exe")
 

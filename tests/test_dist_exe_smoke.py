@@ -37,6 +37,10 @@ from pathlib import Path
 
 import pytest
 
+# P0-5：EXE 新舊度護欄不進 pre-commit——改任何源碼都必然轉紅（AGENTS.md R6），
+# 修法是重建 EXE，不是擋 commit。改由建置流程與 verify_status.py 負責。
+pytestmark = pytest.mark.dist_smoke
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = REPO_ROOT / "dist"
 

@@ -6,7 +6,6 @@ import subprocess
 
 import pytest
 
-from arcgis_automation.adapters import qgis_geoprocessing as gp
 from arcgis_automation.adapters.qgis_geoprocessing import (
     QgisBackendError,
     build_buffer_argv,

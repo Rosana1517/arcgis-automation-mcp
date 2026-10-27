@@ -1,0 +1,14 @@
+# ARCGIS_WORKSPACE_ROOT 行程內備援設定（server.py 於啟動時讀取）。
+# 首個非空、非 # 開頭的行會被當成工作區根目錄。
+# 既有的 ARCGIS_WORKSPACE_ROOT 環境變數優先，此檔只在未設定時生效。
+#
+# 安裝步驟（P0-3）：
+#   1. 複製本檔為 workspace_root.txt（放在同一個目錄）。
+#   2. 把下方範例路徑改成你的工作區根目錄（必須是已存在的資料夾）。
+#   3. 重啟 arcmap server。
+#
+# 未設定且缺檔時，server 會在 stderr 印出明確錯誤；所有專案讀寫都會被
+# 工作區邊界政策拒絕（D-018 fail closed）。
+#
+# 範例：C:\Users\你的帳號\Documents\GIS
+C:\path\to\your\workspace

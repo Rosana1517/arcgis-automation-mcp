@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "project": "ArcGIS 自動化助手 GUI 重設計",
+  "brief": "同一屏工作台首屏：一次正在执行的缓冲分析 run（进度 64%）、一个待核准 run、结构化事件日志流、自然语言下发入口；三候选共用同一份示例数据，差异在构图、信息组织、字体气质、色彩关系与疏密。",
+  "round": "01",
+  "nativeViewport": "1280x800",
+  "candidates": [
+    {
+      "id": "instrument-console",
+      "name": "A · 测控台 Instrument Console",
+      "concept": "把每一次运行当成一次测绘任务来操控——仪表、信号、刻度，操作像站在测控台前，报出的是仪器读数",
+      "typography": "Microsoft JhengHei Bold 标题 + Consolas 等宽数据（读数/时间/ID），正文 14px、日志 12px",
+      "palette": ["#14171A", "#E8A33D", "#5EC4A8", "#9BA3AC"],
+      "traits": [
+        "横向任务流带：五工位时间轴 + 当前 run 放大面板 + 示波器式进度线",
+        "无左侧栏；右侧固定事件日志抽屉",
+        "工业仪器质感：刻线、状态灯、等宽读数"
+      ],
+      "source": "candidates/01-instrument-console.html"
+    },
+    {
+      "id": "map-sheet-desk",
+      "name": "B · 图幅工作台 Map Sheet Desk",
+      "concept": "作业像铺在图板上的图幅——内容有边界、批注在页边、红线一画即定，界面是一张正在被填写的作业单",
+      "typography": "PMingLiU 衬线标题 + Microsoft JhengHei 正文 14.5px，编号与读数 Consolas",
+      "palette": ["#E9E4D3", "#2C4A7C", "#C0392B", "#8B8672"],
+      "traits": [
+        "编辑式版面：宽幅图幅正文栏 + 页边批注日志栏",
+        "待核准项以红线圈注 + 核准/退回印章",
+        "纸面网格底纹、图幅角标、进度标尺"
+      ],
+      "source": "candidates/02-map-sheet-desk.html"
+    },
+    {
+      "id": "mission-deck",
+      "name": "C · 指挥舱 Mission Deck",
+      "concept": "运行队列像一支待发的机组——状态全景一屏看尽，单点聚焦用巨型字砸下来，日志像指挥舱的滚动电报",
+      "typography": "JhengHei Black 76px 巨型状态字 + Consolas 等宽电报流 12.5px",
+      "palette": ["#0B0D0E", "#F5B841", "#7BE8B0", "#8A8F94"],
+      "traits": [
+        "垂直叙事：巨型状态字 + 反白核准亮块 + 密集电报日志",
+        "顶部窄信号带 + 底部指令行（终端语法）",
+        "高对比硬切，异常事件整行反色"
+      ],
+      "source": "candidates/03-mission-deck.html"
+    }
+  ]
+}

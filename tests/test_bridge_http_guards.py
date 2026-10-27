@@ -45,6 +45,11 @@ def live_server(tmp_path_factory):
     存取並在 teardown 歸還。
     """
     from http_api import Handler, _HOST_ALLOWLIST
+    from arcgis_automation import composition_root
+    from arcgis_automation.engine_router import DetectedEnvironment
+    from arcgis_automation.jobs_store import ADAPTER_ARCPY_LEGACY
+
+    real_build = composition_root.build_buffer_orchestrator
 
     run_store = tmp_path_factory.mktemp("bridge-http-guards") / "runs.db"
     saved_store = service.RUN_STORE_PATH
@@ -69,6 +74,14 @@ def live_server(tmp_path_factory):
                 return {}
 
         service.MapStateProbe = _NoMapState
+        # 護欄測試不需要真的 ArcGIS：Bridge() 會呼叫 build_buffer_orchestrator，
+        # 其 detect_environment 預設參數在定義時就綁死 engine_router 的函式，
+        # 直接 patch 模組屬性無效。這裡包一層注入固定的 LEGACY 偵測結果，
+        # 讓測試與機器授權狀態脫鉤（引擎掛掉時原本 10 個護欄測試全 ERROR）。
+        composition_root.build_buffer_orchestrator = lambda **kw: real_build(
+            detect_environment=lambda: DetectedEnvironment(
+                ADAPTER_ARCPY_LEGACY, r"C:\Python27\ArcGIS10.4\python.exe"),
+            **kw)
         bridge = service.Bridge()
 
         Handler.bridge = bridge
@@ -87,6 +100,7 @@ def live_server(tmp_path_factory):
         service.RUN_STORE_PATH = saved_store
         service.probe_environment = saved_probe
         service.MapStateProbe = saved_mapstate
+        composition_root.build_buffer_orchestrator = real_build
         for key, value in saved_env.items():
             if value is None:
                 _os.environ.pop(key, None)

@@ -1,0 +1,36 @@
+[PASS] case0_preflight layers=['trace_points3', 'TRACE_~1', 'audit_points_ascii']
+[PASS] case1_generated_code_scope MCP 腳本鏈不處理 kml_export（arcmap_mcp_server 零引用、真機 unknown action fail-closed）；隔離責任在 MCPTools 層（case2/case3 覆蓋）
+[PASS] case2_mcp_propose_isolation adapter 收到 _preview_mode/_preview_output_path=C:\Users\Tong\Desktop\PROJEC~1\ARCGIS~1\TMP~1\kmliso-0yo_yuvo\ws\previews\preview_b4487b64_92f2_4517_959a_b928f50dcb3e_output.kml；正式路徑無產物；preview KML pure-Python fallback placemarks=2
+[PASS] case3_mcp_confirm_formal confirm 成功；正式 KML 317 bytes sha256=fada512c5ba4（未撞 OUTPUT_EXISTS）
+[FAIL] case4_adapter_layer_gap 適配器層缺口（待修）：arcpy_legacy_adapter.py:117-119 單帶 _preview_mode 未重導向，preview 直寫正式路徑 C:\Users\Tong\Desktop\PROJEC~1\ARCGIS~1\TMP~1\kmliso-0yo_yuvo\ws\gap_formal.kml（317 bytes）
+WORKSPACE: C:\Users\Tong\Desktop\PROJEC~1\ARCGIS~1\TMP~1\kmliso-0yo_yuvo\ws
+{
+ "results": [
+  {
+   "case": "case0_preflight",
+   "status": "PASS",
+   "reason": "layers=['trace_points3', 'TRACE_~1', 'audit_points_ascii']"
+  },
+  {
+   "case": "case1_generated_code_scope",
+   "status": "PASS",
+   "reason": "MCP 腳本鏈不處理 kml_export（arcmap_mcp_server 零引用、真機 unknown action fail-closed）；隔離責任在 MCPTools 層（case2/case3 覆蓋）"
+  },
+  {
+   "case": "case2_mcp_propose_isolation",
+   "status": "PASS",
+   "reason": "adapter 收到 _preview_mode/_preview_output_path=C:\\Users\\Tong\\Desktop\\PROJEC~1\\ARCGIS~1\\TMP~1\\kmliso-0yo_yuvo\\ws\\previews\\preview_b4487b64_92f2_4517_959a_b928f50dcb3e_output.kml；正式路徑無產物；preview KML pure-Python fallback placemarks=2"
+  },
+  {
+   "case": "case3_mcp_confirm_formal",
+   "status": "PASS",
+   "reason": "confirm 成功；正式 KML 317 bytes sha256=fada512c5ba4（未撞 OUTPUT_EXISTS）"
+  },
+  {
+   "case": "case4_adapter_layer_gap",
+   "status": "FAIL",
+   "reason": "適配器層缺口（待修）：arcpy_legacy_adapter.py:117-119 單帶 _preview_mode 未重導向，preview 直寫正式路徑 C:\\Users\\Tong\\Desktop\\PROJEC~1\\ARCGIS~1\\TMP~1\\kmliso-0yo_yuvo\\ws\\gap_formal.kml（317 bytes）"
+  }
+ ]
+}
+SUMMARY: 5 cases, 1 FAIL, 0 NOT_RUN

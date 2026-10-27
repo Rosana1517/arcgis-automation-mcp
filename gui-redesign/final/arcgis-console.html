@@ -1,0 +1,2089 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>ArcGIS 自動化 · 測控台 — 完整原型</title>
+<style>
+  :root{
+    --bg:#F4F6F9; --panel:#FFFFFF; --panel-2:#EEF1F5; --panel-3:#E4E9F0;
+    --line:#E3E8EE; --line-strong:#CBD3DC; --border-soft:rgba(16,24,40,.07);
+    --text:#1B2432; --text-dim:#4A5568; --text-faint:#7C8798;
+    --amber:#E8A33D; --amber-ink:#8A5E00; --amber-soft:rgba(232,163,61,.20);
+    --green:#33A06B; --green-ink:#1E7A4F; --green-soft:rgba(51,160,107,.12);
+    --red:#D6544E; --red-ink:#B3261E; --red-soft:rgba(214,84,78,.12);
+    --blue:#4A90D9; --blue-ink:#2B6CB0; --blue-soft:rgba(74,144,217,.14);
+    --r-lg:10px; --r-md:8px; --r-sm:6px;
+    --sh-1:0 1px 2px rgba(16,24,40,.06); --sh-2:0 6px 20px rgba(16,24,40,.10); --sh-3:0 18px 48px rgba(16,24,40,.16);
+    --mono:Consolas,"Cascadia Mono",ui-monospace,Menlo,monospace;
+    --sans:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  /* 響應式：填滿視窗（GUI 原生窗口 / 任意瀏覽器尺寸都不再被裁切）；
+     低於最小尺寸時 body 出滾動條，而不是把內容切掉。 */
+  html,body{width:100%;height:100vh;min-width:1080px;min-height:680px}
+  body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;
+    line-height:1.6;overflow:auto;display:flex;flex-direction:column}
+
+  /* ── v3 全局質感：卡片=10px 圓角+1px 邊+sh-1；細滾動條 ── */
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#CBD3DC;border-radius:6px;border:2px solid var(--bg)}
+  ::-webkit-scrollbar-thumb:hover{background:#A9B4C0}
+  .map-panel,.mp-layers,.dbody,.editor-body,.tpl-body,.logs{scrollbar-width:thin;
+    scrollbar-color:#CBD3DC transparent}
+
+  /* ── 顶部信号带（v3：與地圖感知條合併為一列 ~50px）── */
+  .signal-band{height:50px;flex:none;border-bottom:1px solid var(--line);
+    display:flex;align-items:center;padding:0 20px;gap:18px;background:var(--panel)}
+  .brand{font-weight:700;letter-spacing:.06em;font-size:14px;white-space:nowrap}
+  .brand .dot{color:var(--amber)}
+  .workspaces{display:flex;background:var(--panel-2);border:1px solid var(--border-soft);
+    border-radius:99px;padding:3px;gap:3px}
+  .ws{padding:5px 16px;font-size:12.5px;color:var(--text-dim);white-space:nowrap;background:none;
+    border:none;border-radius:99px;font-family:inherit;cursor:pointer;
+    transition:color .15s ease,background .15s ease}
+  .ws:hover:not(.on){color:var(--text)}
+  .ws.on{background:var(--amber);color:#14171A;font-weight:700;box-shadow:var(--sh-1)}
+  .band-meters{margin-left:auto;display:flex;gap:8px;font-family:var(--mono);font-size:12px;color:var(--text-dim)}
+  .meter{display:flex;align-items:center;gap:6px;white-space:nowrap;background:var(--panel-2);
+    border:1px solid var(--border-soft);border-radius:var(--r-md);padding:3px 10px}
+  .led{width:7px;height:7px;border-radius:50%;background:var(--green);flex:none}
+  .led.warn{background:var(--amber)} .led.err{background:var(--red)} .led.blue{background:var(--blue)}
+  .led.pulse{animation:pulse 1.6s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+  /* ── 主体 ───────────────────────────────── */
+  .main{flex:1;display:flex;min-height:0}
+  .flow{flex:1;display:flex;flex-direction:column;min-width:0}
+
+  /* 工位标头 */
+  .stations{flex:none;display:grid;grid-template-columns:repeat(5,1fr);
+    border-bottom:1px solid var(--line);background:var(--panel)}
+  .station{padding:12px 18px 10px;border-right:1px solid var(--line)}
+  .station:last-child{border-right:none}
+  .station .no{font-family:var(--mono);font-size:11px;color:var(--text-faint);letter-spacing:.12em}
+  .station .name{font-size:13px;font-weight:700;margin-top:1px}
+  .station .en{font-family:var(--mono);font-size:11px;color:var(--text-faint);letter-spacing:.08em}
+  .station.on{background:var(--panel-2)}
+  .station.on .name,.station.on .no{color:var(--amber-ink)}
+
+  /* 流带 */
+  .band{flex:1;position:relative;padding:14px 20px 16px;overflow:hidden}
+
+  /* 佇列空佔位（v3：置中 hero 卡 + 範例指令，消除空白死域） */
+  .empty-slot{position:absolute;top:90px;left:50%;transform:translateX(-50%);width:520px;
+    border:1px solid var(--line);border-radius:var(--r-lg);padding:26px 30px 24px;text-align:center;
+    background:var(--panel);box-shadow:var(--sh-2)}
+  .empty-slot .t{font-size:17px;font-weight:700;color:var(--text)}
+  .empty-slot .s{font-size:12.5px;color:var(--text-dim);margin-top:6px;line-height:1.7}
+  .empty-slot .hero-egs{margin-top:16px;display:flex;flex-direction:column;gap:8px}
+  .hero-eg{display:flex;align-items:center;gap:10px;text-align:left;width:100%;
+    background:var(--panel-2);border:1px solid var(--border-soft);border-radius:var(--r-md);
+    padding:9px 13px;color:var(--text-dim);font-family:var(--sans);font-size:12.5px;cursor:pointer;
+    transition:border-color .15s ease,color .15s ease,transform .15s ease}
+  .hero-eg:hover{border-color:var(--amber);color:var(--text);transform:translateY(-1px)}
+  .hero-eg:active{transform:none}
+  .hero-eg .arrow{font-family:var(--mono);color:var(--amber-ink);flex:none;font-size:12px}
+
+  /* 当前 run 放大面板 */
+  .focus-run{position:absolute;top:0;width:300px;background:var(--panel);
+    border:1px solid var(--amber);border-radius:3px;
+    box-shadow:0 0 0 1px rgba(232,163,61,.30),var(--sh-2)}
+  .focus-run.queued{border-color:var(--blue);box-shadow:0 0 0 1px rgba(74,144,217,.25),var(--sh-2)}
+  .fhead{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line)}
+  .fhead .rid{font-family:var(--mono);font-size:13px;font-weight:700}
+  .fhead .tag{margin-left:auto;font-size:11px;color:var(--amber-ink);border:1px solid var(--amber);
+    border-radius:2px;padding:1px 7px;white-space:nowrap}
+  .focus-run.queued .fhead .tag{color:var(--blue-ink);border-color:var(--blue)}
+  .fcmd{padding:10px 12px;font-size:12.5px;color:var(--text-dim);border-bottom:1px solid var(--line);line-height:1.55}
+  .readouts{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line)}
+  .ro{background:var(--panel);padding:8px 12px}
+  .ro .k{font-size:11px;color:var(--text-faint);letter-spacing:.05em}
+  .ro .v{font-family:var(--mono);font-size:14px;margin-top:2px;white-space:nowrap}
+  .ro .v b{color:var(--amber);font-weight:700}
+  .focus-run.queued .ro .v b{color:var(--blue)}
+  .scope{padding:10px 12px 8px;border-top:1px solid var(--line)}
+  .scope .wave{animation:waveScroll 4s linear infinite}
+  @keyframes waveScroll{from{transform:translateX(0)}to{transform:translateX(-276px)}}
+  .scope-labels{display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;
+    color:var(--text-dim);margin-top:5px}
+  .panel-acts{display:flex;gap:8px;padding:9px 12px;border-top:1px solid var(--line)}
+  .panel-acts.confirm{flex-direction:column;gap:6px;background:var(--panel-2)}
+  .confirm-line{font-size:12px;color:var(--red-ink)}
+  .drop{position:absolute;left:50%;bottom:-168px;width:1px;height:168px;background:var(--amber)}
+  .focus-run.queued .drop{background:var(--blue)}
+
+  /* run 块 */
+  .chip{position:absolute;width:144px;text-align:left;background:var(--panel-2);
+    border:1px solid var(--line-strong);border-radius:3px;padding:7px 10px;
+    color:var(--text);font-family:var(--sans);cursor:pointer}
+  .chip:hover{border-color:var(--text-faint)}
+  .chip.on{border-color:var(--amber);background:var(--panel);
+    box-shadow:0 0 0 1px rgba(232,163,61,.35)}
+  .chip .rid{font-family:var(--mono);font-size:11.5px;font-weight:700;white-space:nowrap;overflow:hidden}
+  .chip .sum{font-size:11.5px;color:var(--text-dim);margin-top:2px;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis}
+  .chip .st{margin-top:5px;font-family:var(--mono);font-size:11px;display:flex;align-items:center;
+    gap:5px;white-space:nowrap;color:var(--text-dim)}
+  .chip.ok{border-color:#BFE3D2} .chip.ok .st{color:var(--green-ink)}
+  .chip.wait{border-style:dashed;border-color:var(--amber)} .chip.wait .st{color:var(--amber-ink)}
+  .chip.run{border-color:var(--amber)} .chip.run .st{color:var(--amber-ink)}
+  .chip.fail{border-color:#F2C9C6} .chip.fail .st{color:var(--red-ink)}
+  .chip.cancel{border-color:var(--line-strong)} .chip.cancel .st{color:var(--text-faint)}
+  .chip.queue{border-color:#C7DBF0} .chip.queue .st{color:var(--blue-ink)}
+  .chip .connector{position:absolute;left:50%;bottom:0;width:1px;background:var(--line-strong)}
+  .chip.on .connector{background:var(--amber)}
+
+  /* 事件时间轴 */
+  .axis{position:absolute;left:20px;right:20px;top:496px;height:0;
+    border-top:1px solid var(--line-strong)}
+  .evmark{position:absolute;top:-6px;transform:translateX(-50%);text-align:center}
+  .evmark .tk{width:2px;height:13px;margin:0 auto;background:var(--line-strong)}
+  .evmark.now .tk,.evmark.gate .tk{background:var(--amber);height:17px}
+  .evmark.cancel .tk{background:var(--amber);height:17px}
+  .evmark.err .tk{background:var(--red);height:17px}
+  .evmark .lbl{position:absolute;top:18px;left:50%;transform:translateX(-50%);
+    font-family:var(--mono);font-size:11.5px;color:#4A5568;white-space:nowrap}
+  .evmark .lbl .ev{display:block;font-size:11.5px;color:#7C8798}
+  .evmark.now .lbl,.evmark.now .lbl .ev{color:var(--amber-ink)}
+  .evmark.gate .lbl{color:var(--amber-ink)}
+  .evmark.err .lbl{color:var(--red-ink)}
+
+  /* ── 右侧抽屉 ───────────────────────────── */
+  .drawer{width:340px;flex:none;border-left:1px solid var(--line);background:var(--panel);
+    display:flex;flex-direction:column;min-height:0}
+  .dhead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:10px}
+  .dhead .t{font-size:13px;font-weight:700}
+  .dhead .rid{font-family:var(--mono);font-size:11.5px;color:var(--text-faint)}
+  .dhead .tag{margin-left:auto;font-family:var(--mono);font-size:11px;border:1px solid;
+    border-radius:2px;padding:1px 7px;white-space:nowrap}
+  .tag.amber{color:var(--amber-ink);border-color:var(--amber)}
+  .tag.green{color:var(--green-ink);border-color:var(--green)}
+  .tag.red{color:var(--red-ink);border-color:var(--red)}
+  .tag.blue{color:var(--blue-ink);border-color:var(--blue)}
+  .tag.gray{color:var(--text-faint);border-color:var(--line-strong)}
+  .dbody{flex:1;overflow-y:auto;padding:12px 16px 14px}
+  .sec{margin-bottom:14px}
+  .sec .h{font-size:11px;color:var(--text-faint);letter-spacing:.08em;font-weight:700;margin-bottom:6px}
+  .cmd-block{font-size:13.5px;line-height:1.65;color:var(--text)}
+  .kv{display:flex;justify-content:space-between;font-family:var(--mono);font-size:12px;
+    padding:3px 0;border-bottom:1px solid var(--line)}
+  .kv .k{color:var(--text-faint)} .kv .v{color:var(--text-dim)}
+  .kv .v b{color:var(--text);font-weight:700}
+  .err-banner{border:1px solid var(--red);background:rgba(214,84,78,.12);
+    padding:9px 12px;border-radius:2px}
+  .err-banner .c{font-family:var(--mono);font-size:12px;color:var(--red-ink);font-weight:700}
+  .err-banner .m{font-size:12.5px;color:var(--text-dim);margin-top:3px}
+  .steps{margin:0;padding:0;list-style:none}
+  .steps li{display:flex;gap:9px;padding:6px 0;border-bottom:1px solid var(--line)}
+  .steps .n{font-family:var(--mono);font-size:11px;color:var(--text-faint);flex:none;width:16px}
+  .steps .c{font-size:12.5px;color:var(--text-dim)}
+  .steps .c b{display:block;color:var(--text);font-weight:700;font-size:13px}
+  .acts{display:flex;gap:8px;margin-top:10px}
+  .btn{font-family:var(--sans);font-size:13px;border:none;border-radius:3px;padding:8px 16px;
+    cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+  .btn.primary{background:var(--amber);color:#14171A;font-weight:700}
+  .btn.outline{background:none;border:1px solid var(--line-strong);color:var(--text-dim)}
+  .btn.outline:hover{border-color:var(--text-faint);color:var(--text)}
+  .btn.danger{background:none;border:1px solid var(--red);color:var(--red)}
+  .btn.danger:hover{background:rgba(214,84,78,.14)}
+  .btn.small{padding:6px 12px;font-size:12px}
+  .btn:disabled{opacity:.45;cursor:default}
+  .btn svg{width:14px;height:14px;flex:none}
+  .logs{flex:none;max-height:170px;overflow-y:auto;border-top:1px solid var(--line);
+    padding:10px 16px 12px;background:var(--panel-2)}
+  .log-head{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);letter-spacing:.14em;
+    margin-bottom:6px}
+  .log{display:flex;gap:8px;font-family:var(--mono);font-size:13px;line-height:1.5;
+    color:var(--text-dim);white-space:nowrap}
+  .log .ts{color:var(--text-faint);flex:none}
+  .log .ev{flex:none;width:150px;overflow:hidden;text-overflow:ellipsis}
+  .log .pl{color:var(--text-faint);overflow:hidden;text-overflow:ellipsis}
+  .log.blue .ev{color:var(--blue-ink)} .log.amber .ev{color:var(--amber-ink)}
+  .log.green .ev{color:var(--green-ink)} .log.red .ev{color:var(--red-ink)}
+  .log.fresh{animation:slideIn .32s ease-out}
+  @keyframes slideIn{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
+
+  /* ── 手動工作流编辑器 ───────────────────── */
+  .editor-head{flex:none;display:flex;align-items:center;gap:14px;padding:12px 20px;
+    border-bottom:1px solid var(--line);background:var(--panel)}
+  .editor-head .t{font-size:14px;font-weight:700;white-space:nowrap;flex:none}
+  .editor-head .s{font-family:var(--mono);font-size:11px;color:var(--text-faint);white-space:nowrap}
+  .editor-head .acts{margin-left:auto;display:flex;gap:8px}
+  .editor-body{flex:1;overflow-y:auto;padding:14px 20px 18px}
+  .step-card{display:flex;gap:12px;align-items:flex-start;background:var(--panel);
+    border:1px solid var(--line);border-radius:3px;padding:11px 14px;margin-bottom:8px;cursor:pointer}
+  .step-card:hover{border-color:var(--line-strong)}
+  .step-card.on{border-color:var(--amber)}
+  .step-card .grip{font-family:var(--mono);font-size:12px;color:var(--text-faint);padding-top:2px;flex:none}
+  .step-card .no{font-family:var(--mono);font-size:11px;color:var(--amber-ink);flex:none;width:20px}
+  .step-card .name{display:block;font-size:13.5px;font-weight:700}
+  .step-card .tool{display:block;font-family:var(--mono);font-size:11.5px;color:var(--blue-ink);margin-top:1px}
+  .step-card .params{display:block;font-family:var(--mono);font-size:11.5px;color:var(--text-faint);margin-top:4px}
+  .step-card .rm{margin-left:auto;flex:none;background:none;border:none;color:var(--text-faint);
+    cursor:pointer;font-size:14px;font-family:var(--mono);padding:2px 4px}
+  .step-card .rm:hover{color:var(--red)}
+  .add-step{width:100%;background:none;border:1px dashed var(--line-strong);border-radius:3px;
+    color:var(--text-dim);font-family:var(--sans);font-size:13px;padding:9px;cursor:pointer}
+  .add-step:hover{border-color:var(--amber);color:var(--amber-ink)}
+  .param-row{padding:7px 0;border-bottom:1px solid var(--line)}
+  .param-row .k{font-family:var(--mono);font-size:11px;color:var(--text-faint)}
+  .param-row .v{font-family:var(--mono);font-size:12.5px;color:var(--text);margin-top:2px;
+    word-break:break-all}
+
+  /* ── 新增工作流 ─────────────────────────── */
+  .tpl-body{flex:1;overflow-y:auto;padding:16px 20px 20px}
+  .form-row{margin-bottom:14px}
+  .form-row .lab{font-size:11.5px;color:var(--text-faint);letter-spacing:.06em;font-weight:700;margin-bottom:5px}
+  .form-row input,.form-row select{width:100%;background:var(--bg);border:1px solid var(--line-strong);
+    border-radius:3px;color:var(--text);font-family:var(--sans);font-size:13.5px;padding:8px 11px}
+  .form-row input:focus,.form-row select:focus{outline:none;border-color:var(--amber)}
+  .tpl-list{list-style:none;margin-top:6px}
+  .tpl-list li{display:flex;align-items:baseline;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+  .tpl-list .n{font-size:13.5px;font-weight:700}
+  .tpl-list .m{font-family:var(--mono);font-size:11.5px;color:var(--text-faint)}
+  .tpl-list .use{margin-left:auto;background:none;border:1px solid var(--line-strong);
+    border-radius:3px;color:var(--text-dim);font-family:var(--sans);font-size:12px;padding:5px 12px;cursor:pointer}
+  .tpl-list .use:hover{border-color:var(--amber);color:var(--amber-ink)}
+
+  /* ── 底部输入区（v3：主操作加大 + focus 琥珀環 + enter hint）── */
+  .compose{flex:none;border-top:1px solid var(--line);background:var(--panel);padding:14px 20px;
+    display:flex;gap:12px;align-items:center}
+  .compose .field{flex:1;display:flex;align-items:center;gap:10px;background:var(--bg);
+    border:1px solid var(--line-strong);border-radius:var(--r-md);padding:9px 14px;font-size:14px;
+    transition:border-color .15s ease,box-shadow .15s ease}
+  .compose .field:focus-within{border-color:var(--amber);box-shadow:0 0 0 3px var(--amber-soft)}
+  .compose .field.shake{animation:shake .4s;border-color:var(--red)}
+  @keyframes shake{0%,100%{transform:none}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+  .compose input{flex:1;background:none;border:none;outline:none;color:var(--text);
+    font-family:var(--sans);font-size:14px;min-width:0}
+  .compose input::placeholder{color:var(--text-faint)}
+  .compose input:disabled{opacity:.45;cursor:not-allowed}
+  .compose .hint{flex:none;font-family:var(--mono);font-size:11px;color:var(--text-faint);
+    white-space:nowrap;border:1px solid var(--border-soft);border-radius:var(--r-sm);padding:2px 7px}
+  .agent-wrap{position:relative}
+  .compose .agent{font-family:var(--mono);font-size:11.5px;color:var(--text-dim);
+    border:1px solid var(--line-strong);border-radius:var(--r-md);padding:8px 12px;white-space:nowrap;
+    background:none;cursor:pointer;display:inline-flex;gap:8px;align-items:center}
+  .agent-menu{position:absolute;bottom:calc(100% + 6px);left:0;min-width:180px;background:var(--panel-2);
+    border:1px solid var(--line-strong);border-radius:var(--r-md);padding:4px;z-index:5;box-shadow:var(--sh-2)}
+  .agent-menu button{display:block;width:100%;text-align:left;background:none;border:none;
+    color:var(--text-dim);font-family:var(--mono);font-size:11.5px;padding:6px 9px;cursor:pointer;
+    border-radius:var(--r-sm)}
+  .agent-menu button:hover{color:var(--amber-ink);background:var(--bg)}
+  .compose .send{background:var(--amber);color:#14171A;font-weight:700;font-size:13.5px;border:none;
+    border-radius:var(--r-md);padding:10px 28px;white-space:nowrap;cursor:pointer;font-family:var(--sans);
+    transition:background .15s ease,transform .1s ease}
+  .compose .send:hover{background:#F0B04F}
+  .compose .send:disabled{background:var(--panel-2);color:var(--text-faint);cursor:default}
+  .compose .send:active{transform:scale(.97)}
+
+  /* ── 提示条 ─────────────────────────────── */
+  .toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:var(--panel);
+    color:var(--text);font-family:var(--mono);font-size:12.5px;padding:8px 18px;border-radius:3px;
+    box-shadow:var(--sh-2);z-index:20}
+  .toast .dot{color:var(--amber)}
+
+  /* ── 持久錯誤條（下發失敗不被 toast 蓋掉）── */
+  .err-strip{flex:none;display:flex;align-items:center;gap:10px;padding:7px 20px;
+    background:var(--red-soft);border-top:1px solid var(--red);color:var(--text-dim);font-size:12.5px}
+  .err-strip .m{font-family:var(--mono);color:var(--red-ink);font-weight:700}
+  .err-strip button{margin-left:auto;background:none;border:none;color:var(--text-dim);
+    cursor:pointer;font-family:var(--mono);font-size:13px}
+  .err-strip button:hover{color:var(--text)}
+
+  /* ── 入场动效 ───────────────────────────── */
+  .signal-band{animation:enterDown .34s ease-out both}
+  .stations{animation:enterDown .34s .07s ease-out both}
+  .drawer{animation:enterRight .36s .12s ease-out both}
+  .compose{animation:enterDown .34s .17s ease-out both}
+  @keyframes enterDown{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
+  @keyframes enterRight{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
+
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important;transition:none!important}
+  }
+
+  /* ── v2 升級新增 token（同色系透明度疊加，不引新色相）── */
+  .led.gray{background:var(--line-strong)}
+  /* v3：地圖感知改為 header 內行內 MAP 段（不再單獨佔 26px 整行） */
+  .map-strip{flex:none;display:flex;align-items:center;gap:10px;height:28px;padding:0 12px;
+    background:var(--panel-2);border:1px solid var(--border-soft);border-radius:var(--r-md);
+    cursor:pointer;user-select:none;overflow:hidden;transition:background .15s ease,border-color .15s ease}
+  .map-strip:hover{background:var(--panel-3);border-color:var(--line-strong)}
+  .ms-label{font-family:var(--mono);font-size:10.5px;color:var(--amber-ink);letter-spacing:.14em;font-weight:700}
+  .ms-val{font-family:var(--mono);font-size:11px;color:var(--text-faint);white-space:nowrap}
+  .ms-val b{color:var(--text);font-weight:700}
+  .ms-dup{font-family:var(--mono);font-size:10.5px;color:var(--amber-ink);background:var(--amber-soft);
+    border:1px solid rgba(232,163,61,.45);border-radius:2px;padding:0 7px;white-space:nowrap}
+  .ms-time{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);white-space:nowrap}
+  .map-panel{position:absolute;top:78px;left:20px;width:430px;background:var(--panel);
+    border:1px solid var(--line-strong);border-radius:3px;z-index:15;box-shadow:var(--sh-2)}
+  .mp-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+  .mp-head .t{font-size:12.5px;font-weight:700}
+  .mp-head .tag{font-family:var(--mono);font-size:10.5px;border:1px solid;border-radius:2px;padding:0 6px}
+  .mp-head .tag.ok{color:var(--green-ink);border-color:var(--green)}
+  .mp-head .tag.bad{color:var(--amber-ink);border-color:var(--amber)}
+  .mp-head button{margin-left:auto;background:none;border:1px solid var(--line-strong);border-radius:3px;
+    color:var(--text-dim);font-family:var(--mono);font-size:11px;padding:3px 10px;cursor:pointer}
+  .mp-head button:hover{border-color:var(--text-faint);color:var(--text)}
+  .mp-warn{margin:8px 12px 0;padding:6px 10px;font-size:12px;color:var(--amber-ink);
+    background:rgba(232,163,61,.14);border:1px solid rgba(232,163,61,.45);border-radius:3px;display:flex;gap:8px;align-items:center}
+  .mp-warn button{background:none;border:1px solid var(--amber);color:var(--amber-ink);border-radius:2px;
+    font-family:var(--mono);font-size:11px;padding:1px 8px;cursor:pointer;flex:none}
+  .mxd{font-family:var(--mono);font-size:11px;color:var(--text-faint);padding:6px 12px;
+    border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mp-chips{display:flex;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .mp-chip{font-family:var(--mono);font-size:11px;color:var(--text-dim);
+    border:1px solid var(--line-strong);border-radius:2px;padding:1px 8px}
+  .mp-chip b{color:var(--text)}
+  .mp-layers{max-height:168px;overflow-y:auto;padding:4px 0}
+  .mrow{display:flex;align-items:center;gap:8px;padding:5px 12px;font-size:12.5px}
+  .mrow:hover{background:var(--panel-2)}
+  .mrow .kind{font-family:var(--mono);font-size:10px;color:var(--text-faint);
+    border:1px solid var(--line-strong);border-radius:2px;padding:0 4px;flex:none}
+  .mrow .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px}
+  .mrow .ct{font-family:var(--mono);font-size:11.5px;color:var(--text-dim);flex:none;width:52px;text-align:right}
+  .mrow .wkid{font-family:var(--mono);font-size:11px;color:var(--text-faint);flex:none;width:34px;text-align:right}
+  .mrow .src{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);flex:1;min-width:0;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mrow .flag{font-family:var(--mono);font-size:10.5px;border-radius:2px;padding:0 6px;flex:none}
+  .mrow .flag.dup{color:var(--amber-ink);background:rgba(232,163,61,.16);border:1px solid rgba(232,163,61,.45)}
+  .mrow .flag.err{color:var(--red-ink);background:rgba(214,84,78,.14);border:1px solid rgba(214,84,78,.45)}
+  .mrow .flag.info{color:var(--blue-ink);background:rgba(74,144,217,.16);border:1px solid rgba(74,144,217,.45)}
+  .mp-empty{padding:18px 12px;text-align:center;color:var(--text-faint);font-size:12.5px}
+  /* ── ② 風險盤（v3：居中模態卡，覆蓋層 + 等級頂邊框）── */
+  .rk-badge{font-family:var(--mono);font-size:12px;font-weight:700;border-radius:var(--r-sm);
+    padding:3px 10px;border:1px solid;display:inline-block}
+  .rk-badge.rk-info{color:var(--blue-ink);border-color:var(--blue);background:var(--blue-soft)}
+  .rk-badge.rk-warn{color:var(--amber-ink);border-color:var(--amber);background:var(--amber-soft)}
+  .rk-badge.rk-danger{color:var(--red-ink);border-color:var(--red);background:var(--red-soft)}
+  .risk-tray{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;
+    padding:24px;background:rgba(23,32,45,.40)}
+  .risk-tray.rk-info,.risk-tray.rk-warn{background:rgba(23,32,45,.40)}
+  .rk-card{width:100%;max-width:580px;background:var(--panel);border:1px solid var(--line-strong);
+    border-radius:12px;box-shadow:var(--sh-3);padding:20px 22px;border-top:3px solid var(--line-strong)}
+  .risk-tray.rk-info .rk-card{border-top-color:var(--blue)}
+  .risk-tray.rk-warn .rk-card{border-top-color:var(--amber)}
+  .risk-tray.rk-danger .rk-card{border-top-color:var(--red)}
+  .rk-head{display:flex;align-items:center;gap:10px}
+  .rk-ttl{font-size:14px;font-weight:700}
+  .rk-head .sp{margin-left:auto;display:flex;gap:8px;align-items:center}
+  .rk-body{margin-top:12px}
+  .rk-line{font-size:12.5px;color:var(--text-dim);line-height:1.7}
+  .rk-line code{font-family:var(--mono);font-size:11.5px;color:var(--text);
+    background:var(--panel-2);border:1px solid var(--border-soft);border-radius:var(--r-sm);padding:1px 6px}
+  .rk-line b{color:var(--text)}
+  .rk-reason{color:var(--amber-ink)}
+  .rk-outpath{margin-top:4px;padding:8px 10px;background:var(--panel-2);
+    border:1px solid var(--border-soft);border-radius:var(--r-sm)}
+  .rk-foot{margin-top:10px;font-size:11px;color:var(--text-faint);font-family:var(--mono)}
+  .rk-foot .dg{color:var(--text-dim);cursor:pointer;border-bottom:1px dashed var(--line-strong)}
+  .rk-appr{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+  .rk-appr input{background:var(--bg);border:1px solid var(--line-strong);border-radius:var(--r-sm);
+    color:var(--text);font-family:var(--sans);font-size:12.5px;padding:6px 9px;width:140px;
+    transition:border-color .15s ease,box-shadow .15s ease}
+  .rk-appr input:focus{outline:none;border-color:var(--amber);box-shadow:0 0 0 3px var(--amber-soft)}
+  .rk-appr input.confirm{width:120px;font-family:var(--mono)}
+  .gate-risk{padding:8px 12px;border-bottom:1px solid var(--line)}
+  .gate-risk .gr-line{font-size:12px;color:var(--text-dim);margin-top:4px}
+  .gate-risk .gr-line b{color:var(--text)}
+  .gate-risk .dg{font-family:var(--mono);font-size:11px;color:var(--text-faint)}
+  /* ── ④ 抽屜步驟卡 ─────────────────────── */
+  .sf-card{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);
+    border-left:2px solid transparent}
+  .sf-card .sf-no{font-family:var(--mono);font-size:11px;color:var(--text-faint);flex:none;width:18px}
+  .sf-card .led{flex:none}
+  .sf-main{flex:1;min-width:0}
+  .sf-name{font-size:12.5px;font-weight:700;color:var(--text)}
+  .sf-tool{font-family:var(--mono);font-size:11px;color:var(--blue-ink)}
+  .sf-params{font-family:var(--mono);font-size:11px;color:var(--text-dim);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sf-live{font-family:var(--mono);font-size:11px;color:var(--amber-ink);margin-top:2px;display:flex;gap:12px}
+  .sf-card.done{border-left-color:var(--green)}
+  .sf-card.active{border-left-color:var(--amber);background:var(--amber-soft)}
+  .sf-card.failed{border-left-color:var(--red);background:var(--red-soft)}
+  .sf-card.failed .sf-live{color:var(--red-ink)}
+  .sf-card.wait{opacity:.72}
+  .sf-retry{background:none;border:1px solid var(--red);color:var(--red-ink);border-radius:3px;
+    font-family:var(--sans);font-size:11.5px;padding:3px 10px;cursor:pointer;flex:none}
+  .sf-retry:hover{background:rgba(214,84,78,.14)}
+  .sf-note{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);padding:6px 0}
+  /* ── ③ 抽屜範本表單複用 form-row ─────────────────── */
+  .tpl-draft .lab{font-size:11.5px;color:var(--text-faint);letter-spacing:.06em;font-weight:700;margin-bottom:5px}
+  .tpl-draft input,.tpl-draft select{width:100%;background:var(--bg);border:1px solid var(--line-strong);
+    border-radius:3px;color:var(--text);font-family:var(--sans);font-size:13px;padding:7px 10px;margin-bottom:10px}
+  .tpl-draft input:focus,.tpl-draft select:focus{outline:none;border-color:var(--amber)}
+  .editor-head .tpl-pick{background:var(--bg);border:1px solid var(--line-strong);border-radius:3px;
+    color:var(--text-dim);font-family:var(--sans);font-size:12.5px;padding:6px 10px}
+  /* ── v3 細節潤色（追加於各規則之後以正確覆蓋）── */
+  .station.on{background:var(--panel-2);box-shadow:inset 0 2px 0 var(--amber)}
+  .station.on .name,.station.on .no{color:var(--amber-ink)}
+  .chip{border-radius:var(--r-md);transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease}
+  .chip:hover{border-color:var(--text-faint);transform:translateY(-1px);
+    box-shadow:var(--sh-1)}
+  .focus-run{border-radius:var(--r-lg)}
+  .fhead .tag{border-radius:99px;padding:1px 9px}
+  .axis{border-top:1px solid var(--line)}
+  .evmark .tk{background:var(--line-strong)}
+  .sf-card{border-left:3px solid transparent}
+  .sf-card.active{background:var(--amber-soft)}
+  .sf-card.failed{background:var(--red-soft)}
+  .toast{background:var(--panel);color:var(--text);border:1px solid var(--line-strong);
+    border-radius:var(--r-md);box-shadow:var(--sh-2)}
+  .toast .dot{color:var(--amber)}
+  .err-strip{background:var(--red-soft)}
+  .drawer-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;
+    text-align:center;padding:52px 24px;gap:10px}
+  .drawer-empty .ic{font-size:26px;color:var(--text-faint);line-height:1}
+  .drawer-empty .t{font-size:14px;font-weight:700;color:var(--text-dim)}
+  .drawer-empty .s{font-size:12.5px;color:var(--text-faint);line-height:1.7;max-width:240px}
+  .chip-note{font-family:var(--mono);font-size:11px;color:var(--amber-ink);background:var(--amber-soft);
+    border:1px solid rgba(232,163,61,.45);border-radius:var(--r-sm);padding:2px 8px;white-space:nowrap}
+  .form-row input:focus,.form-row select:focus{outline:none;border-color:var(--amber);
+    box-shadow:0 0 0 3px var(--amber-soft)}
+  .tpl-draft input:focus,.tpl-draft select:focus{outline:none;border-color:var(--amber);
+    box-shadow:0 0 0 3px var(--amber-soft)}
+  .mp-head button:focus{outline:none;border-color:var(--amber);box-shadow:0 0 0 3px var(--amber-soft)}
+  .btn{border-radius:var(--r-sm);transition:background .15s ease,border-color .15s ease,color .15s ease}
+  .btn.danger.solid{background:var(--red);color:#121518;font-weight:700;border-color:var(--red)}
+  .btn.danger.solid:hover{background:#F06E6E}
+  .risk-tray .rk-card{animation:rkIn .22s ease-out}
+  @keyframes rkIn{from{opacity:0;transform:scale(.96) translateY(8px)}to{opacity:1;transform:none}}
+</style>
+</head>
+<body x-data="consoleApp()" x-init="init()">
+
+<!-- 顶部信号带（v3：地圖感知條合併進來，單列 ~50px） -->
+<header class="signal-band">
+  <div class="brand">ARCGIS 自動化<span class="dot"> · </span>測控台</div>
+  <nav class="workspaces">
+    <button class="ws" :class="{on:workspace==='nl'}" @click="setWorkspace('nl')">自然語言</button>
+    <button class="ws" :class="{on:workspace==='manual'}" @click="setWorkspace('manual')">手動工作流</button>
+    <button class="ws" :class="{on:workspace==='new'}" @click="setWorkspace('new')">新增工作流</button>
+  </nav>
+  <!-- v2 ① 地圖感知（v3：收攏為行內 MAP 段，僅真機橋接模式） -->
+  <div class="map-strip" x-show="bridgeMode" style="display:none"
+       @click="map.open=!map.open" :title="map.data&&map.data.mxd?map.data.mxd:'地圖狀態'">
+    <span class="led" :class="mapLedClass()"></span>
+    <span class="ms-label">MAP</span>
+    <span class="ms-val" x-text="map.data&&map.data.mxd?baseName(map.data.mxd):'未連接'"></span>
+    <span class="ms-val">圖層 <b x-text="mapTotal('layers')"></b></span>
+    <span class="ms-val">要素 <b x-text="fmtInt(mapTotal('features'))"></b></span>
+    <span class="ms-dup" x-show="mapDup()>0">重複數據源 ×<b x-text="mapDup()"></b></span>
+    <span class="ms-time" x-text="mapTime()"></span>
+  </div>
+  <div class="band-meters">
+    <div class="meter" x-show="bridgeMode"><span class="led" :class="connected?'':'err'"></span>
+      <span x-text="connected?'真機已連線':'橋接未連線'"></span></div>
+    <div class="meter" x-show="!bridgeMode" style="display:none"><span class="led"></span><span x-text="bridgeMode?'RUNTIME':'AGENT'"></span> · <span x-text="agent"></span></div>
+    <div class="meter" x-show="!bridgeMode" style="display:none"><span class="led" :class="env.status && env.status!=='ready' ? 'warn' : ''"></span>
+      ARCPY <span x-text="env.arcpy_version || '3.2'"></span> · <span x-text="env.product || '就緒'"></span></div>
+    <div class="meter"><span class="led" :class="{warn:gateCount>0}"></span>核准門 ·
+      <span x-text="gateCount"></span> 待處理</div>
+  </div>
+</header>
+
+<!-- v2 ① 地圖圖層展開面板（由 header 內 MAP 段喚出） -->
+<div class="map-panel" x-show="map.open && bridgeMode" style="display:none" @click.outside="map.open=false">
+  <div class="mp-head">
+    <span class="t">地圖感知</span>
+    <span class="tag" :class="map.data&&map.data.status==='ok'?'ok':'bad'"
+          x-text="mapTagText()"></span>
+    <button @click="fetchMap(true)" :disabled="map.loading" x-text="map.loading?'取樣中…':'⟳ 刷新'"></button>
+  </div>
+  <div class="mxd" x-text="map.data&&map.data.mxd?map.data.mxd:'—'" :title="map.data&&map.data.mxd?map.data.mxd:''"></div>
+  <div class="mp-chips">
+    <span class="mp-chip">圖層 <b x-text="mapTotal('layers')"></b></span>
+    <span class="mp-chip">要素 <b x-text="fmtInt(mapTotal('features'))"></b></span>
+    <span class="mp-chip">坐標系 <b x-text="map.data&&map.data.srs?('wkid '+(map.data.srs.wkid||'—')):'—'"></b></span>
+    <span class="mp-chip">重複 <b x-text="mapDup()"></b></span>
+  </div>
+  <div class="mp-warn" x-show="map.data&&map.data.status!=='ok'">
+    <span x-text="(map.data&&map.data.error)?('地圖狀態不可用 · '+map.data.error):'地圖狀態不可用'"></span>
+    <button @click="fetchMap(true)">重試</button>
+  </div>
+  <div class="mp-layers" x-show="!(map.data&&map.data.status==='ok')">
+    <div class="mp-empty">讀取中或降級 · 上方顯示原因</div>
+  </div>
+  <div class="mp-layers" x-show="map.data&&map.data.status==='ok'">
+    <template x-if="map.data && map.data.layers.length===0">
+      <div class="mp-empty">地圖為空 · 尚無圖層載入</div>
+    </template>
+    <template x-for="l in mapLayers()" :key="l.name">
+      <div class="mrow">
+        <span class="kind" x-text="l.kind==='table'?'T':'F'"></span>
+        <span class="nm" x-text="l.name" :title="l.name"></span>
+        <span class="ct" x-text="l.feature_count==null?'—':fmtInt(l.feature_count)"></span>
+        <span class="wkid" x-text="l.srs_wkid||'—'"></span>
+        <span class="src" x-text="l.source" :title="l.source"></span>
+        <span class="flag dup" x-show="l.warning==='duplicate_source'">重複數據源</span>
+        <span class="flag err" x-show="l.warning==='source_missing'">找不到來源</span>
+        <span class="flag info" x-show="l.warning==='srs_missing'">無坐標系</span>
+      </div>
+    </template>
+  </div>
+</div>
+
+<main class="main">
+
+  <!-- ── 自然語言工作區 ───────────────────── -->
+  <section class="flow" x-show="workspace==='nl'">
+    <div class="stations">
+      <template x-for="s in stations" :key="s.key">
+        <div class="station" :class="{on:activeStation===s.key}">
+          <div class="no" x-text="s.no"></div>
+          <div class="name" x-text="s.name"></div>
+          <div class="en" x-text="s.en"></div>
+        </div>
+      </template>
+    </div>
+
+    <div class="band">
+      <!-- 佇列空（v3：置中 hero 卡 + 範例指令膠囊） -->
+      <template x-if="!hasActiveRun">
+        <div class="empty-slot">
+          <div class="t">開始一次作業</div>
+          <div class="s">寫一句作業描述即可登記；系統會拆成工具呼叫並停在核准門等你確認。<br>也可以直接點下面的範例指令開跑：</div>
+          <div class="hero-egs">
+            <template x-for="(ex,i) in heroExamples()" :key="i">
+              <button class="hero-eg" @click="useExample(ex)">
+                <span class="arrow">▶</span><span x-text="ex"></span>
+              </button>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <!-- run 块 -->
+      <template x-for="run in chipRuns" :key="run.id">
+        <button class="chip" :class="chipClass(run) + (run.id===selected ? ' on' : '')"
+          :style="chipStyle(run)" @click="select(run.id)"
+          x-show="!(run.id===selected && isPanelStatus(run.status))">
+          <div class="rid" x-text="run.shortId || run.id"></div>
+          <div class="sum" x-text="run.cmd"></div>
+          <div class="st">
+            <span class="led" :class="ledClass(run)"></span>
+            <span x-text="statusText(run)"></span>
+          </div>
+          <div class="connector" :style="connStyle()"></div>
+        </button>
+      </template>
+
+      <!-- 当前 run 放大面板 -->
+      <template x-if="focusRun && isPanelStatus(focusRun.status)">
+        <div class="focus-run" x-ref="focusPanel" :class="{queued:focusRun.status==='queued'}" :style="panelStyle(focusRun)">
+
+          <div class="fhead">
+            <span class="led" :class="ledClass(focusRun)"></span>
+            <span class="rid" x-text="focusRun.shortId || focusRun.id"></span>
+            <span class="tag" x-text="panelTag(focusRun)"></span>
+          </div>
+
+          <div class="fcmd" x-text="focusRun.cmd"></div>
+
+          <!-- 執行中 -->
+          <template x-if="focusRun.status==='running'">
+            <div>
+              <div class="readouts">
+                <div class="ro"><div class="k" x-text="bridgeMode?'步驟 STEP':'進度 ROWS'"></div>
+                  <div class="v"><b x-text="focusRun.rows.toLocaleString()"></b> /
+                    <span x-text="focusRun.total.toLocaleString()"></span></div></div>
+                <div class="ro"><div class="k">進度 PCT</div>
+                  <div class="v"><b x-text="focusRun.pct.toFixed(1)+'%'"></b></div></div>
+                <div class="ro"><div class="k" x-text="bridgeMode?'階段 PHASE':'輸出 WRITTEN'"></div>
+                  <div class="v" x-text="focusRun.written"></div></div>
+                <div class="ro"><div class="k" x-text="bridgeMode?'狀態 STATE':'預計剩餘 ETA'"></div>
+                  <div class="v" x-text="focusRun.eta"></div></div>
+              </div>
+              <div class="scope">
+                <svg width="100%" height="46" viewBox="0 0 276 46" preserveAspectRatio="none">
+                  <rect x="0" y="8" width="276" height="1" fill="#E3E8EE"/>
+                  <rect x="0" y="5" width="1" height="6" fill="#CBD3DC"/>
+                  <rect x="68" y="5" width="1" height="6" fill="#CBD3DC"/>
+                  <rect x="137" y="5" width="1" height="6" fill="#CBD3DC"/>
+                  <rect x="206" y="5" width="1" height="6" fill="#CBD3DC"/>
+                  <rect x="275" y="5" width="1" height="6" fill="#CBD3DC"/>
+                  <rect x="0" y="20" :width="focusRun.pct*2.76" height="14" fill="#E8A33D" opacity=".85"/>
+                  <rect :x="focusRun.pct*2.76" y="20" :width="276-focusRun.pct*2.76" height="14"
+                    fill="#E3E8EE"/>
+                  <rect :x="focusRun.pct*2.76" y="20" :width="276-focusRun.pct*2.76" height="14"
+                    fill="none" stroke="#CBD3DC" stroke-dasharray="3 3"/>
+                  <polyline class="wave" points="0,27 23,29.5 46,31.3 69,32 92,31.3 115,29.5 138,27 161,24.5 184,22.7 207,22 230,22.7 253,24.5 276,27 299,29.5 322,31.3 345,32 368,31.3 391,29.5 414,27 437,24.5 460,22.7 483,22 506,22.7 529,24.5 552,27"
+                    fill="none" stroke="#FFFFFF" stroke-width="1.2" opacity=".55"/>
+                  <rect :x="focusRun.pct*2.76-1" y="14" width="2" height="26" fill="#E8A33D"/>
+                </svg>
+                <div class="scope-labels">
+                  <span x-text="scopeStart(focusRun)"></span>
+                  <span x-text="focusRun.pct.toFixed(1)+'%'"></span>
+                  <span x-text="scopeEnd(focusRun)"></span>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- 排隊中 -->
+          <template x-if="focusRun.status==='queued'">
+            <div class="readouts">
+              <div class="ro"><div class="k">隊列位置</div>
+                <div class="v"><b x-text="queuePos(focusRun)"></b></div></div>
+              <div class="ro"><div class="k">前方運行</div>
+                <div class="v" x-text="frontRunId()"></div></div>
+              <div class="ro"><div class="k">拆解 STEP</div>
+                <div class="v" x-text="focusRun.steps ? focusRun.steps.length+' 步' : '—'"></div></div>
+              <div class="ro"><div class="k">預計開始</div><div class="v">收尾後自動</div></div>
+            </div>
+          </template>
+
+          <!-- 待核准 -->
+          <template x-if="focusRun.status==='awaiting'">
+            <div>
+              <div class="readouts">
+                <div class="ro"><div class="k">拆解 STEP</div>
+                  <div class="v"><b x-text="focusRun.steps?focusRun.steps.length:3"></b> 步</div></div>
+                <div class="ro"><div class="k">已等待</div>
+                  <div class="v" x-text="focusRun.waiting"></div></div>
+              </div>
+              <!-- v2 ② 風險摘要（同一張卡內補三行，不加新面板） -->
+              <div class="gate-risk" x-show="focusRun.risk">
+                <span class="rk-badge" :class="'rk-'+(focusRun.risk?focusRun.risk.level:'info')"
+                      x-text="riskLabel(focusRun.risk?focusRun.risk.level:'info')"></span>
+                <div class="gr-line" x-show="focusRun.risk">受影響：<b x-text="focusRun.risk.affected||'—'"></b></div>
+                <div class="gr-line" x-show="focusRun.risk">核准後才會執行 · 規範 #<span class="dg"
+                  x-text="focusRun.risk?focusRun.risk.digest:''"></span></div>
+              </div>
+              <div class="panel-acts">
+                <template x-if="!focusRun.cancelConfirm">
+                  <div style="display:flex;gap:8px;width:100%">
+                    <button class="btn primary" @click="approve(focusRun)">
+                      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"
+                        stroke-linecap="square"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg>核准執行</button>
+                    <button class="btn outline" @click="reject(focusRun)">
+                      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"
+                        stroke-linecap="square"><path d="M9.5 3.5L4 9l5.5 5.5"/></svg>退回</button>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </template>
+
+          <!-- 取消確認（執行中／排隊中） -->
+          <template x-if="focusRun.status==='running'||focusRun.status==='queued'">
+            <div class="panel-acts" :class="{confirm:focusRun.cancelConfirm}">
+              <template x-if="focusRun.cancelling">
+                <div class="confirm-line" style="color:var(--amber)">取消中 · 等待 worker 檢查點…</div>
+              </template>
+              <template x-if="!focusRun.cancelling && !focusRun.cancelConfirm">
+                <button class="btn outline small" @click="askCancel(focusRun)">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"
+                    stroke-linecap="square"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+                  <span x-text="focusRun.status==='running'?'取消執行':'取消排隊'"></span></button>
+              </template>
+              <template x-if="!focusRun.cancelling && focusRun.cancelConfirm">
+                <div>
+                  <div class="confirm-line">確定取消？將中斷 GP 並保留已寫出資料。</div>
+                  <div style="display:flex;gap:8px;margin-top:6px">
+                    <button class="btn danger small" @click="doCancel(focusRun)">確認取消</button>
+                    <button class="btn outline small" @click="focusRun.cancelConfirm=false">繼續執行</button>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </template>
+
+          <div class="drop" :style="'height:'+dropH+'px'"></div>
+        </div>
+      </template>
+
+      <!-- 事件时间轴 -->
+      <div class="axis">
+        <template x-for="(e,i) in axisEvents" :key="e.e+i">
+          <div class="evmark" :class="e.cls" :style="'left:'+e.p+'%'">
+            <div class="tk"></div>
+            <div class="lbl"><span x-text="e.t"></span><span class="ev" x-text="e.e"></span></div>
+          </div>
+        </template>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 手動工作流 ───────────────────────── -->
+  <section class="flow" x-show="workspace==='manual'" style="display:none">
+    <div class="editor-head">
+      <span class="t">手動工作流 · 步驟編輯器</span>
+      <span class="s" x-text="steps.length+' STEPS · 目標 '+agent"></span>
+      <span class="chip-note" x-show="bridgeMode">真機 · plan 核准後執行</span>
+      <div class="acts">
+        <!-- v2 ③ 範本下拉（含最近使用排序） -->
+        <select class="tpl-pick" x-model="tplPick" @change="useTemplatePick()"
+                x-show="templates.length>0" style="display:none">
+          <option value="">從範本載入…</option>
+          <template x-for="t in templates" :key="t.id||t.name">
+            <option :value="t.id||t.name" x-text="t.name"></option>
+          </template>
+        </select>
+        <button class="btn outline small" @click="saveWorkflow()">儲存工作流</button>
+        <button class="btn outline small" @click="saveCurrentAsTemplate()">存為範本</button>
+        <button class="btn primary small" @click="runManual()">執行此工作流</button>
+      </div>
+    </div>
+    <div class="editor-body">
+      <template x-for="(s,i) in steps" :key="s.id">
+        <div class="step-card" :class="{on:s.id===selectedStep}" @click="selectedStep=s.id">
+          <span class="grip">⋮⋮</span>
+          <span class="no" x-text="'0'+(i+1)"></span>
+          <span>
+            <span class="name" x-text="s.name"></span>
+            <span class="tool" x-text="s.tool"></span>
+            <span class="params" x-text="s.params.map(p=>p.k+'='+p.v).join(' · ')"></span>
+          </span>
+          <button class="rm" @click.stop="removeStep(s)" aria-label="移除步驟">✕</button>
+        </div>
+      </template>
+      <button class="add-step" @click="addStep()">+ 新增步驟</button>
+    </div>
+  </section>
+
+  <!-- ── 新增工作流 ───────────────────────── -->
+  <section class="flow" x-show="workspace==='new'" style="display:none">
+    <div class="editor-head">
+      <span class="t">新增工作流</span>
+      <span class="s">建立可重複使用的範本</span>
+    </div>
+    <div class="tpl-body">
+      <div class="form-row">
+        <div class="lab">工作流名稱</div>
+        <input x-model="tplName" placeholder="例如：建物點位 500m 緩衝與交集統計">
+      </div>
+      <div class="form-row">
+        <div class="lab">觸發方式</div>
+        <select x-model="tplTrigger">
+          <option value="manual">手動執行</option>
+          <option value="daily">每日 09:00 自動執行</option>
+          <option value="watch">來源圖層變更時執行</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <div class="lab">目標 AGENT</div>
+        <select x-model="agent">
+          <option value="GPT-5">GPT-5</option>
+          <option value="Claude">Claude</option>
+          <option value="本機規則">本機規則（不呼叫模型）</option>
+        </select>
+      </div>
+      <button class="btn primary" @click="saveTemplate()">儲存範本</button>
+      <div class="sec" style="margin-top:22px">
+        <div class="h">已儲存範本</div>
+        <ul class="tpl-list">
+          <template x-if="templates.length===0">
+            <li><span class="m">尚無範本 · 填入名稱後按「儲存範本」</span></li>
+          </template>
+          <template x-for="t in templates" :key="t.id">
+            <li>
+              <span class="n" x-text="t.name"></span>
+              <span class="m" x-text="triggerText(t.trigger)+' · '+t.agent+' · '+((t.steps&&t.steps.length)||t.steps)+' 步'"></span>
+              <button class="use" @click="useTemplate(t)">載入編輯器</button>
+            </li>
+          </template>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 右侧抽屉 ─────────────────────────── -->
+  <aside class="drawer">
+
+    <!-- 自然語言：run 详情 -->
+    <template x-if="workspace==='nl'">
+      <div style="display:flex;flex-direction:column;min-height:0;flex:1">
+        <div class="dhead">
+          <span class="t">詳情</span>
+          <span class="rid" x-text="focusRun?(focusRun.shortId||focusRun.id):'—'"></span>
+          <span class="tag" :class="tagClass(focusRun)" x-text="statusTag(focusRun)"></span>
+        </div>
+
+        <div class="dbody" :key="selected">
+          <!-- v3：未選定運行時的空態（問題 3「詳情 — 全空」） -->
+          <template x-if="!focusRun">
+            <div class="drawer-empty">
+              <div class="ic">◈</div>
+              <div class="t">尚未選定運行</div>
+              <div class="s">在流帶點擊一筆 run，或送出新的指令</div>
+            </div>
+          </template>
+          <template x-if="focusRun">
+            <div>
+              <div class="sec">
+                <div class="h">指令</div>
+                <div class="cmd-block" x-text="focusRun.cmd"></div>
+              </div>
+
+              <!-- 失敗 -->
+              <template x-if="focusRun.status==='failed'">
+                <div class="sec">
+                  <div class="h">錯誤</div>
+                  <div class="err-banner">
+                    <div class="c" x-text="focusRun.err"></div>
+                    <div class="m">已中斷 GP，部分輸出保留在工作地理資料庫</div>
+                  </div>
+                  <div class="acts">
+                    <button class="btn primary" @click="retry(focusRun)">
+                      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"
+                        stroke-linecap="square"><path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13 2.5V5h-2.5"/></svg>
+                      重試執行</button>
+                    <button class="btn outline" @click="doClose(focusRun)">關閉</button>
+                  </div>
+                </div>
+              </template>
+
+              <!-- 收尾 -->
+              <template x-if="focusRun.status==='succeeded'">
+                <div class="sec">
+                  <div class="h">輸出</div>
+                  <div class="kv"><span class="k">out</span><span class="v" x-text="focusRun.out"></span></div>
+                  <div class="kv"><span class="k">elapsed</span><span class="v" x-text="focusRun.elapsed"></span></div>
+                  <div class="acts"><button class="btn outline" @click="openOutput(focusRun)">查看輸出</button>
+                    <button class="btn outline" @click="rerun(focusRun)">再跑一次</button>
+                    <!-- v2 ③ run → 範本 -->
+                    <button class="btn outline" @click="openTplDraft(focusRun)">存為範本</button></div>
+                </div>
+              </template>
+              <!-- v2 ③ 範本草稿（服務端從 run 規格重建步驟，客戶端不送 steps） -->
+              <div class="sec tpl-draft" x-show="tplDraft.open && focusRun">
+                <div class="h">儲存為工作流模板</div>
+                <div class="lab">名稱</div>
+                <input x-model="tplDraft.name" placeholder="例如：道路 50m 緩衝">
+                <div class="lab" x-text="tplDraft.runId?('來源 run：'+tplDraft.runId+'（步驟由服務端重建）'):'目前手動編輯器步驟'"></div>
+                <div class="acts">
+                  <button class="btn primary small" @click="submitTplDraft()"
+                          :disabled="!tplDraft.name.trim()">儲存</button>
+                  <button class="btn outline small" @click="tplDraft.open=false">取消</button>
+                </div>
+              </div>
+
+              <!-- 已取消 -->
+              <template x-if="focusRun.status==='cancelled'">
+                <div class="sec">
+                  <div class="h">結果</div>
+                  <div class="kv"><span class="k">elapsed</span><span class="v" x-text="focusRun.elapsed"></span></div>
+                  <div class="kv"><span class="k">status</span><span class="v">cancelled</span></div>
+                  <div class="acts"><button class="btn outline" @click="rerun(focusRun)">重跑此作業</button></div>
+                </div>
+              </template>
+
+              <!-- 執行中 -->
+              <template x-if="focusRun.status==='running'">
+                <div class="sec">
+                  <div class="h">執行</div>
+                  <div class="kv"><span class="k" x-text="bridgeMode?'step':'rows'"></span><span class="v">
+                    <b x-text="focusRun.rows.toLocaleString()"></b> /
+                    <span x-text="focusRun.total.toLocaleString()"></span></span></div>
+                  <div class="kv"><span class="k" x-text="bridgeMode?'pct':'progress'"></span>
+                    <span class="v"><b x-text="focusRun.pct.toFixed(1)+'%'"></b></span></div>
+                  <div class="kv"><span class="k" x-text="bridgeMode?'phase':'written'"></span><span class="v" x-text="focusRun.written"></span></div>
+                  <div class="kv"><span class="k" x-text="bridgeMode?'state':'eta'"></span><span class="v" x-text="focusRun.eta"></span></div>
+                  <div class="acts">
+                    <button class="btn danger" @click="askCancel(focusRun)" :disabled="focusRun.cancelling"
+                      x-text="focusRun.cancelling ? '取消中…' : '取消執行'"></button>
+                  </div>
+                </div>
+              </template>
+
+              <!-- 待核准 -->
+              <template x-if="focusRun.status==='awaiting'">
+                <div class="sec">
+                  <div class="h">拆解步驟 · 需核准後才會執行</div>
+                  <!-- v2 ④ 步驟卡（LED 狀態；真機彙總事件時附降級提示） -->
+                  <template x-for="(st,i) in stepCards()" :key="st.key">
+                    <div class="sf-card" :class="st.state">
+                      <span class="led" :class="st.state==='failed'?'err':(st.state==='active'?'warn':(st.state==='done'?'':(st.state==='wait'?'gray':'')))"></span>
+                      <span class="sf-no" x-text="'0'+(i+1)"></span>
+                      <div class="sf-main">
+                        <div class="sf-name" x-text="st.name"></div>
+                        <div class="sf-params" x-text="st.params"></div>
+                      </div>
+                    </div>
+                  </template>
+                  <div class="kv"><span class="k">waiting</span>
+                    <span class="v" x-text="focusRun.waiting"></span></div>
+                  <div class="sf-note" x-show="sfNote()" x-text="sfNote()"></div>
+                  <div class="acts" style="font-family:var(--mono);font-size:11.5px;color:var(--text-faint)">
+                    核准 / 退回操作請在流帶放大面板執行
+                  </div>
+                </div>
+              </template>
+
+              <!-- 排隊中 -->
+              <template x-if="focusRun.status==='queued'">
+                <div class="sec">
+                  <div class="h">佇列</div>
+                  <div class="kv"><span class="k">position</span>
+                    <span class="v"><b x-text="queuePos(focusRun)"></b></span></div>
+                  <div class="kv"><span class="k">front</span>
+                    <span class="v" x-text="frontRunId()"></span></div>
+                  <div class="acts"><button class="btn danger" @click="askCancel(focusRun)">取消排隊</button></div>
+                </div>
+              </template>
+
+              <!-- 已登記／已拆解 -->
+              <template x-if="focusRun.status==='registered'||focusRun.status==='decomposed'">
+                <div class="sec">
+                  <div class="h" x-text="focusRun.status==='registered'?'等待 agent 拆解':'已拆解'"></div>
+                  <template x-if="focusRun.steps">
+                    <ol class="steps">
+                      <template x-for="(s,i) in focusRun.steps" :key="s">
+                        <li><span class="n" x-text="'0'+(i+1)"></span><span class="c" x-text="s"></span></li>
+                      </template>
+                    </ol>
+                  </template>
+                  <template x-if="!focusRun.steps">
+                    <div class="m" style="font-size:12.5px;color:var(--text-faint)">
+                      正在把指令拆成工具呼叫，稍後會停在核准門。</div>
+                  </template>
+                  <div class="acts"><button class="btn danger" @click="askCancel(focusRun)">取消</button></div>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+
+        <div class="logs">
+          <div class="log-head">EVENT LOG · TAIL</div>
+          <template x-for="e in (focusRun?focusRun.events:[])" :key="e.ts+e.ev">
+            <div class="log" :class="e.kind + (e.fresh ? ' fresh' : '')" :title="e.ev + ' ' + e.pl">
+              <span class="ts" x-text="e.ts"></span>
+              <span class="ev" x-text="e.ev"></span>
+              <span class="pl" x-text="e.pl"></span>
+            </div>
+          </template>
+        </div>
+      </div>
+    </template>
+
+    <!-- 手動工作流：步驟參數 -->
+    <template x-if="workspace==='manual'">
+      <div style="display:flex;flex-direction:column;min-height:0;flex:1">
+        <div class="dhead">
+          <span class="t">步驟參數</span>
+          <span class="rid" x-text="stepTitle()"></span>
+          <span class="tag blue" x-text="'0'+(stepIndex()+1)"></span>
+        </div>
+        <div class="dbody" :key="selectedStep">
+          <template x-if="currentStep()">
+            <div>
+              <div class="sec">
+                <div class="h">工具</div>
+                <div class="cmd-block" x-text="currentStep().tool" style="font-family:var(--mono);font-size:13px"></div>
+              </div>
+              <div class="sec">
+                <div class="h">參數</div>
+                <template x-for="p in currentStep().params" :key="p.k">
+                  <div class="param-row">
+                    <div class="k" x-text="p.k"></div>
+                    <div class="v" x-text="p.v"></div>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </template>
+
+    <!-- 新增工作流：說明 -->
+    <template x-if="workspace==='new'">
+      <div style="display:flex;flex-direction:column;min-height:0;flex:1">
+        <div class="dhead">
+          <span class="t">範本</span>
+          <span class="rid">TEMPLATE</span>
+          <span class="tag gray">本機</span>
+        </div>
+        <div class="dbody">
+          <div class="sec">
+            <div class="h">怎麼用</div>
+            <div style="font-size:13px;color:var(--text-dim);line-height:1.7">
+              範本只記錄步驟與參數，不綁定資料。儲存後可在「手動工作流」載入，或交給自然語言
+              工作區當成拆解的參考骨架。觸發方式設定為自動時，仍會停在核准門等待確認。
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
+  </aside>
+</main>
+
+<!-- v2 ② 風險盤（v3：居中模態卡；plan 零副作用 → 人工確認 → execute） -->
+<div class="risk-tray" x-show="riskOpen" x-cloak style="display:none" :class="risk?('rk-'+risk.level):''">
+  <div class="rk-card">
+    <div class="rk-head">
+      <span class="rk-badge" :class="risk?('rk-'+risk.level):''" x-text="riskLabel(risk?risk.level:'info')"></span>
+      <span class="rk-ttl">執行前風險確認</span>
+      <span class="sp">
+        <button class="btn outline small" @click="closeRisk()">退回修改</button>
+        <button class="btn small" :class="risk&&risk.level==='danger'?(riskArmed?'danger solid':'danger'):'primary'"
+                @click="approveRisk()"
+                x-text="risk&&risk.level==='danger'?(riskArmed?'確認執行':'檢視風險並確認'):'核准執行'"></button>
+      </span>
+    </div>
+    <div class="rk-body">
+      <div class="rk-line">受影響輸入：
+        <template x-for="a in (risk?risk.affected_inputs:[])" :key="a.name">
+          <b x-text="a.name+(a.feature_count!=null?('（'+fmtInt(a.feature_count)+' 要素）'):'')+' '"></b>
+        </template>
+      </div>
+      <div class="rk-line">輸出路徑：</div>
+      <div class="rk-outpath">
+        <template x-for="o in (risk?risk.affected_outputs:[])" :key="o.path">
+          <div style="margin-bottom:4px"><code x-text="o.path"></code>
+            <span class="rk-badge rk-danger" x-show="o.exists" style="margin-left:4px">已存在 · 將被拒絕或覆寫</span></div>
+        </template>
+      </div>
+      <template x-for="(r,i) in (risk?risk.reasons:[])" :key="i">
+        <div class="rk-line rk-reason" x-text="'· '+r"></div>
+      </template>
+    </div>
+    <!-- 危險級：兩步確認 + 核准者 + 確認文字 -->
+    <div class="rk-appr" x-show="risk&&risk.level==='danger'&&riskArmed">
+      <span style="font-size:12px;color:var(--text-dim)">核准者</span>
+      <input x-model="approvedBy" placeholder="operator">
+      <span style="font-size:12px;color:var(--text-dim)">確認文字</span>
+      <input class="confirm" x-model="riskConfirmText" placeholder="確認執行">
+      <span style="font-size:11px;color:var(--text-faint)" x-text="risk&&risk.confirm_text?('需輸入：'+risk.confirm_text):''"></span>
+    </div>
+    <div class="rk-foot">規範 #<span class="dg" :title="risk?risk.digest:''"
+      x-text="risk&&risk.digest?risk.digest.slice(0,8):''" @click="copyDigest()"></span>
+      （點擊複製完整 hash · 執行時橋接二次校驗）
+      <span style="color:var(--amber)" x-show="riskArmed&&risk&&risk.level==='danger'"> · 危險級：請填核准者與「確認執行」後再按確認執行</span>
+    </div>
+  </div>
+</div>
+
+<!-- 持久錯誤條 -->
+<div class="err-strip" x-show="lastDispatchError" style="display:none">
+  <span class="m">下發錯誤</span>
+  <span x-text="lastDispatchError"></span>
+  <button @click="lastDispatchError=''" aria-label="關閉">✕</button>
+</div>
+
+<!-- 底部输入区 -->
+<footer class="compose">
+  <div class="agent-wrap" x-show="!bridgeMode">
+    <button class="agent" @click="agentOpen=!agentOpen">
+      <span class="led"></span>AGENT · <span x-text="agent"></span><span>▾</span>
+    </button>
+    <div class="agent-menu" x-show="agentOpen" @click.outside="agentOpen=false" style="display:none">
+      <template x-for="a in ['GPT-5','Claude','本機規則']" :key="a">
+        <button @click="agent=a;agentOpen=false" x-text="a"></button>
+      </template>
+    </div>
+  </div>
+  <div class="agent-wrap" x-show="bridgeMode">
+    <button class="agent"><span class="led"></span>真機 · <span x-text="env.product || 'ArcMap'"></span></button>
+  </div>
+  <div class="agent-wrap" x-show="bridgeMode" style="display:none">
+    <button class="agent" @click="tool = (tool==='kml_export' ? 'buffer' : 'kml_export')"
+      :title="tool==='kml_export' ? '切換回 Buffer 緩衝' : '切換到 KML/KMZ 匯出'">
+      <span class="led"></span>工具 · <span x-text="tool==='kml_export' ? 'KML 匯出' : 'Buffer 緩衝'"></span><span>⇄</span>
+    </button>
+  </div>
+  <div class="field" :class="{shake:shake}" x-show="!bridgeMode || tool!=='kml_export'">
+    <input x-model="newCmd" x-ref="cmdInput" @keydown.enter="dispatchChecked()" :disabled="workspace!=='nl'"
+      :placeholder="workspace==='nl' ? (bridgeMode ? '輸入作業標籤，執行即送 plan 風險確認後下發真機 Buffer（trace_points3 · 100m）' : '用自然語言描述這次作業，例如：將 500m 內建物點位做緩衝分析，輸出到 projects.gdb') : '切回「自然語言」工作區即可送出指令'">
+    <span class="hint" x-show="workspace==='nl'">⏎ 送出</span>
+  </div>
+  <div class="field" :class="{shake:shake}" x-show="bridgeMode && tool==='kml_export'" style="display:none">
+    <input x-model="kml.project_path" placeholder="專案 mxd 路徑（工作區內）">
+    <input x-model="kml.layer" placeholder="圖層名稱">
+    <input x-model="kml.output_path" @keydown.enter="dispatchChecked()" placeholder="輸出 .kml/.kmz 路徑（工作區內）">
+  </div>
+  <button class="send" @click="dispatchChecked()" :disabled="workspace!=='nl'">執 行</button>
+</footer>
+
+<div class="toast" x-show="toastShow" x-transition.opacity.duration.220ms style="display:none">
+  <span class="dot">●</span> <span x-text="toastMsg"></span>
+</div>
+
+<script src="vendor/alpine.min.js" defer></script>
+<script defer>
+function consoleCore() {
+  return {
+    workspace: 'nl',
+    stations: [
+      {key:'registered', no:'01', name:'登記', en:'REGISTERED'},
+      {key:'decompose',  no:'02', name:'拆解', en:'DECOMPOSE'},
+      {key:'approval',   no:'03', name:'核准', en:'APPROVAL'},
+      {key:'execute',    no:'04', name:'執行', en:'EXECUTE'},
+      {key:'finish',     no:'05', name:'收尾', en:'FINISH'}
+    ],
+    stationCenter: {registered:10, decompose:30, approval:50, execute:70, finish:90},
+
+    runs: [], selected: null, newCmd: '', agent: 'GPT-5', agentOpen: false, shake: false,
+    tool: 'buffer',                                   // 真機工具：buffer | kml_export
+    kml: {project_path: '', layer: '', output_path: ''},  // KML 匯出的三個引數
+    axisEvents: [], toastMsg: '', toastShow: false, dropH: 168, chipH: 76,
+    _ro: null, _roEl: null,
+
+    /* 真機聯動 */
+    bridgeMode: false, connected: false, env: {}, labelMap: {}, _prevSeq: {},
+    pendingLabel: null, _pollTimer: null, lastDispatchError: '',
+
+    steps: [
+      {id:11, name:'設定工作空間', tool:'arcpy.env.workspace',
+        params:[{k:'workspace', v:'C:/gis/projects.gdb'},{k:'overwriteOutput', v:'true'}]},
+      {id:12, name:'緩衝分析', tool:'Buffer_analysis',
+        params:[{k:'in_features', v:'建物點位'},{k:'out_feature_class', v:'緩衝_500m'},
+                {k:'buffer_distance', v:'500 Meters'}]},
+      {id:13, name:'交集', tool:'Intersect',
+        params:[{k:'in_features', v:'緩衝_500m; 規劃道路'},{k:'out_feature_class', v:'交集_結果'}]},
+      {id:14, name:'欄位統計', tool:'Statistics_analysis',
+        params:[{k:'in_table', v:'交集_結果'},{k:'out_table', v:'統計_面積'},
+                {k:'statistics_fields', v:'面積 SUM'}]},
+      {id:15, name:'匯出', tool:'ExportFeatures',
+        params:[{k:'in_features', v:'統計_面積'},{k:'out_features', v:'C:/gis/out/統計_面積.csv'}]}
+    ],
+    selectedStep: 12, templates: [], tplName: '', tplTrigger: 'manual',
+
+    /* ── 初始化 ───────────────────────────── */
+    init() {
+      const q = new URLSearchParams(location.search);
+      // 顯式 ?state=（演示狀態）永遠優先：修復審計發現的「?state=approval 在橋接埠被忽略」
+      const bridge = (q.get('bridge') === '1' || location.port === '8765') && !q.has('state');
+      this._ro = new ResizeObserver(() => this.measureGeom());
+      this.$watch(() => this.selected, () => this.$nextTick(() => this.observePanel()));
+      this.$watch(() => (this.focusRun ? this.focusRun.status : null), () => this.$nextTick(() => this.observePanel()));
+      if (bridge) {
+        this.bridgeMode = true;
+        this.runs = []; this.selected = null; this.axisEvents = [];
+        this.workspace = 'nl';
+        this.agent = 'ArcMap 10.4.1';
+        this.$nextTick(() => this.observePanel());
+        this.connectBridge();
+        return;
+      }
+      const s = q.get('state') || 'running';
+      const ws = q.get('ws');
+      const pack = this.scenario(s);
+      this.runs = pack[0];
+      this.selected = pack[1];
+      this.axisEvents = this.axisFor(s);
+      this.workspace = ws || (s === 'manual' ? 'manual' : 'nl');
+      this.$nextTick(() => this.observePanel());
+      this.startHeartbeat();
+      this.loadTemplates();   // v2 ③：離線演示從 localStorage 復原範本
+    },
+
+    measureGeom() {
+      const p = this.$refs.focusPanel;
+      if (p) this.dropH = Math.max(40, 496 - p.offsetHeight);
+      const c = document.querySelector('.chip');
+      if (c && c.offsetHeight > 0) this.chipH = c.offsetHeight;
+    },
+    observePanel() {
+      if (!this._ro) return;
+      const p = this.$refs.focusPanel;
+      if (p && this._roEl !== p) {
+        if (this._roEl) this._ro.unobserve(this._roEl);
+        this._ro.observe(p); this._roEl = p;
+      } else if (!p && this._roEl) {
+        this._ro.unobserve(this._roEl); this._roEl = null;
+      }
+      this.measureGeom();
+    },
+
+    scenario(s) {
+      const run8f3c = () => ({
+        id:'run-20261016-8f3c',
+        cmd:'將 500m 內 10,000 個建物點位做緩衝分析，輸出到 projects 工作地理資料庫',
+        status:'running', station:'execute', rows:6412, total:10000, pct:64.1,
+        written:'16.8 / 26.4 MB', eta:'7m 12s', agent:'GPT-5',
+        events:[
+          {ts:'16:49:12.446', ev:'PROGRESS', pl:'6412/10000 · 16.8MB · eta 7m12s', kind:'amber'},
+          {ts:'16:42:08.102', ev:'TOOL_CALL', pl:'Buffer_analysis(建物點位, 500m)', kind:'dim'},
+          {ts:'16:42:07.540', ev:'TOOL_CALL', pl:'env.workspace = projects.gdb', kind:'dim'},
+          {ts:'16:42:07.213', ev:'RUN_REGISTERED', pl:'source=nl · agent=GPT-5', kind:'blue'}
+        ]});
+      const run71d2 = () => ({
+        id:'run-20261016-71d2', cmd:'河川 100m 緩衝 ∩ 淹水潛勢圖層，輸出統計表',
+        status:'awaiting', station:'approval', agent:'GPT-5', waiting:'3m41s',
+        risk:{level:'warn', affected:'河川中心線（1,024 要素）→ 河川_緩衝', digest:'a1b2c3d4'},
+        steps:['env.workspace = projects.gdb',
+               'Buffer_analysis(河川, 100 Meters) → 河川_緩衝',
+               'Intersect(河川_緩衝, 淹水潛勢) + Statistics(面積)'],
+        events:[
+          {ts:'16:46:31.007', ev:'APPROVAL_REQUESTED', pl:'steps=3 · waiting 3m41s', kind:'amber'},
+          {ts:'16:46:28.512', ev:'TOOL_CALL', pl:'plan.intersect(河川緩衝, 淹水潛勢)', kind:'dim'},
+          {ts:'16:46:25.208', ev:'DECOMPOSED', pl:'3 steps · est 4m10s', kind:'blue'}
+        ]});
+      const run6b01 = () => ({
+        id:'run-20261016-6b01', cmd:'建物點位 5m 緩衝 · 412 要素',
+        status:'succeeded', station:'finish', agent:'GPT-5', elapsed:'23.8s', out:'緩衝_5m.shp · 412 要素',
+        events:[
+          {ts:'16:44:52.908', ev:'RUN_FINISHED', pl:'succeeded · 23.76s', kind:'green'},
+          {ts:'16:44:29.106', ev:'TOOL_CALL', pl:'Buffer_analysis(建物點位, 5 Meters)', kind:'dim'}
+        ]});
+      const failed8f3c = () => {
+        const r = run8f3c();
+        r.status = 'failed'; r.station = 'execute'; r.rows = 2840; r.pct = 28.4;
+        r.err = 'GP000817 · 緩衝距離無效'; r.written = '7.4 / 26.4 MB'; r.eta = '—';
+        r.events = [
+          {ts:'16:47:55.902', ev:'RUN_FINISHED', pl:'failed · GP000817', kind:'red'},
+          {ts:'16:47:55.610', ev:'TOOL_ERROR', pl:'buffer_distance 欄位含空值', kind:'red'},
+          {ts:'16:42:08.102', ev:'TOOL_CALL', pl:'Buffer_analysis(建物點位, 500m)', kind:'dim'},
+          {ts:'16:42:07.213', ev:'RUN_REGISTERED', pl:'source=nl · agent=GPT-5', kind:'blue'}
+        ];
+        return r;
+      };
+      const cancelled8f3c = () => {
+        const r = run8f3c();
+        r.status = 'cancelled'; r.station = 'finish'; r.rows = 3180; r.pct = 31.8;
+        r.elapsed = '12.4s'; r.written = '8.1 / 26.4 MB'; r.eta = '—';
+        r.events = [
+          {ts:'16:44:20.771', ev:'RUN_FINISHED', pl:'status=cancelled · elapsed=12.4s', kind:'red'},
+          {ts:'16:44:20.402', ev:'CANCEL_ACK', pl:'worker 已確認中斷', kind:'red'},
+          {ts:'16:44:19.884', ev:'CANCEL_REQUESTED', pl:'by operator', kind:'red'},
+          {ts:'16:42:08.102', ev:'TOOL_CALL', pl:'Buffer_analysis(建物點位, 500m)', kind:'dim'}
+        ];
+        return r;
+      };
+      if (s === 'idle') return [[
+        {id:'run-20261016-5a9e', cmd:'行政區界與河川緩衝疊合分析，輸出疊合面積',
+          status:'succeeded', station:'finish', agent:'GPT-5', elapsed:'4m02s', out:'疊合_結果.gdb',
+          events:[{ts:'16:24:13.880', ev:'RUN_FINISHED', pl:'succeeded · 4m02s', kind:'green'},
+                  {ts:'16:20:11.402', ev:'RUN_REGISTERED', pl:'source=nl', kind:'blue'}]},
+        {id:'run-20261016-4c8d', cmd:'淹水潛勢 100m 緩衝 · 重跑第二次',
+          status:'failed', station:'execute', agent:'GPT-5', err:'GP000817 · 緩衝距離無效',
+          rows:2840, total:10000, pct:28.4,
+          events:[{ts:'16:31:47.216', ev:'RUN_FINISHED', pl:'failed · GP000817', kind:'red'},
+                  {ts:'16:28:02.114', ev:'RUN_REGISTERED', pl:'source=nl · retry', kind:'blue'}]},
+        {id:'run-20261016-3f7b', cmd:'POI 點位 250m 緩衝（中途取消）',
+          status:'cancelled', station:'finish', agent:'GPT-5', elapsed:'12.4s',
+          events:[{ts:'16:15:08.331', ev:'RUN_FINISHED', pl:'status=cancelled', kind:'red'},
+                  {ts:'16:14:55.902', ev:'CANCEL_REQUESTED', pl:'by operator', kind:'red'}]}
+      ], 'run-20261016-5a9e'];
+      if (s === 'failed')    return [[failed8f3c(), run71d2(), run6b01()], 'run-20261016-8f3c'];
+      if (s === 'cancelled') return [[cancelled8f3c(), run71d2(), run6b01()], 'run-20261016-8f3c'];
+      if (s === 'approval')  return [[run8f3c(), run71d2(), run6b01()], 'run-20261016-71d2'];
+      return [[run8f3c(), run71d2(), run6b01()], 'run-20261016-8f3c'];
+    },
+
+    axisFor(s) {
+      const base = [
+        {p:12, t:'16:42:07', e:'登記'},
+        {p:38, t:'16:46:31', e:'核准門 · 71d2', cls:'gate'},
+        {p:70, t:'16:49:12', e:'現在', cls:'now'},
+        {p:88, t:'16:56:24', e:'預計收尾'}
+      ];
+      if (s === 'failed') return [
+        {p:12, t:'16:42:07', e:'登記'},
+        {p:38, t:'16:46:31', e:'核准門 · 71d2', cls:'gate'},
+        {p:66, t:'16:47:55', e:'失敗 GP000817', cls:'err'}];
+      if (s === 'cancelled') return [
+        {p:12, t:'16:42:07', e:'登記'},
+        {p:44, t:'16:44:19', e:'取消 · 操作者', cls:'cancel'},
+        {p:66, t:'16:46:31', e:'核准門 · 71d2', cls:'gate'},
+        {p:86, t:'16:49:12', e:'現在', cls:'now'}];
+      if (s === 'idle') return [
+        {p:18, t:'16:20:11', e:'登記 · 5a9e'},
+        {p:52, t:'16:24:13', e:'收尾 · 5a9e', cls:'now'},
+        {p:78, t:'16:31:47', e:'失敗 · 4c8d', cls:'err'}];
+      return base;
+    },
+
+    /* ── 派生状态 ─────────────────────────── */
+    get focusRun() { return this.runs.find(r => r.id === this.selected); },
+    get chipRuns() {
+      // QA S4：流帶只渲染「在場 + 最近 5 筆終態」，避免大量 chip 溢出畫面
+      const live = ['registered','decomposed','awaiting','queued','running'];
+      const active = this.runs.filter(r => live.indexOf(r.status) >= 0).slice(0, 6);
+      const done = this.runs.filter(r => live.indexOf(r.status) < 0).slice(0, 5);
+      const list = active.concat(done);
+      const sel = this.runs.find(r => r.id === this.selected);
+      if (sel && list.indexOf(sel) < 0) list.push(sel);
+      return list;
+    },
+    get activeStation() { return this.focusRun ? this.focusRun.station : null; },
+    get hasActiveRun() {
+      return this.runs.some(r => ['registered','decomposed','awaiting','queued','running'].indexOf(r.status) >= 0);
+    },
+    get gateCount() { return this.runs.filter(r => r.status === 'awaiting').length; },
+    isPanelStatus(s) { return ['running','awaiting','queued'].indexOf(s) >= 0; },
+
+    /* ── 位置 ─────────────────────────────── */
+    chipStyle(run) {
+      const same = this.chipRuns.filter(r => r.station === run.station);
+      const idx = same.indexOf(run);
+      const c = this.stationCenter[run.station];
+      return 'left:calc(' + c + '% - ' + (72 + idx * 152) + 'px); top:' + this.chipsTop() + 'px';
+    },
+    chipsTop() { return this.focusRun && this.isPanelStatus(this.focusRun.status) ? 368 : 190; },
+    connStyle() { const h = 496 - this.chipsTop() - this.chipH; return 'bottom:-' + h + 'px;height:' + h + 'px'; },
+    panelStyle(run) {
+      const c = Math.min(75, Math.max(25, this.stationCenter[run.station]));
+      return 'left:calc(' + c + '% - 150px); top:0';
+    },
+
+    /* ── 状态表达 ─────────────────────────── */
+    chipClass(run) {
+      return {running:'run', awaiting:'wait', succeeded:'ok', failed:'fail',
+              cancelled:'cancel', queued:'queue', registered:'', decomposed:''}[run.status] || '';
+    },
+    ledClass(run) {
+      if (run.status === 'running') return 'warn pulse';
+      if (run.status === 'awaiting') return 'warn';
+      if (run.status === 'queued' || run.status === 'registered' || run.status === 'decomposed') return 'blue';
+      if (run.status === 'failed') return 'err';
+      if (run.status === 'cancelled') return '';
+      return '';
+    },
+    statusText(run) {
+      if (run.cancelling) return '取消中 · 等待 worker 檢查點';
+      switch (run.status) {
+        case 'registered': return '等待拆解';
+        case 'decomposed':  return '已拆解';
+        case 'awaiting':    return '待核准 · 已等 ' + (run.waiting || '0m00s');
+        case 'queued':      return '排隊中';
+        case 'running':     return '執行中 · ' + (run.pct || 0).toFixed(1) + '%';
+        case 'succeeded':   return '已收尾 · ' + (run.elapsed || '—');
+        case 'failed':      return '失敗 · ' + String(run.err || '').slice(0, 11);
+        case 'cancelled':   return '已取消';
+        default:            return '';
+      }
+    },
+    statusTag(run) {
+      if (!run) return '—';
+      return {registered:'已登記', decomposed:'已拆解', awaiting:'待核准', queued:'排隊中',
+              running:'執行中', succeeded:'已收尾', failed:'失敗', cancelled:'已取消'}[run.status];
+    },
+    tagClass(run) {
+      if (!run) return 'gray';
+      if (run.status === 'running' || run.status === 'awaiting') return 'amber';
+      if (run.status === 'succeeded') return 'green';
+      if (run.status === 'failed' || run.status === 'cancelled') return 'red';
+      if (run.status === 'queued' || run.status === 'registered' || run.status === 'decomposed') return 'blue';
+      return 'gray';
+    },
+    panelTag(run) {
+      const n = {registered:'01', decompose:'02', approval:'03', execute:'04', finish:'05'}[run.station];
+      const t = {running:'執行中', awaiting:'待核准', queued:'排隊中'}[run.status];
+      return t + ' · 第 ' + n + ' 工位';
+    },
+    queuePos(run) {
+      const q = this.runs.filter(r => r.status === 'running' || r.status === 'queued');
+      const i = q.indexOf(run);
+      return i < 0 ? '—' : '第 ' + (i + 1) + ' 位';
+    },
+    frontRunId() {
+      const f = this.runs.find(r => r.status === 'running');
+      return f ? f.id : '—';
+    },
+
+    /* ── 操作 ─────────────────────────────── */
+    select(id) { this.selected = id; },
+    setWorkspace(w) { this.workspace = w; },
+
+    dispatch(cmdText) {
+      if (this.bridgeMode) { this.dispatchChecked(cmdText); return; }
+      const cmd = (cmdText || this.newCmd || '').trim();
+      if (!cmd) { this.shake = true; setTimeout(() => { this.shake = false; }, 500); return; }
+      const id = 'run-20261016-' + Math.random().toString(16).slice(2, 6);
+      const run = {id: id, cmd: cmd, status: 'registered', station: 'registered',
+                   agent: this.agent, steps: null, events: []};
+      this.pushEvent(run, {ev:'RUN_REGISTERED', pl:'source=nl · agent=' + this.agent, kind:'blue'});
+      this.runs.unshift(run);
+      this.selected = id;
+      this.newCmd = '';
+      this.workspace = 'nl';
+      this.toast('已登記 ' + id + ' · 等待拆解');
+      setTimeout(() => {
+        if (run.status !== 'registered') return;
+        run.status = 'decomposed'; run.station = 'decompose';
+        run.steps = ['env.workspace = projects.gdb',
+                     'Buffer_analysis(輸入圖層, 指定距離) → 暫存圖層',
+                     'ExportFeatures(暫存圖層, 目標格式)'];
+        this.pushEvent(run, {ev:'DECOMPOSED', pl:'3 steps · est 4m10s', kind:'blue'});
+      }, 1600);
+      setTimeout(() => {
+        if (run.status !== 'decomposed') return;
+        run.status = 'awaiting'; run.station = 'approval'; run.waiting = '0m00s';
+        this.pushEvent(run, {ev:'APPROVAL_REQUESTED', pl:'steps=3 · waiting', kind:'amber'});
+        this.toast(id + ' 已停在核准門，等待確認');
+      }, 3400);
+    },
+
+    approve(run) {
+      const busy = this.runs.some(r => r.status === 'running' || r.status === 'queued');
+      this.pushEvent(run, {ev:'APPROVAL_GRANTED', pl:'by operator', kind:'green'});
+      if (busy) {
+        run.status = 'queued'; run.station = 'execute';
+        this.pushEvent(run, {ev:'QUEUED', pl:'等待 worker 空出', kind:'amber'});
+        this.toast(run.id + ' 已核准，排入執行佇列');
+      } else {
+        run.status = 'running'; run.station = 'execute';
+        run.total = 10000; run.rows = 0; run.pct = 0; run.written = '0.0 / 26.4 MB'; run.eta = '2m 00s';
+        this.pushEvent(run, {ev:'EXECUTION_STARTED', pl:'worker 已接手', kind:'green'});
+        this.toast('已核准 · ' + run.id + ' 開始執行');
+      }
+      this.selected = run.id;
+    },
+
+    reject(run) {
+      this.pushEvent(run, {ev:'APPROVAL_REJECTED', pl:'退回修改', kind:'red'});
+      this.pushEvent(run, {ev:'RUN_FINISHED', pl:'status=cancelled', kind:'red'});
+      run.status = 'cancelled'; run.station = 'finish'; run.elapsed = '—';
+      this.toast('已退回 ' + run.id);
+    },
+
+    askCancel(run) { run.cancelConfirm = true; },
+
+    doCancel(run) {
+      run.cancelConfirm = false;
+      if (this.bridgeMode) { run.cancelling = true; this.cancelReal(run); return; }
+      this.pushEvent(run, {ev:'CANCEL_REQUESTED', pl:'by operator', kind:'red'});
+      this.pushEvent(run, {ev:'CANCEL_ACK', pl:'worker 已確認中斷', kind:'red'});
+      this.pushEvent(run, {ev:'RUN_FINISHED',
+        pl:'status=cancelled · elapsed=' + (run.elapsed || '—'), kind:'red'});
+      run.status = 'cancelled'; run.station = 'finish';
+      this.toast('已取消 ' + run.id + ' · 保留已寫出資料');
+    },
+
+    retry(run) {
+      if (this.bridgeMode) { this.dispatchChecked(run.cmd); return; }
+      const busy = this.runs.some(r => r.status === 'running' || r.status === 'queued');
+      run.err = null; run.rows = 0; run.pct = 0; run.station = 'execute';
+      if (busy) {
+        run.status = 'queued';
+        this.pushEvent(run, {ev:'QUEUED', pl:'重試 · 等待 worker 空出', kind:'green'});
+        this.toast(run.id + ' 已排入重試佇列');
+      } else {
+        run.status = 'running'; run.written = '0.0 / 26.4 MB'; run.eta = '2m 00s';
+        this.pushEvent(run, {ev:'EXECUTION_STARTED', pl:'重試執行', kind:'green'});
+        this.toast('已重試 ' + run.id);
+      }
+      this.selected = run.id;
+    },
+
+    rerun(run) { if (this.bridgeMode) { this.dispatchChecked(run.cmd); return; } this.dispatch(run.cmd); },
+    openOutput(run) {
+      if (!run || !run.out) { this.toast('尚無輸出路徑'); return; }
+      fetch('/api/reveal', {
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-ArcGIS-Bridge': '1'},
+        body: JSON.stringify({path: run.out})
+      }).then(r => r.json()).then(d => this.toast(d.ok ? '已開啟輸出位置' : ('開啟失敗：' + (d.error || '未知'))))
+        .catch(e => this.toast('開啟失敗：' + e));
+    },
+    doClose(run) {
+      const other = this.runs.find(r => r.id !== run.id);
+      if (other) this.selected = other.id;
+      this.toast('已關閉 ' + run.id + ' 的詳情');
+    },
+
+    /* ── 心跳：运行中的 run 推进 ───────────── */
+    startHeartbeat() { if (this.bridgeMode) return; setInterval(() => this.tickRunning(), 1200); },
+    tickRunning() {
+      this.runs.forEach(r => {
+        if (r.status !== 'running') return;
+        r.pct = Math.min(100, +(r.pct + 1).toFixed(1));
+        r.rows = Math.round(r.pct / 100 * r.total);
+        const remain = Math.max(0, Math.round((100 - r.pct) * 1.2));
+        r.eta = remain >= 60 ? Math.floor(remain / 60) + 'm ' + (remain % 60) + 's' : remain + 's';
+        const w = (r.pct / 100 * 26.4).toFixed(1);
+        r.written = w + ' / 26.4 MB';
+        if (r.pct >= 100) {
+          r.status = 'succeeded'; r.station = 'finish'; r.elapsed = '23.8s';
+          r.out = '緩衝_500m.shp · ' + r.total.toLocaleString() + ' 要素';
+          this.pushEvent(r, {ev:'RUN_FINISHED', pl:'succeeded · ' + r.out, kind:'green'});
+          this.toast('已收尾 ' + r.id);
+          const q = this.runs.find(x => x.status === 'queued');
+          if (q) {
+            q.status = 'running'; q.station = 'execute'; q.pct = 0; q.rows = 0;
+            q.written = '0.0 / 26.4 MB'; q.eta = '2m 00s';
+            this.pushEvent(q, {ev:'EXECUTION_STARTED', pl:'worker 空出 · 開始執行', kind:'green'});
+            if (this.selected === r.id) this.selected = q.id;
+          }
+        }
+      });
+    },
+
+    /* ── 真機聯動：橋接服務 ───────────────── */
+    connectBridge() {
+      this.toast('正在連接真機橋接服務…');
+      fetch('/api/environment')
+        .then(r => r.json()).then(e => { this.env = e; this.connected = true; })
+        .catch(() => { this.connected = false; })
+        .finally(() => {
+          this.loadTemplates();     // v2 ③ 範本 store（三入口共用）
+          this.startMapPolling();   // v2 ① 地圖感知（獨立計時器，不阻塞主鏈）
+        });
+      this.pollState();
+    },
+
+    pollState() {
+      clearTimeout(this._pollTimer);
+      fetch('/api/runs').then(r => r.json()).then(d => {
+        this.connected = true;
+        if (d.environment) this.env = d.environment;
+        this.applyRuns(d.runs || []);
+      }).catch(() => {
+        this.connected = false;
+      }).finally(() => {
+        this._pollTimer = setTimeout(() => this.pollState(), 900);
+      });
+    },
+
+    applyRuns(list) {
+      const prevById = {};
+      this.runs.forEach(r => { prevById[r.id] = r; });
+      const mapped = list.map(r => {
+        const m = this.mapRealRun(r);
+        const p = prevById[r.run_id];
+        if (p && p.cancelConfirm) m.cancelConfirm = true; // 輪詢重建物件時保留二次確認狀態
+        if (p && p.cancelling && m.status === 'running') m.cancelling = true; // 保留取消中
+        return m;
+      });
+      this.runs = mapped;
+      // 下發後把使用者輸入的標籤貼到剛出現、尚未標記、且仍在執行的 run，並選中它
+      if (this.pendingLabel) {
+        const fresh = mapped.find(r => !this.labelMap[r.id] && r.status === 'running');
+        if (fresh) {
+          this.labelMap[fresh.id] = this.pendingLabel;
+          fresh.cmd = this.pendingLabel;
+          this.selected = fresh.id;
+          this.pendingLabel = null;
+        }
+      }
+      if (!this.selected && mapped.length) this.selected = mapped[0].id;
+      // 下發後 selected 可能早於下一輪輪詢出現；保留它，勿被 mapped[0] 覆蓋
+      const f = this.runs.find(r => r.id === this.selected);
+      this.axisEvents = f ? this.buildAxis(f) : [];
+    },
+
+    mapRealRun(r) {
+      const short = (r.run_id || '').slice(0, 8);
+      const status = this.mapStatus(r.status);
+      const station = this.mapStation(r.status);
+      const prev = this._prevSeq[r.run_id] || 0;
+      const raw = r.events || [];
+      const events = raw.slice().reverse().map(e => {
+        const m = this.mapEvent(e);
+        m.fresh = e.sequence > prev;
+        return m;
+      });
+      this._prevSeq[r.run_id] = raw.length ? Math.max(prev, ...raw.map(e => e.sequence)) : prev;
+      const prog = r.progress || {};
+      const total = prog.total || 0;
+      const done = prog.completed || 0;
+      let pct = total ? (done / total) * 100 : 0;
+      if (status === 'succeeded') pct = 100;
+      const out = (r.result && r.result[0] && r.result[0].path) ? r.result[0].path : null;
+      const terminal = ['succeeded', 'failed', 'cancelled'].indexOf(status) >= 0;
+      return {
+        id: r.run_id, shortId: short,
+        cmd: this.labelMap[r.run_id] || r.label || ('Buffer run · ' + short),
+        status, station, agent: 'ArcMap 10.4.1', events,
+        rows: done, total: total || (status === 'succeeded' ? 1 : 0),
+        pct: +pct.toFixed(1),
+        written: this.phaseText(r, status),
+        eta: this.stateText(r, status),
+        err: status === 'failed' ? this.lastError(raw) : null,
+        out: out,
+        elapsed: terminal ? this.elapsedFromEvents(raw, r.created_at) : '—',
+        steps: null, cancelConfirm: false, cancelling: false
+      };
+    },
+
+    mapStatus(s) {
+      return {accepted:'running', running:'running', succeeded:'succeeded',
+              failed:'failed', cancelled:'cancelled', partial:'failed'}[s] || 'running';
+    },
+    mapStation(s) {
+      if (s === 'succeeded' || s === 'cancelled' || s === 'partial') return 'finish';
+      return 'execute';
+    },
+
+    mapEvent(e) {
+      return {
+        key: 's' + e.sequence,
+        ts: this.fmtTs(e.timestamp),
+        rawTs: e.timestamp,
+        seq: e.sequence,
+        ev: e.event_type,
+        pl: this.eventPayload(e),
+        kind: this.eventKind(e.event_type, e.payload || {})
+      };
+    },
+    eventPayload(e) {
+      const p = e.payload || {};
+      switch (e.event_type) {
+        case 'RunAccepted': return p.tool_id ? ('tool=' + p.tool_id) : '已受理';
+        case 'RunStarted': return 'ArcMap worker 已接手';
+        case 'Progress': return (p.completed || 0) + '/' + (p.total || 0) + ' · ' + (p.kind || 'STEP_BASED');
+        case 'Result': return 'out=' + ((p.outputs && p.outputs[0] && p.outputs[0].path) || '—');
+        case 'Error': return (p.normalized_error || 'ERROR') + (p.raw_error ? (' · ' + String(p.raw_error).slice(0, 70)) : '');
+        case 'CancelAcknowledged': return 'worker 已確認中斷';
+        case 'Cleanup': return (p.status || 'cleaned') + (p.removed ? (' · removed=' + p.removed.length) : '');
+        case 'RunFinished': return 'status=' + (p.status || '—');
+        case 'Heartbeat': return 'hb';
+        default: return '';
+      }
+    },
+    eventKind(t, p) {
+      if (t === 'RunAccepted' || t === 'RunStarted') return 'blue';
+      if (t === 'Progress') return 'amber';
+      if (t === 'Result') return 'green';
+      if (t === 'Error') return 'red';
+      if (t === 'CancelAcknowledged' || t === 'Cleanup') return 'amber';
+      if (t === 'RunFinished') {
+        const s = p.status;
+        return s === 'succeeded' ? 'green' : (s === 'failed' ? 'red' : 'amber');
+      }
+      return 'dim';
+    },
+
+    phaseText(r, status) {
+      if (status === 'succeeded') return '寫出完成';
+      const evs = r.events || [];
+      const last = evs.length ? evs[evs.length - 1].event_type : '';
+      if (last === 'Result') return '寫出完成';
+      if (last === 'Progress' || last === 'RunStarted') return 'GP 執行';
+      if (last === 'RunAccepted') return 'ArcMap 啟動';
+      return status === 'failed' ? '中斷' : '—';
+    },
+    stateText(r, status) {
+      if (status === 'succeeded') return '已收尾';
+      if (status === 'failed') return '失敗';
+      if (status === 'cancelled') return '已取消';
+      const evs = r.events || [];
+      const last = evs.length ? evs[evs.length - 1].event_type : '';
+      if (last === 'RunAccepted') return '啟動中';
+      return '執行中';
+    },
+
+    fmtTs(iso) {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso || '').slice(11, 23);
+      const p = n => String(n).padStart(2, '0');
+      return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+    },
+    isoMs(s) { const t = Date.parse(s); return isNaN(t) ? 0 : t; },
+
+    elapsedFromEvents(raw, createdAt) {
+      if (!raw.length) return '—';
+      // 起點用 run 的建立時間（= 下發時刻）：worker 的事件是 GP 後一次性寫出的，
+      // 若用第一筆事件起算，ArcMap 啟動的十餘秒會整段消失，耗時被嚴重低估。
+      const t0 = this.isoMs(createdAt) || this.isoMs(raw[0].timestamp);
+      const t1 = this.isoMs(raw[raw.length - 1].timestamp);
+      if (!t0 || !t1 || t1 < t0) return '—';
+      const s = (t1 - t0) / 1000;
+      return s >= 60 ? Math.floor(s / 60) + 'm ' + String(Math.round(s % 60)).padStart(2, '0') + 's' : s.toFixed(1) + 's';
+    },
+    lastError(raw) {
+      for (let i = raw.length - 1; i >= 0; i--) {
+        if (raw[i].event_type === 'Error') {
+          const p = raw[i].payload || {};
+          return (p.normalized_error || 'ERROR') + (p.raw_error ? (' · ' + String(p.raw_error).slice(0, 60)) : '');
+        }
+      }
+      return 'EXECUTION_ERROR';
+    },
+
+    axisLabel(t) {
+      return {RunAccepted:'登記', RunStarted:'執行', Progress:'GP 進度', Result:'寫出',
+              RunFinished:'收尾', Error:'錯誤', CancelAcknowledged:'取消', Cleanup:'清理'}[t] || t;
+    },
+    buildAxis(run) {
+      if (!run || !run.events || !run.events.length) return [];
+      const chrono = run.events.slice().reverse();
+      const filtered = [];
+      let lastType = null;
+      for (const e of chrono) { if (e.ev === lastType) continue; filtered.push(e); lastType = e.ev; }
+      const n = filtered.length;
+      return filtered.map((e, i) => {
+        // 依序均分（真機事件常集中在 ArcMap 啟動後的一瞬，按時間比例會擠成一團）
+        const p = 12 + (n > 1 ? i / (n - 1) * 76 : 38);
+        let cls = '';
+        if (e.ev === 'Error') cls = 'err';
+        else if (e.ev === 'CancelAcknowledged' || e.ev === 'Cleanup') cls = 'cancel';
+        else if (e.ev === 'RunFinished') {
+          const s = e.pl || '';
+          cls = s.indexOf('failed') >= 0 ? 'err' : (s.indexOf('cancelled') >= 0 ? 'cancel' : '');
+        }
+        if (i === n - 1 && !cls) cls = 'now';
+        return {p: +p.toFixed(1), t: (e.ts || '').slice(0, 8), e: this.axisLabel(e.ev), cls};
+      });
+    },
+
+    scopeStart(run) {
+      if (!run || !run.events || !run.events.length) return 'GP 起點';
+      const chrono = run.events.slice().reverse();
+      return 'GP 起點 ' + (chrono[0].ts || '').slice(0, 8);
+    },
+    scopeEnd(run) {
+      if (!run) return '預計收尾';
+      return run.status === 'succeeded' ? '已收尾' : (run.status === 'failed' ? '已中斷' : '預計收尾');
+    },
+
+    // 舊入口降級為委託：/api/dispatch 已改 preview-only（不建 run），
+    // 所有真機執行統一走 dispatchChecked（plan→風險盤→核准→execute）
+    dispatchReal(cmdText) { return this.dispatchChecked(cmdText); },
+
+    cancelReal(run) {
+      this.toast('已發送取消請求 · 等待 worker 確認');
+      fetch('/api/cancel', {
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-ArcGIS-Bridge': '1'},
+        body: JSON.stringify({run_id: run.id})
+      }).then(r => r.json()).then(d => {
+        this.toast('取消請求：' + (d.result || 'sent'));
+      }).catch(e => this.toast('取消失敗：' + e));
+    },
+
+    /* ── 手动工作流编辑器 ─────────────────── */
+    currentStep() { return this.steps.find(s => s.id === this.selectedStep); },
+    stepIndex() { const i = this.steps.findIndex(s => s.id === this.selectedStep); return i < 0 ? 0 : i; },
+    stepTitle() { const s = this.currentStep(); return s ? s.tool : '—'; },
+    addStep() {
+      const s = {id: Date.now(), name: '新步驟', tool: '待指定', params: [{k:'in_features', v:'—'}]};
+      this.steps.push(s); this.selectedStep = s.id;
+      this.toast('已新增步驟 · 請在右側指定工具與參數');
+    },
+    removeStep(s) {
+      this.steps = this.steps.filter(x => x.id !== s.id);
+      if (this.selectedStep === s.id && this.steps[0]) this.selectedStep = this.steps[0].id;
+      this.toast('已移除步驟');
+    },
+    saveWorkflow() { this.toast('已儲存工作流 · ' + this.steps.length + ' 步驟 · 存放於本機'); },
+    runManual() {
+      if (this.bridgeMode) { this.toast('真機模式尚未接入工作流執行'); return; }
+      this.dispatch('手動工作流 · ' + this.steps.length + ' 步驟：' + this.steps[0].tool + ' 起');
+      this.workspace = 'nl';
+    },
+
+    /* ── 新增工作流 ───────────────────────── */
+    triggerText(v) {
+      return {manual:'手動執行', daily:'每日 09:00', watch:'圖層變更時'}[v] || v;
+    },
+    saveTemplate() {
+      const n = (this.tplName || '').trim();
+      if (!n) { this.toast('請先填寫工作流名稱'); return; }
+      this.tplName = '';
+      // v2 ③：與抽屜／手動編輯器共用同一 store；橋接在走手動分支 POST，離線落 localStorage
+      this.tplDraft = {open:true, name:n, runId:null};
+      this.submitTplDraft();
+    },
+    useTemplate(t) {
+      // v2 ③：載入步驟到編輯器（後端範本 steps 為陣列；舊本機範本同構）
+      if (t.steps && t.steps.length && typeof t.steps[0] === 'object') {
+        this.steps = t.steps.map((s, i) => ({id: Date.now() + i, name: s.name, tool: s.tool,
+          params: (s.params || []).map(p => ({k: p.k, v: String(p.v)}))}));
+        if (this.steps[0]) this.selectedStep = this.steps[0].id;
+      }
+      this.workspace = 'manual';
+      this.toast('已載入「' + t.name + '」到步驟編輯器');
+    },
+
+    /* ── 工具 ─────────────────────────────── */
+    nowTs() {
+      const d = new Date();
+      const p = n => String(n).padStart(2, '0');
+      return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + '.' +
+             String(d.getMilliseconds()).padStart(3, '0');
+    },
+    pushEvent(run, e) {
+      run.events.unshift({ts: this.nowTs(), ev: e.ev, pl: e.pl, kind: e.kind || 'dim', fresh: true});
+      if (run.events.length > 12) run.events.length = 12;
+    },
+    toast(msg) {
+      this.toastMsg = msg; this.toastShow = true;
+      clearTimeout(this._tt);
+      this._tt = setTimeout(() => { this.toastShow = false; }, 2600);
+    }
+  };
+}
+
+/* ── v2 升級外掛：地圖感知 / 風險確認 / 範本 / 步驟卡 ─────────
+   以 Object.assign 掛入核心；新增狀態與函式全部集中在此，
+   與現有六態演示邏輯零耦合（demo 模式不走這些函式）。 */
+function consoleExtras() {
+  return {
+    /* ① 地圖感知 */
+    map: {open:false, loading:false, data:null, err:null},
+    /* ② 風險盤 */
+    riskOpen:false, risk:null, planArgs:null, planDigest:null, planTool:'buffer',
+    riskArmed:false, riskConfirmText:'', approvedBy:'operator',
+    /* ③ 範本 */
+    tplPick:'', tplDraft:{open:false, name:'', runId:null},
+    _mapTimer:null,
+
+    mapLayers() {
+      const d = this.map.data;
+      return (d && d.status === 'ok' && d.layers) ? d.layers : [];
+    },
+    mapTotal(k) {
+      const d = this.map.data;
+      return (d && d.totals && typeof d.totals[k] === 'number') ? d.totals[k] : '—';
+    },
+    mapDup() {
+      const d = this.map.data;
+      return (d && d.totals) ? (d.totals.duplicates || 0) : 0;
+    },
+    mapTime() {
+      const d = this.map.data;
+      if (this.map.loading) return '⟳ 取樣中…';
+      if (!d || !d.sampled_at) return '';
+      return '⟳ ' + String(d.sampled_at).slice(11, 16) + (d.cache_age_s > 5 ? ('（快取 '+d.cache_age_s+'s）') : '');
+    },
+    mapTagText() {
+      const d = this.map.data;
+      if (!d) return '未取樣';
+      if (d.status === 'ok') return 'ok · ' + String(d.sampled_at || '').slice(11, 19);
+      return d.status + ' · 降級';
+    },
+    mapLedClass() {
+      const d = this.map.data;
+      if (!d || d.status === 'unavailable') return 'gray';
+      return d.status === 'ok' ? '' : 'warn';
+    },
+    fetchMap(manual) {
+      if (!this.bridgeMode) return;
+      this.map.loading = true;
+      fetch('/api/mapstate')
+        .then(r => r.json())
+        .then(d => { this.map.data = d; this.map.err = null; })
+        .catch(e => { this.map.err = String(e);
+          if (!this.map.data) this.map.data = {status:'degraded', error:String(e), layers:[]}; })
+        .finally(() => {
+          this.map.loading = false;
+          if (manual) this.toast(this.map.data && this.map.data.status === 'ok' ? '地圖狀態已刷新' : '地圖狀態不可用');
+        });
+    },
+    startMapPolling() {
+      clearInterval(this._mapTimer);
+      this.fetchMap();
+      this._mapTimer = setInterval(() => this.fetchMap(), 60000); // 獨立計時器，不併入 900ms 主輪詢
+    },
+
+    baseName(p) { return String(p || '').split(/[\\/]/).pop(); },
+    fmtInt(n) { return (n == null || isNaN(n)) ? '—' : Number(n).toLocaleString(); },
+    riskLabel(l) { return {info:'信息', warn:'警告', danger:'危險'}[l] || l; },
+
+    /* ⑤ Idle hero：佇列空時給範例指令，消除空白死域 */
+    heroExamples() {
+      return this.bridgeMode
+        ? ['trace_points3 100m 緩衝，輸出到 projects.gdb', '河川 100m 緩衝 ∩ 淹水潛勢，輸出統計表']
+        : ['將 500m 內 10,000 個建物點位做緩衝分析，輸出到 projects 工作地理資料庫', '河川 100m 緩衝 ∩ 淹水潛勢圖層，輸出統計表'];
+    },
+    useExample(text) {
+      this.newCmd = text;
+      this.$nextTick(() => { const el = this.$refs.cmdInput; if (el) el.focus(); });
+    },
+
+    /* ② 執行鏈：plan → 風險盤 → execute（禁止靜默修改數據） */
+    dispatchChecked(cmdText) {
+      if (!this.bridgeMode) { this.dispatch(cmdText); return; }   // demo 六態不動
+      if (this.tool === 'kml_export') {
+        const args = {
+          project_path: (this.kml.project_path || '').trim(),
+          layer: (this.kml.layer || '').trim(),
+          output_path: (this.kml.output_path || '').trim(),
+        };
+        if (!args.project_path || !args.layer || !args.output_path) {
+          this.shake = true; setTimeout(() => { this.shake = false; }, 500);
+          this.toast('KML 匯出需填專案、圖層、輸出路徑'); return;
+        }
+        this._planFetch({text: (cmdText || 'KML 匯出').trim(), tool: 'kml_export', arguments: args});
+        return;
+      }
+      const text = (cmdText || this.newCmd || '').trim();
+      if (!text) { this.shake = true; setTimeout(() => { this.shake = false; }, 500); return; }
+      this._planFetch({text: text, tool: 'buffer'});
+    },
+    _planFetch(body) {
+      fetch('/api/plan', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-ArcGIS-Bridge': '1'},
+        body: JSON.stringify(body)
+      }).then(r => r.json()).then(d => {
+        if (d.error) { this.lastDispatchError = 'plan 失敗：' + d.error; this.toast('plan 失敗'); return; }
+        this.planTool = d.tool || body.tool || 'buffer';   // execute 必須帶同一工具
+        this.openRisk(d.risk, d.digest, d.arguments, d.label || body.text);
+      }).catch(e => { this.lastDispatchError = '橋接服務不可用：' + e; this.toast('橋接服務不可用'); });
+    },
+    openRisk(risk, digest, args, label) {
+      this.risk = risk; this.planDigest = digest; this.planArgs = args;
+      this.pendingLabel = label;                          // 沿用核心的 pendingLabel 貼標機制
+      this.riskArmed = false; this.riskConfirmText = '';
+      this.riskOpen = true;
+    },
+    closeRisk() { this.riskOpen = false; this.risk = null; this.riskArmed = false; },
+    approveRisk() {
+      if (!this.risk) return;
+      if (this.risk.level === 'danger' && !this.riskArmed) { this.riskArmed = true; return; }
+      const by = (this.approvedBy || '').trim();
+      if (!by) { this.lastDispatchError = '請填寫核准者（approveBy 不可為空）'; this.toast('請填寫核准者'); return; }
+      if (this.risk.level === 'danger' && this.riskConfirmText.trim() !== (this.risk.confirm_text || '確認執行')) {
+        this.lastDispatchError = '危險級需輸入確認文字「' + (this.risk.confirm_text || '確認執行') + '」';
+        this.toast('請輸入確認文字「' + (this.risk.confirm_text || '確認執行') + '」'); return;
+      }
+      const body = {arguments: this.planArgs, preview_digest: this.planDigest,
+                    approved_by: by, label: this.pendingLabel || 'Buffer run',
+                    tool: this.planTool || 'buffer'};
+      if (this.risk.level === 'danger') body.approve_text = this.risk.confirm_text || '確認執行';
+      fetch('/api/execute', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-ArcGIS-Bridge': '1'},
+        body: JSON.stringify(body)   // arguments 為 plan 原樣物件，不重新排序
+      }).then(r => r.json()).then(d => {
+        if (d.error) {
+          this.lastDispatchError = '執行被拒絕：' + d.error;
+          if (d.risk) { this.risk = d.risk; }        // 以服務端最新風險刷新
+          if (d.confirm_text) { this.riskArmed = true; this.toast('危險級：需輸入「' + d.confirm_text + '」'); }
+          else this.toast('執行被拒絕');
+          return;
+        }
+        this.lastDispatchError = '';
+        const rid = d.run_id;
+        this.closeRisk();
+        this.newCmd = '';
+        this.workspace = 'nl';
+        if (rid) { this.labelMap[rid] = this.pendingLabel; this.selected = rid; }
+        this.toast('已核准下發 · ' + String(rid || '').slice(0, 8));
+      }).catch(e => { this.lastDispatchError = '橋接服務不可用：' + e; this.toast('橋接服務不可用'); });
+    },
+    copyDigest() {
+      const d = this.risk ? this.risk.digest : '';
+      if (d && navigator.clipboard) navigator.clipboard.writeText(d).catch(() => {});
+      this.toast('已複製規範 hash');
+    },
+
+    /* ③ 範本：三個入口共用 templates store */
+    loadTemplates() {
+      if (!this.bridgeMode) { this.templates = this._tplLocal(); return; }
+      fetch('/api/templates')
+        .then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then(d => { this.templates = (d.templates || []).map((t, i) => Object.assign({id: 't' + i + '_' + (t.name || '')}, t)); })
+        .catch(() => { this.templates = this._tplLocal(); });   // 舊橋接/離線 → localStorage 兜底
+    },
+    _tplLocal() {
+      try { return JSON.parse(localStorage.getItem('arcgis-tpl') || '[]'); } catch (e) { return []; }
+    },
+    _tplLocalSave(list) { try { localStorage.setItem('arcgis-tpl', JSON.stringify(list)); } catch (e) {} },
+    openTplDraft(run) {
+      if (!run) return;
+      this.tplDraft = {open:true, name:(run.cmd || '範本').slice(0, 24), runId:run.id};
+    },
+    submitTplDraft() {
+      const n = (this.tplDraft.name || '').trim();
+      if (!n) { this.toast('請先填寫名稱'); return; }
+      if (this.bridgeMode) {
+        const body = this.tplDraft.runId
+          ? {run_id: this.tplDraft.runId, name: n}                    // 服務端重建 steps（C3 防串改）
+          : {name: n, trigger: this.tplTrigger, agent: this.agent,
+             steps: this.steps.map(s => ({name: s.name, tool: s.tool,
+               params: s.params.map(p => ({k: p.k, v: p.v}))})),
+             job: {}};
+        fetch('/api/templates', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'X-ArcGIS-Bridge': '1'},
+          body: JSON.stringify(body)
+        }).then(r => r.ok ? r.json() : r.json().then(d => Promise.reject(d)))
+          .then(() => { this.loadTemplates(); this.tplDraft.open = false; this.toast('已儲存範本 · ' + n); })
+          .catch(d => { this.lastDispatchError = '範本儲存失敗：' + ((d && d.error) || '未知'); this.toast('範本儲存失敗'); });
+        return;
+      }
+      const list = this._tplLocal();
+      const src = this.tplDraft.runId ? this.runs.find(r => r.id === this.tplDraft.runId) : null;
+      const steps = src
+        ? this._bridgeStepNames(src).map(s => ({name: s.name, tool: 'Buffer_analysis',
+            params: [{k: 'args', v: s.params}]}))
+        : this.steps.map(s => ({name: s.name, tool: s.tool,
+            params: s.params.map(p => ({k: p.k, v: p.v}))}));
+      list.unshift({id: 'local-' + Date.now(), name: n, trigger: this.tplTrigger, agent: this.agent,
+                    steps: steps});
+      this._tplLocalSave(list); this.templates = list; this.tplDraft.open = false;
+      this.toast('已儲存範本 · ' + n + '（本機）');
+    },
+    saveCurrentAsTemplate() {
+      this.tplDraft = {open:true, name:('手動範本 · ' + this.steps.length + ' 步'), runId:null};
+      this.submitTplDraft();
+    },
+    useTemplatePick() {
+      const v = this.tplPick;
+      if (!v) return;
+      const t = this.templates.find(x => (x.id || x.name) === v);
+      this.tplPick = '';
+      if (t) this.useTemplate(t);
+    },
+
+    /* 手動工作流 → 真機 Buffer 引數適配（~14 行；兼容編輯器鍵名與後端範本鍵名） */
+    bufferArgsFromSteps() {
+      const buf = this.steps.find(s => /buffer/i.test(s.tool) || /緩衝/.test(s.name));
+      if (!buf) return null;
+      const get = ks => { for (const k of ks) { const p = buf.params.find(p => p.k === k); if (p) return String(p.v).trim(); } return ''; };
+      const input = get(['in_features', 'input_layer']);
+      const output = get(['out_feature_class', 'output_path']);
+      const distRaw = get(['buffer_distance', 'distance']);
+      let distance = null;
+      const m = distRaw.match(/^([\d.]+)\s*(meter|metre|m)/i);
+      if (m) distance = {value: parseFloat(m[1]), unit: 'meter'};
+      else { const j = distRaw.match(/"value"\s*:\s*([\d.]+)/); if (j) distance = {value: parseFloat(j[1]), unit: 'meter'}; }
+      if (!input || !output || !distance) return {partial:true};
+      return {input_layer: input, output_path: output, distance: distance};
+    },
+    runManual() {
+      if (!this.bridgeMode) { this.dispatch('手動工作流 · ' + this.steps.length + ' 步驟：' + this.steps[0].tool + ' 起'); return; }
+      const a = this.bufferArgsFromSteps();
+      if (!a) { this.lastDispatchError = '本地估算：找不到 Buffer 步驟（tool 需含 Buffer 或緩衝）'; this.toast('本地估算失敗'); return; }
+      if (a.partial || !a.distance) { this.toast('本地估算：buffer 距離需如「500 Meters」，已中止'); return; }
+      fetch('/api/plan', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-ArcGIS-Bridge': '1'},
+        body: JSON.stringify({arguments: a})
+      }).then(r => r.json()).then(d => {
+        if (d.error) { this.lastDispatchError = 'plan 失敗：' + d.error; this.toast('plan 失敗'); return; }
+        this.openRisk(d.risk, d.digest, d.arguments, '手動工作流 · ' + this.steps.length + ' 步');
+      }).catch(e => { this.lastDispatchError = '橋接服務不可用：' + e; this.toast('橋接服務不可用'); });
+    },
+
+    /* ④ 抽屜步驟卡推導 */
+    stepCards() {
+      const r = this.focusRun;
+      if (!r) return [];
+      const raw = (r.steps && r.steps.length) ? r.steps : null;   // demo awaiting 有 steps 字串陣列
+      const live = raw ? raw : this._bridgeStepNames(r);
+      const n = live.length;
+      return live.map((s, i) => {
+        let state = 'wait';
+        if (r.status === 'succeeded') state = 'done';
+        else if (r.status === 'failed') state = i === n - 1 ? 'failed' : 'skipped';
+        else if (r.status === 'cancelled') state = 'skipped';
+        else if (r.status === 'running') state = i === 0 ? 'active' : 'wait';
+        const name = typeof s === 'string' ? s : (s.name || s.tool || '步驟');
+        const params = typeof s === 'string' ? '' : (s.params || '');
+        return {key: r.id + '-' + i, name, params, state,
+                phase: r.written, pct: r.pct, err: r.err};
+      });
+    },
+    sfNote() {
+      const r = this.focusRun;
+      if (!r) return '';
+      // 真機彙總事件（無逐步標記）→ 如實提示，不假裝細粒度
+      if (this.bridgeMode && r.events && r.events.length &&
+          !r.events.some(e => /step|Step/.test(e.pl || ''))) {
+        return '真機逐步事件未接入 · 顯示彙總進度';
+      }
+      return '';
+    },
+    _bridgeStepNames(r) {
+      const evs = r.events || [];
+      const acc = evs.find(e => e.ev === 'RunAccepted');
+      const tool = acc && acc.pl ? acc.pl.replace('tool=', '') : 'Buffer_analysis';
+      return [{name: '緩衝分析', params: 'tool=' + tool + ' · ' + (r.cmd || '')}];
+    }
+  };
+}
+
+function consoleApp() {
+  return Object.assign(consoleCore(), consoleExtras());
+}
+</script>
+</body>
+</html>

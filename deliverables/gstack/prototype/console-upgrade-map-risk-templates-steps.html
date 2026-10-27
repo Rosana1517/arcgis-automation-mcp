@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>測控台 v2 升級原型 · 地圖感知 / 風險確認 / 範本 / 步驟反饋</title>
+<style>
+:root{ --bg:#14171A; --panel:#1B1F24; --panel-2:#21262C; --line:#2C3238; --line-strong:#3A4148;
+  --text:#E4E7EA; --text-dim:#A7AFB7; --text-faint:#A2AAB2;
+  --amber:#E8A33D; --green:#5EC4A8; --red:#E8743E; --blue:#6E9CC8;
+  --mono:Consolas,"Cascadia Mono",ui-monospace,Menlo,monospace;
+  --sans:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif; }
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1280px;height:800px}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.6;
+  overflow:hidden;display:flex;flex-direction:column}
+/* ── 頂部信號帶（沿用現有樣式基因） ─────────────────────────── */
+.signal-band{height:52px;flex:none;border-bottom:1px solid var(--line);display:flex;align-items:center;
+  padding:0 20px;gap:24px;background:var(--panel)}
+.brand{font-weight:700;letter-spacing:.06em;font-size:14px;white-space:nowrap}
+.brand .dot{color:var(--amber)}
+.workspaces{display:flex;border:1px solid var(--line-strong);border-radius:3px}
+.ws{padding:5px 16px;font-size:12.5px;color:var(--text-dim);white-space:nowrap;background:none;
+  border:none;border-right:1px solid var(--line-strong);font-family:inherit;cursor:pointer}
+.ws:last-child{border-right:none}
+.ws.on{background:var(--amber);color:#14171A;font-weight:700}
+.band-meters{margin-left:auto;display:flex;gap:20px;font-family:var(--mono);font-size:12px;color:var(--text-dim)}
+.meter{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.led{width:7px;height:7px;border-radius:50%;background:var(--green);flex:none}
+.led.warn{background:var(--amber)} .led.gray{background:var(--line-strong)}
+/* ── ① 新增：地圖狀態常駐條 ─────────────────────────── */
+.map-strip{height:26px;flex:none;background:var(--panel);border-bottom:1px solid var(--line);
+  display:flex;align-items:center;gap:14px;padding:0 20px;cursor:pointer;user-select:none}
+.map-strip:hover{background:var(--panel-2)}
+.ms-label{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);letter-spacing:.14em}
+.ms-val{font-family:var(--mono);font-size:11.5px;color:var(--text-dim);white-space:nowrap}
+.ms-val b{color:var(--text);font-weight:700}
+.ms-dup{font-family:var(--mono);font-size:11px;color:var(--amber);background:rgba(232,163,61,.12);
+  border:1px solid rgba(232,163,61,.35);border-radius:2px;padding:0 7px}
+.ms-time{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-faint)}
+/* ── ① 新增：地圖圖層展開面板 ─────────────────────────── */
+.map-panel{position:absolute;top:78px;left:20px;width:430px;background:var(--panel);
+  border:1px solid var(--line-strong);border-radius:3px;z-index:15;
+  box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.mp-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.mp-head .t{font-size:12.5px;font-weight:700}
+.mp-head .tag{font-family:var(--mono);font-size:10.5px;color:var(--green);border:1px solid var(--green);
+  border-radius:2px;padding:0 6px}
+.mp-head button{margin-left:auto;background:none;border:1px solid var(--line-strong);border-radius:3px;
+  color:var(--text-dim);font-family:var(--mono);font-size:11px;padding:3px 10px;cursor:pointer}
+.mxd{font-family:var(--mono);font-size:11px;color:var(--text-faint);padding:6px 12px;border-bottom:1px solid var(--line);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mp-chips{display:flex;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.mp-chip{font-family:var(--mono);font-size:11px;color:var(--text-dim);border:1px solid var(--line-strong);
+  border-radius:2px;padding:1px 8px}
+.mp-chip b{color:var(--text)}
+.mp-warn{margin:8px 12px 0;padding:6px 10px;font-size:12px;color:var(--amber);
+  background:rgba(232,163,61,.1);border:1px solid rgba(232,163,61,.35);border-radius:3px;display:flex;gap:8px;align-items:center}
+.mp-warn button{margin-left:auto;background:none;border:1px solid var(--amber);color:var(--amber);
+  border-radius:2px;font-family:var(--mono);font-size:11px;padding:1px 8px;cursor:pointer}
+.mp-layers{max-height:168px;overflow-y:auto;padding:4px 0}
+.mrow{display:flex;align-items:center;gap:8px;padding:5px 12px;font-size:12.5px}
+.mrow:hover{background:var(--panel-2)}
+.mrow .kind{font-family:var(--mono);font-size:10px;color:var(--text-faint);border:1px solid var(--line-strong);
+  border-radius:2px;padding:0 4px;flex:none}
+.mrow .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
+.mrow .ct{font-family:var(--mono);font-size:11.5px;color:var(--text-dim);flex:none;width:56px;text-align:right}
+.mrow .wkid{font-family:var(--mono);font-size:11px;color:var(--text-faint);flex:none;width:36px;text-align:right}
+.mrow .src{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);flex:1;min-width:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.flag{font-family:var(--mono);font-size:10.5px;border-radius:2px;padding:0 6px;flex:none}
+.flag.err{color:var(--red);background:rgba(232,116,62,.12);border:1px solid rgba(232,116,62,.4)}
+.flag.info{color:var(--blue);background:rgba(110,156,200,.12);border:1px solid rgba(110,156,200,.4)}
+.mp-empty{padding:18px 12px;text-align:center;color:var(--text-faint);font-size:12.5px}
+/* ── 工位 / 流帶 / 抽屜（簡化沿用） ─────────────────────── */
+.stations{height:50px;flex:none;border-bottom:1px solid var(--line);display:flex;align-items:center;
+  padding:0 20px;gap:4px;background:var(--bg)}
+.st{padding:6px 14px;border:1px solid var(--line);border-radius:3px;font-size:12.5px;color:var(--text-dim);white-space:nowrap}
+.st.on{border-color:var(--amber);color:var(--amber);font-weight:700}
+.main{flex:1;display:flex;min-height:0;position:relative}
+.flow{flex:1;position:relative;min-width:0;padding:22px 20px}
+.flow-title{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);letter-spacing:.14em;margin-bottom:12px}
+.chip{background:var(--panel-2);border:1px solid var(--line-strong);border-radius:3px;padding:8px 10px;
+  width:200px;cursor:pointer;margin-bottom:8px}
+.chip.on{border-color:var(--amber);background:var(--panel);box-shadow:0 0 0 1px rgba(232,163,61,.25)}
+.chip .rid{font-family:var(--mono);font-size:11.5px;font-weight:700}
+.chip .sum{font-size:11.5px;color:var(--text-dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip .st2{margin-top:5px;font-family:var(--mono);font-size:11px;display:flex;align-items:center;gap:5px;color:var(--text-dim)}
+.chip.ok{border-color:#2F4A42} .chip.ok .st2{color:var(--green)}
+.chip.wait{border-style:dashed;border-color:var(--amber)} .chip.wait .st2{color:var(--amber)}
+.gate{margin-left:20px;width:300px;background:var(--panel);border:1px solid var(--amber);border-radius:3px;
+  box-shadow:0 0 0 1px rgba(232,163,61,.18),0 8px 24px rgba(0,0,0,.45);flex:none}
+.gate .fhead{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line)}
+.gate .rid{font-family:var(--mono);font-size:13px;font-weight:700}
+.gate .tag{margin-left:auto;font-size:11px;color:var(--amber);border:1px solid var(--amber);border-radius:2px;padding:1px 7px}
+/* ── ② 新增：核准門風險區 ─────────────────────────── */
+.gate-risk{padding:10px 12px;border-bottom:1px solid var(--line)}
+.gr-line{font-size:12.5px;color:var(--text-dim);margin-top:5px}
+.gr-line .dg{font-family:var(--mono);font-size:11px;color:var(--text-faint)}
+.gate .acts{display:flex;gap:8px;padding:9px 12px}
+/* ── ④ 新增：抽屜步驟卡 ─────────────────────────── */
+.sf-card{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line)}
+.sf-card .sf-no{font-family:var(--mono);font-size:11px;color:var(--text-faint);flex:none;width:18px}
+.sf-main{flex:1;min-width:0}
+.sf-name{font-size:12.5px;font-weight:700;color:var(--text)}
+.sf-tool{font-family:var(--mono);font-size:11px;color:var(--text-faint)}
+.sf-params{font-family:var(--mono);font-size:11px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sf-live{font-family:var(--mono);font-size:11px;color:var(--amber);margin-top:2px;display:flex;gap:12px}
+.sf-card.done{border-left:2px solid var(--green)}
+.sf-card.active{border-left:2px solid var(--amber);background:rgba(232,163,61,.05)}
+.sf-card.failed{border-left:2px solid var(--red);background:rgba(232,116,62,.08)}
+.sf-card.wait{opacity:.72}
+.sf-retry{background:none;border:1px solid var(--red);color:var(--red);border-radius:3px;
+  font-family:var(--sans);font-size:11.5px;padding:3px 10px;cursor:pointer;flex:none}
+.sf-note{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);padding:6px 12px}
+/* 抽屜 */
+.drawer{width:340px;flex:none;border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+.dhead{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:10px}
+.dhead .t{font-size:13px;font-weight:700}
+.dhead .rid{font-family:var(--mono);font-size:11.5px;color:var(--text-faint)}
+.dhead .tag{margin-left:auto;font-family:var(--mono);font-size:11px;border-radius:2px;padding:1px 7px;border:1px solid}
+.dhead .tag.ok{color:var(--green);border-color:var(--green)}
+.dhead .tag.wait{color:var(--amber);border-color:var(--amber)}
+.dbody{flex:1;overflow-y:auto;min-height:0}
+.dsec{padding:10px 14px;border-bottom:1px solid var(--line)}
+.dsec .h{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);letter-spacing:.14em;margin-bottom:6px}
+.kv{display:flex;gap:10px;font-size:12.5px;color:var(--text-dim);padding:2px 0}
+.kv .k{flex:none;width:64px}
+.kv .v{font-family:var(--mono);font-size:11.5px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.logs{flex:none;max-height:150px;overflow:hidden;border-top:1px solid var(--line);padding:8px 14px 10px;background:var(--panel-2)}
+.log-head{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);letter-spacing:.14em;margin-bottom:6px}
+.log{display:flex;gap:8px;font-family:var(--mono);font-size:11.5px;line-height:1.5;color:var(--text-dim);white-space:nowrap}
+.log .ts{color:var(--text-faint)}
+.log.ok{color:var(--green)}
+/* ── ② 新增：風險盤（compose 上方） ─────────────────────────── */
+.risk-tray{flex:none;background:rgba(232,116,62,.08);border-top:1px solid rgba(232,116,62,.45);padding:10px 20px}
+.risk-tray.rk-info{background:rgba(110,156,200,.07);border-top-color:rgba(110,156,200,.4)}
+.risk-tray.rk-warn{background:rgba(232,163,61,.08);border-top-color:rgba(232,163,61,.4)}
+.rk-head{display:flex;align-items:center;gap:10px}
+.rk-badge{font-family:var(--mono);font-size:11px;font-weight:700;border-radius:2px;padding:1px 8px;border:1px solid}
+.rk-badge.rk-danger{color:var(--red);border-color:var(--red);background:rgba(232,116,62,.14)}
+.rk-badge.rk-warn{color:var(--amber);border-color:var(--amber);background:rgba(232,163,61,.12)}
+.rk-badge.rk-info{color:var(--blue);border-color:var(--blue);background:rgba(110,156,200,.12)}
+.rk-ttl{font-size:13px;font-weight:700}
+.rk-head .sp{margin-left:auto;display:flex;gap:8px}
+.rk-body{margin-top:6px}
+.rk-line{font-size:12.5px;color:var(--text-dim)}
+.rk-line code{font-family:var(--mono);font-size:11.5px;color:var(--text)}
+.rk-reason{color:var(--amber)}
+.rk-foot{margin-top:6px;font-size:11px;color:var(--text-faint);font-family:var(--mono)}
+.rk-foot .dg{color:var(--text-dim);cursor:pointer;border-bottom:1px dashed var(--line-strong)}
+/* 底部 compose（沿用） */
+.compose{flex:none;border-top:1px solid var(--line);background:var(--panel);padding:12px 20px;
+  display:flex;gap:12px;align-items:center}
+.compose .field{flex:1;display:flex;align-items:center;gap:10px;background:var(--bg);
+  border:1px solid var(--line-strong);border-radius:3px;padding:9px 14px;font-size:13.5px}
+.compose input{flex:1;background:none;border:none;outline:none;color:var(--text);font-family:var(--sans);font-size:13.5px}
+.agent{font-family:var(--mono);font-size:11.5px;color:var(--text-dim);border:1px solid var(--line-strong);
+  border-radius:3px;padding:8px 12px;white-space:nowrap;background:none;cursor:pointer}
+.compose .send{background:var(--amber);color:#14171A;font-weight:700;font-size:13.5px;border:none;
+  border-radius:3px;padding:10px 26px;white-space:nowrap;cursor:pointer;font-family:var(--sans)}
+.compose .send:active{transform:scale(.97)}
+/* 按鈕 / 表單（沿用基因） */
+.btn{font-family:var(--sans);font-size:13px;border:none;border-radius:3px;padding:8px 16px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:6px}
+.btn.primary{background:var(--amber);color:#14171A;font-weight:700}
+.btn.outline{background:none;border:1px solid var(--line-strong);color:var(--text-dim)}
+.btn.outline:hover{border-color:var(--text-faint);color:var(--text)}
+.btn.danger{background:none;border:1px solid var(--red);color:var(--red)}
+.btn.danger.solid{background:var(--red);color:#14171A;font-weight:700}
+.btn.small{padding:6px 12px;font-size:12px}
+.form-row{margin-bottom:12px}
+.form-row .lab{font-size:11.5px;color:var(--text-faint);letter-spacing:.06em;font-weight:700;margin-bottom:5px}
+.form-row input,.form-row select{width:100%;background:var(--bg);border:1px solid var(--line-strong);
+  border-radius:3px;color:var(--text);font-family:var(--sans);font-size:13.5px;padding:8px 11px}
+.tpl-list{list-style:none}
+.tpl-list li{display:flex;align-items:baseline;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.tpl-list .n{font-size:13px;font-weight:700}
+.tpl-list .m{font-family:var(--mono);font-size:11px;color:var(--text-faint)}
+.tpl-list .use{margin-left:auto;background:none;border:1px solid var(--line-strong);border-radius:3px;
+  color:var(--text-dim);font-family:var(--sans);font-size:12px;padding:4px 12px;cursor:pointer}
+.editor{padding:14px 20px;overflow-y:auto;flex:1}
+.editor-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.editor-head .t{font-size:13px;font-weight:700}
+.editor-head select{background:var(--bg);border:1px solid var(--line-strong);border-radius:3px;
+  color:var(--text-dim);font-family:var(--sans);font-size:12.5px;padding:6px 10px}
+.step-tbl{width:100%;border-collapse:collapse}
+.step-tbl th{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);letter-spacing:.1em;
+  text-align:left;padding:6px 10px;border-bottom:1px solid var(--line-strong)}
+.step-tbl td{font-size:12.5px;color:var(--text-dim);padding:8px 10px;border-bottom:1px solid var(--line)}
+.step-tbl td.nm{color:var(--text);font-weight:700}
+.step-tbl td.param{font-family:var(--mono);font-size:11px}
+.toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--text);color:var(--bg);
+  font-family:var(--mono);font-size:12.5px;padding:8px 18px;border-radius:3px;z-index:30;
+  box-shadow:0 6px 20px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .18s}
+.toast.show{opacity:1}
+.view{display:none;flex:1;min-height:0;flex-direction:column}
+.view.on{display:flex}
+</style>
+</head>
+<body>
+<!-- 頂部信號帶 -->
+<header class="signal-band">
+  <div class="brand">ARCGIS<span class="dot"> · </span>自動化</div>
+  <div class="workspaces">
+    <button class="ws on" id="ws-monitor">監控台</button>
+    <button class="ws" id="ws-manual">手動編輯</button>
+  </div>
+  <div class="band-meters">
+    <span class="meter"><span class="led"></span>真機已連線</span>
+    <span class="meter">RUNTIME · ArcMap 10.4.1</span>
+    <span class="meter">ARCPY 10.4.1 · ArcInfo</span>
+    <span class="meter">核准門 <b style="color:var(--amber)">1</b></span>
+  </div>
+</header>
+
+<!-- ① 地圖狀態常駐條（v2 新增） -->
+<div class="map-strip" id="mapStrip">
+  <span class="led" id="msLed"></span>
+  <span class="ms-label">MAP</span>
+  <span class="ms-val" id="msMxd">projects.mxd</span>
+  <span class="ms-val">圖層 <b>6</b></span>
+  <span class="ms-val">要素 <b>12,483</b></span>
+  <span class="ms-val">CRS <b>3826</b></span>
+  <span class="ms-dup" id="msDup">重複數據源 ×1</span>
+  <span class="ms-time" id="msTime">⟳ 09:12</span>
+</div>
+
+<!-- ① 地圖圖層展開面板（v2 新增，默認隱藏） -->
+<div class="map-panel" id="mapPanel" style="display:none">
+  <div class="mp-head">
+    <span class="t">地圖感知</span>
+    <span class="tag" id="mpStatus">ok · 09:12:33</span>
+    <button id="mpRefresh">⟳ 刷新</button>
+    <button id="mpDegrade">模擬降級</button>
+  </div>
+  <div class="mxd" title="C:/gis/projects/projects.mxd">C:/gis/projects/projects.mxd</div>
+  <div class="mp-chips">
+    <span class="mp-chip">圖層 <b>6</b></span>
+    <span class="mp-chip">要素 <b>12,483</b></span>
+    <span class="mp-chip">坐標系 <b>TWD97/TM2 121</b></span>
+    <span class="mp-chip">重複 <b>1</b></span>
+  </div>
+  <div class="mp-warn" id="mpWarn" style="display:none">
+    <span class="led warn" style="width:7px;height:7px;border-radius:50%;background:var(--amber)"></span>
+    <span id="mpWarnText">地圖狀態不可用 · read_state timeout · 顯示上次成功快照 09:12:33</span>
+    <button id="mpRetry">重試</button>
+  </div>
+  <div class="mp-layers" id="mpLayers"></div>
+</div>
+
+<!-- 工位 -->
+<div class="stations">
+  <span class="st">01 登記</span><span class="st">02 拆解</span><span class="st">03 核准</span>
+  <span class="st on">04 執行</span><span class="st">05 收尾</span>
+</div>
+
+<!-- 主區：監控台視圖 -->
+<div class="main view on" id="view-monitor">
+  <div class="flow">
+    <div class="flow-title">RUN 流帶 · 最近運行</div>
+    <div class="chip wait on" style="cursor:default">
+      <div class="rid">run_71d2</div>
+      <div class="sum">住宅區 100m 緩衝</div>
+      <div class="st2"><span class="led warn"></span>等待核准</div>
+    </div>
+    <div class="chip ok" id="chip-run2" style="cursor:pointer" onclick="focusRun2()">
+      <div class="rid">run_9f04</div>
+      <div class="sum">道路拓寬 50m 緩衝</div>
+      <div class="st2"><span class="led"></span>成功 · 27.5s</div>
+    </div>
+    <div class="chip cancel">
+      <div class="rid">run_5a11</div>
+      <div class="sum">行政界裁剪（已取消）</div>
+      <div class="st2"><span class="led gray"></span>已取消</div>
+    </div>
+  </div>
+
+  <!-- ② 核准門：風險資訊升級 -->
+  <div class="gate">
+    <div class="fhead">
+      <span class="led warn"></span><span class="rid">run_71d2</span>
+      <span class="tag">等待核准</span>
+    </div>
+    <div class="gate-risk">
+      <span class="rk-badge rk-warn">警告</span>
+      <div class="gr-line">受影響：<b>trace_points3</b>（3 要素）→ <code style="font-family:var(--mono);font-size:11.5px">buffer_output_091233.shp</code>
+        <span class="flag err">已存在 · 將被拒絕</span></div>
+      <div class="gr-line">原因：輸出路徑已存在，真機閘門將拒絕執行（OUTPUT_EXISTS）</div>
+      <div class="gr-line dg">規範 #a1b2c3d4（execute 時橋接二次校驗）</div>
+    </div>
+    <div class="acts">
+      <button class="btn primary small" onclick="toast('已核准執行（示範）')">核准執行</button>
+      <button class="btn outline small" onclick="toast('已退回修改')">退回</button>
+    </div>
+  </div>
+
+  <!-- 抽屜：成功 run + ④ 步驟卡 + ③ 存為範本 -->
+  <aside class="drawer">
+    <div class="dhead">
+      <span class="t">運行詳情</span><span class="rid">run_9f04</span>
+      <span class="tag ok">成功</span>
+    </div>
+    <div class="dbody">
+      <div class="dsec">
+        <div class="h">RESULT · 輸出</div>
+        <div class="kv"><span class="k">路徑</span><span class="v">…/workspace/buffer_output_091001.shp</span></div>
+        <div class="kv"><span class="k">耗時</span><span class="v">27.5s</span></div>
+        <div class="acts" style="margin-top:8px">
+          <button class="btn outline small" onclick="toast('已開啟輸出位置')">查看輸出</button>
+          <button class="btn outline small" onclick="toast('已再跑一次')">再跑一次</button>
+          <button class="btn primary small" id="btnTplForm" onclick="toggleTplForm()">存為範本</button>
+        </div>
+      </div>
+
+      <!-- ③ 範本表單（默認隱藏） -->
+      <div class="dsec" id="tplForm" style="display:none">
+        <div class="h">儲存為工作流模板</div>
+        <div class="form-row"><div class="lab">名稱</div>
+          <input id="tplName" value="道路 50m 緩衝（自 run_9f04）"></div>
+        <div class="form-row"><div class="lab">觸發方式</div>
+          <select id="tplTrigger"><option>manual</option><option>schedule</option><option>file_watch</option></select></div>
+        <div class="form-row"><div class="lab">步驟預覽（自事件提取）</div>
+          <div class="sf-card done" style="padding:6px 0">
+            <span class="sf-no">01</span>
+            <div class="sf-main"><div class="sf-name">緩衝分析</div>
+              <div class="sf-params">tool=Buffer_analysis · distance=100 · unit=meter · input=trace_points3.shp</div></div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn primary small" onclick="saveTemplate()">儲存</button>
+          <button class="btn outline small" onclick="toggleTplForm()">取消</button>
+        </div>
+      </div>
+
+      <!-- ④ 步驟卡（等待核准 run 的預覽） -->
+      <div class="dsec">
+        <div class="h">STEPS · 逐步反饋（run_71d2）</div>
+        <div class="sf-card wait">
+          <span class="led gray"></span><span class="sf-no">01</span>
+          <div class="sf-main"><div class="sf-name">緩衝分析</div>
+            <div class="sf-tool">Buffer_analysis</div>
+            <div class="sf-params">input=trace_points3.shp · distance=100m</div></div>
+        </div>
+        <div class="sf-card active">
+          <span class="led warn"></span><span class="sf-no">02</span>
+          <div class="sf-main"><div class="sf-name">投影變換</div>
+            <div class="sf-tool">Project_management</div>
+            <div class="sf-params">out_cs=EPSG:3826</div>
+            <div class="sf-live"><span>PHASE GP 執行</span><span>PCT 62%</span></div></div>
+          <button class="sf-retry">從此步重跑</button>
+        </div>
+        <div class="sf-card failed">
+          <span class="led" style="background:var(--red)"></span><span class="sf-no">03</span>
+          <div class="sf-main"><div class="sf-name">屬性賦值</div>
+            <div class="sf-params">field=BUFF_M · value=100</div>
+            <div class="sf-live" style="color:var(--red)">ERR OUTPUT_EXISTS · buffer_output_091233.shp</div></div>
+          <button class="sf-retry" onclick="toast('從此步重新下發（GP 不可撤銷，生成新輸出）')">從此步重跑</button>
+        </div>
+        <div class="sf-card wait">
+          <span class="led gray"></span><span class="sf-no">04</span>
+          <div class="sf-main"><div class="sf-name">符號化渲染</div>
+            <div class="sf-tool">ApplySymbologyFromLayer</div><div class="sf-params">lyr=…/buffer.lyr</div></div>
+        </div>
+        <div class="sf-note">真機逐步事件未接入 · 顯示彙總進度（接入後此行自動消失）</div>
+      </div>
+    </div>
+    <div class="logs">
+      <div class="log-head">EVENT LOG · TAIL</div>
+      <div class="log"><span class="ts">09:12:31</span>RunAccepted · run_71d2</div>
+      <div class="log"><span class="ts">09:12:33</span>RunStarted · worker 就緒</div>
+      <div class="log"><span class="ts">09:13:02</span><span class="ok">Result · buffer_output_091001.shp</span></div>
+    </div>
+  </aside>
+</div>
+
+<!-- 手動編輯視圖（③ 範本復用） -->
+<div class="view" id="view-manual">
+  <div class="editor">
+    <div class="editor-head">
+      <span class="t">手動工作流</span>
+      <select id="tplPick" onchange="useTemplate(this)">
+        <option value="">從範本載入…</option>
+      </select>
+      <button class="btn outline small" onclick="switchWs('monitor')">＋ 從 run 另存範本</button>
+    </div>
+    <table class="step-tbl">
+      <thead><tr><th style="width:30px">#</th><th>步驟</th><th>工具</th><th>參數</th></tr></thead>
+      <tbody id="stepRows">
+        <tr><td>01</td><td class="nm">緩衝分析</td><td>Buffer_analysis</td>
+          <td class="param">input=trace_points3.shp · distance=100m</td></tr>
+      </tbody>
+    </table>
+    <div style="margin-top:18px">
+      <div class="log-head" style="font-family:var(--mono);font-size:10.5px;color:var(--text-faint);letter-spacing:.14em;margin-bottom:6px">已儲存範本</div>
+      <ul class="tpl-list" id="tplList"></ul>
+    </div>
+  </div>
+</div>
+
+<!-- ② 風險盤（v2 新增，compose 上方） -->
+<div class="risk-tray rk-danger" id="riskTray" style="display:none">
+  <div class="rk-head">
+    <span class="rk-badge rk-danger" id="rkBadge">危險</span>
+    <span class="rk-ttl" id="rkTitle">執行前風險確認</span>
+    <span class="sp">
+      <button class="btn outline small" onclick="closeRisk()">退回修改</button>
+      <button class="btn danger small" id="rkApprove" onclick="approveRisk()">檢視風險並確認</button>
+    </span>
+  </div>
+  <div class="rk-body">
+    <div class="rk-line">受影響輸入：<b>trace_points3</b>（3 要素，…/workspace/trace_points3.shp）</div>
+    <div class="rk-line">輸出路徑：<code id="rkPath">…/workspace/buffer_output_091233.shp</code>
+      <span class="flag err">已存在 · 將被拒絕或覆寫</span></div>
+    <div class="rk-line rk-reason" id="rkReason">· 輸出路徑已存在，真機閘門將拒絕執行（OUTPUT_EXISTS）</div>
+  </div>
+  <div class="rk-foot">規範 #<span class="dg" id="rkDigest" title="點擊複製完整 hash">a1b2c3d4</span>（點擊複製完整 hash；execute 時橋接二次校驗）</div>
+</div>
+
+<!-- 底部指令列 -->
+<footer class="compose">
+  <button class="agent">RUNTIME · ArcMap 10.4.1 ▾</button>
+  <div class="field"><input id="cmdInput" placeholder="輸入作業內容，例如：住宅區周邊 100m 緩衝分析" value="住宅區 100m 緩衝"></div>
+  <button class="send" id="btnSend" onclick="plan()">執行</button>
+</footer>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ── v2 原型邏輯：純前端模擬，無外部依賴 ─────────────────────── */
+var $ = function(id){ return document.getElementById(id) };
+var LAYERS = [
+  {name:'建物點位', kind:'F', ct:'10,241', wkid:'3826', src:'…/projects.gdb/建物點位'},
+  {name:'規劃道路', kind:'F', ct:'318', wkid:'3826', src:'…/projects.gdb/規劃道路'},
+  {name:'trace_points3', kind:'F', ct:'3', wkid:'4326', src:'…/workspace/trace_points3.shp'},
+  {name:'trace_points3 複製', kind:'F', ct:'3', wkid:'4326', src:'…/workspace/trace_points3.shp', flag:'dup'},
+  {name:'行政界_舊', kind:'F', ct:'—', wkid:'—', src:'D:/archive/行政界_2019.gdb', flag:'err'},
+  {name:'屬性表_2024', kind:'T', ct:'1,208', wkid:'—', src:'…/projects.gdb/屬性表', flag:'info'}
+];
+function renderLayers(){
+  $('mpLayers').innerHTML = LAYERS.map(function(l){
+    var f = l.flag==='dup' ? '<span class="flag" style="color:var(--amber);background:rgba(232,163,61,.12);border:1px solid rgba(232,163,61,.4)">重複數據源</span>'
+      : l.flag==='err' ? '<span class="flag err">找不到來源</span>'
+      : l.flag==='info' ? '<span class="flag info">無坐標系</span>' : '';
+    return '<div class="mrow"><span class="kind">'+l.kind+'</span><span class="nm">'+l.name+'</span>'+
+      '<span class="ct">'+l.ct+'</span><span class="wkid">'+l.wkid+'</span>'+
+      '<span class="src" title="'+l.src+'">'+l.src+'</span>'+f+'</div>';
+  }).join('');
+}
+renderLayers();
+/* ① 地圖面板：開合 / 刷新 / 降級模擬 */
+$('mapStrip').onclick = function(){
+  var p = $('mapPanel'); p.style.display = p.style.display==='none' ? 'block' : 'none';
+};
+$('mpRefresh').onclick = function(e){
+  e.stopPropagation();
+  $('mpStatus').textContent = '取樣中 …';
+  setTimeout(function(){
+    var d = new Date();
+    $('mpStatus').textContent = 'ok · ' + d.toTimeString().slice(0,8);
+    $('msTime').textContent = '⟳ ' + d.toTimeString().slice(0,5);
+    $('mpWarn').style.display = 'none'; $('msLed').className = 'led';
+    toast('地圖狀態已刷新');
+  }, 600);
+};
+$('mpDegrade').onclick = function(e){
+  e.stopPropagation();
+  $('mpWarn').style.display = 'flex'; $('msLed').className = 'led warn';
+  $('mpStatus').textContent = 'degraded · 09:12:33';
+};
+$('mpRetry').onclick = function(e){ e.stopPropagation(); $('mpRefresh').click(); };
+function closeMapPanel(ev){
+  if (!$('mapPanel').contains(ev.target) && !$('mapStrip').contains(ev.target)) $('mapPanel').style.display = 'none';
+}
+document.addEventListener('click', closeMapPanel);
+
+/* ② 風險盤：plan → 兩步確認 → execute */
+var LEVELS = [
+  {k:'danger', label:'危險', badge:'rk-danger', cls:'rk-danger', reason:'· 輸出路徑已存在，真機閘門將拒絕執行（OUTPUT_EXISTS）'},
+  {k:'warn', label:'警告', badge:'rk-warn', cls:'rk-warn', reason:'· 輸入要素數超過 50,000，執行耗時可能顯著增加'},
+  {k:'info', label:'信息', badge:'rk-info', cls:'rk-info', reason:'· 只讀操作，不修改既有數據'}
+];
+var risk = null, armed = false, lvlIdx = 0;
+function plan(){
+  risk = {level: LEVELS[lvlIdx].k, digest: 'sha256:a1b2c3d4e5f6…'};
+  showRisk();
+}
+function showRisk(){
+  var L = LEVELS[lvlIdx];
+  $('riskTray').className = 'risk-tray ' + L.cls;
+  $('rkBadge').className = 'rk-badge ' + L.badge;
+  $('rkBadge').textContent = L.label + '（點擊切換級別）';
+  $('rkTitle').textContent = '執行前風險確認 · ' + (risk? risk.level:'');
+  $('rkReason').textContent = L.reason;
+  $('riskTray').style.display = 'block';
+  $('rkApprove').className = 'btn danger small';
+  $('rkApprove').textContent = '檢視風險並確認';
+  armed = false;
+}
+$('rkBadge').onclick = function(){ lvlIdx = (lvlIdx+1) % LEVELS.length; showRisk(); };
+function approveRisk(){
+  if (risk.level !== 'danger'){ return execute(); }
+  if (!armed){ armed = true; $('rkApprove').className = 'btn danger small solid'; $('rkApprove').textContent = '確認執行'; return; }
+  execute();
+}
+function execute(){ $('riskTray').style.display = 'none'; toast('已核准下發 · run_id=run_' + Date.now().toString(16).slice(-4)); }
+function closeRisk(){ $('riskTray').style.display = 'none'; risk = null; }
+$('rkDigest').onclick = function(){
+  var t = '3f8a1c9e2b7d4056a1c9e2b7d4056a1c9e2b7d4056a1c9e2b7d4056a1c9e2b7d4';
+  if (navigator.clipboard) navigator.clipboard.writeText(t); toast('已複製規範 hash');
+};
+
+/* ③ 範本：表單 / 儲存 / 載入 */
+var templates = JSON.parse(localStorage.getItem('arcgis-tpl') || '[]');
+function toggleTplForm(){
+  var f = $('tplForm'); f.style.display = f.style.display==='none' ? 'block' : 'none';
+}
+function saveTemplate(){
+  var t = {id:'tpl-' + Date.now().toString(16), name:$('tplName').value, trigger:$('tplTrigger').value,
+    agent:'RUNTIME · ArcMap 10.4.1', created_at:new Date().toISOString(),
+    steps:[{name:'緩衝分析', tool:'Buffer_analysis', params:'input=trace_points3.shp · distance=100m'}]};
+  templates.unshift(t); localStorage.setItem('arcgis-tpl', JSON.stringify(templates));
+  renderTemplates(); toggleTplForm(); switchWs('manual'); toast('已儲存範本 · ' + t.name);
+}
+function renderTemplates(){
+  $('tplList').innerHTML = templates.map(function(t){
+    return '<li><span class="n">'+t.name+'</span><span class="m">'+t.trigger+' · '+t.steps.length+' 步</span>'+
+      '<button class="use" onclick="pickTemplate(\''+t.id+'\')">載入編輯器</button></li>';
+  }).join('') || '<li><span class="m" style="color:var(--text-faint)">尚無範本 · 至監控台對成功 run「存為範本」</span></li>';
+  var sel = $('tplPick'); sel.innerHTML = '<option value="">從範本載入…</option>' +
+    templates.map(function(t){ return '<option value="'+t.id+'">'+t.name+'</option>'; }).join('');
+}
+function useTemplate(sel){
+  var t = templates.filter(function(x){ return x.id===sel.value })[0];
+  if (!t){ return; }
+  $('stepRows').innerHTML = t.steps.map(function(s,i){
+    return '<tr><td>'+String(i+1).padStart(2,'0')+'</td><td class="nm">'+s.name+'</td>'+
+      '<td>'+s.tool+'</td><td class="param">'+s.params+'</td></tr>';
+  }).join('');
+  sel.value = ''; toast('已載入範本 · ' + t.name);
+}
+function pickTemplate(id){
+  var t = templates.filter(function(x){ return x.id===id })[0];
+  if (!t){ return; }
+  $('stepRows').innerHTML = t.steps.map(function(s,i){
+    return '<tr><td>'+String(i+1).padStart(2,'0')+'</td><td class="nm">'+s.name+'</td>'+
+      '<td>'+s.tool+'</td><td class="param">'+s.params+'</td></tr>';
+  }).join('');
+  toast('已載入範本 · ' + t.name);
+}
+renderTemplates();
+
+/* 視圖切換 / 雜項 */
+function switchWs(v){
+  $('ws-monitor').className = 'ws' + (v==='monitor' ? ' on' : '');
+  $('ws-manual').className  = 'ws' + (v==='manual'  ? ' on' : '');
+  $('view-monitor').className = 'view' + (v==='monitor' ? ' on' : '');
+  $('view-manual').className  = 'view' + (v==='manual'  ? ' on' : '');
+}
+$('ws-monitor').onclick = function(){ switchWs('monitor') };
+$('ws-manual').onclick  = function(){ switchWs('manual') };
+function focusRun2(){ toast('抽屜已聚焦 run_9f04') }
+var toastTimer;
+function toast(msg){
+  var t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(function(){ t.classList.remove('show') }, 2200);
+}
+</script>
+
+</html>

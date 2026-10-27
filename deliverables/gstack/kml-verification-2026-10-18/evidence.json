@@ -1,0 +1,87 @@
+{
+ "results": [
+  {
+   "case": "case0_preflight",
+   "status": "PASS",
+   "reason": "py27+seed mxr(blank_seed.mxd)+trace_points3 present"
+  },
+  {
+   "case": "case1a_clear_relative_paths",
+   "status": "PASS",
+   "reason": "status=success data={'relativePaths': False, 'saved': True} err="
+  },
+  {
+   "case": "case1_seed_mxd_with_layer",
+   "status": "PASS",
+   "reason": "layers=['trace_points3']"
+  },
+  {
+   "case": "case2_kml_main_chain",
+   "status": "PASS",
+   "reason": "{\"channel\": \"pure-Python fallback\", \"size\": 317, \"placemarks\": 2, \"first_coordinate\": \"120.9821,22.6407,0\", \"propose_wrote_formal_path\": true, \"propose_result\": {\"unsupported_options\": \"[]\", \"diff_summary\": \"kml_export trace_points3 -> C:\\\\Users\\\\Tong\\\\Desktop\\\\PROJEC~1\\\\ARCGIS~1\\\\TMP~1\\\\kml-acc-h2k3izpk\\\\workspace\\\\kml_a.kml\", \"success\": \"True\"}, \"kml_head\": [\"<kml xmlns=\\\"http://www.opengis.net/kml/2.2\\\"><Document><name>trace_points3</name><Placemark><name>trace_points3_0</name><Point><coordinates>120.9821,22.6407,0</coordinates></Point></Placemark><Placemark><name>trace_points3_1</name><Point><coordinates>120.985,22.642,0</coordinates></Point></Placemark></Document></kml>\"]}"
+  },
+  {
+   "case": "case3_confirm_hits_exists_gate",
+   "status": "PASS",
+   "reason": "rejected by exists gate (ProjectNotFoundError: IOError(u'\\u8f38\\u51fa\\u5df2\\u5b58\\u5728\\uff0c\\u62d2\\u7d55\\u8986\\u5beb\\uff1aC:\\\\Users\\\\Tong\\\\Desktop\\\\PROJEC~1\\\\ARCGIS~1\\\\TMP~1\\\\kml-acc-h2k3izpk\\\\workspace\\\\km), bytes unchanged"
+  },
+  {
+   "case": "case4_isolated_two_phase",
+   "status": "PASS",
+   "reason": "{\"channel\": \"pure-Python fallback\", \"size\": 317, \"placemarks\": 2, \"first_coordinate\": \"120.9821,22.6407,0\"}"
+  },
+  {
+   "case": "case5a_outside_workspace",
+   "status": "PASS",
+   "reason": "界外輸出路徑：被拒 BridgeError: WorkspaceBoundaryError: WorkspaceBoundaryError(u'\\u5de5\\u4f5c\\u5340\\u8def\\u5f91\\u908a\\u754c\\u653f\\u7"
+  },
+  {
+   "case": "case5b_bad_extension",
+   "status": "PASS",
+   "reason": ".txt 副檔名：被拒 BridgeError: ValueError: ValueError(u'kml_export \\u7684 output_path \\u526f\\u6a94\\u540d\\u5fc5\\u9808\\u662f .kml \\u6"
+  },
+  {
+   "case": "case5c_missing_layer",
+   "status": "PASS",
+   "reason": "不存在圖層名：被拒 LayerNotFoundError: LayerNotFoundError(u'\\u627e\\u4e0d\\u5230\\u5716\\u5c64\\uff1ano_such_layer_xyz',)\nworker GP diagnostics:"
+  },
+  {
+   "case": "case6_kmz",
+   "status": "PASS",
+   "reason": "native LayerToKML KMZ ok: zip 1333 bytes, entries=['doc.kml', 'Layer0_Symbol_14ae2780_0.png'], placemarks=2"
+  }
+ ],
+ "workspace": "C:\\Users\\Tong\\Desktop\\PROJEC~1\\ARCGIS~1\\TMP~1\\kml-acc-h2k3izpk\\workspace",
+ "artifacts": {
+  "kml_a": {
+   "path": "C:\\Users\\Tong\\Desktop\\PROJEC~1\\ARCGIS~1\\TMP~1\\kml-acc-h2k3izpk\\workspace\\kml_a.kml",
+   "size": 317,
+   "sha256": "fada512c5ba41c6f5bae5fe1112e11d94ab0c65cdd21b01d54a2f731e122db07",
+   "first_30_lines": [
+    "<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>trace_points3</name><Placemark><name>trace_points3_0</name><Point><coordinates>120.9821,22.6407,0</coordinates></Point></Placemark><Placemark><name>trace_points3_1</name><Point><coordinates>120.985,22.642,0</coordinates></Point></Placemark></Document></kml>"
+   ]
+  },
+  "kml_b": {
+   "path": "C:\\Users\\Tong\\Desktop\\PROJEC~1\\ARCGIS~1\\TMP~1\\kml-acc-h2k3izpk\\workspace\\kml_b.kml",
+   "size": 317,
+   "sha256": "fada512c5ba41c6f5bae5fe1112e11d94ab0c65cdd21b01d54a2f731e122db07",
+   "first_30_lines": [
+    "<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>trace_points3</name><Placemark><name>trace_points3_0</name><Point><coordinates>120.9821,22.6407,0</coordinates></Point></Placemark><Placemark><name>trace_points3_1</name><Point><coordinates>120.985,22.642,0</coordinates></Point></Placemark></Document></kml>"
+   ]
+  },
+  "isolated_preview": {
+   "path": "C:\\Users\\Tong\\Desktop\\PROJEC~1\\ARCGIS~1\\TMP~1\\kml-acc-h2k3izpk\\workspace\\isolated_preview.kml",
+   "size": 317,
+   "sha256": "fada512c5ba41c6f5bae5fe1112e11d94ab0c65cdd21b01d54a2f731e122db07",
+   "first_30_lines": [
+    "<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document><name>trace_points3</name><Placemark><name>trace_points3_0</name><Point><coordinates>120.9821,22.6407,0</coordinates></Point></Placemark><Placemark><name>trace_points3_1</name><Point><coordinates>120.985,22.642,0</coordinates></Point></Placemark></Document></kml>"
+   ]
+  },
+  "kmz_c": {
+   "path": "C:\\Users\\Tong\\Desktop\\PROJEC~1\\ARCGIS~1\\TMP~1\\kml-acc-h2k3izpk\\workspace\\kml_c.kmz",
+   "size": 1333,
+   "sha256": "033945046c5f4a73a1a4477feade9f2df69fed2b9a10c9f36eeb5ded2c216ea2"
+  }
+ },
+ "worker_checkpoints_tail": []
+}

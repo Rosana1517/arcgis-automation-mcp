@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>方向 A — 测控台 Instrument Console</title>
+<style>
+  :root{
+    --bg:#14171A; --panel:#1B1F24; --panel-2:#21262C;
+    --line:#2C3238; --line-strong:#3A4148;
+    --text:#E4E7EA; --text-dim:#9BA3AC; --text-faint:#6B737B;
+    --amber:#E8A33D; --green:#5EC4A8; --red:#D9622B; --blue:#6E9CC8;
+    --mono:Consolas,"Cascadia Mono",ui-monospace,Menlo,monospace;
+    --sans:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1280px;height:800px}
+  body{background:var(--bg);color:var(--text);font-family:var(--sans);
+    font-size:14px;line-height:1.6;overflow:hidden;display:flex;flex-direction:column}
+
+  /* ── 顶部信号带 ─────────────────────────── */
+  .signal-band{height:52px;flex:none;border-bottom:1px solid var(--line);
+    display:flex;align-items:center;padding:0 20px;gap:24px;background:var(--panel)}
+  .brand{font-weight:700;letter-spacing:.06em;font-size:14px;white-space:nowrap}
+  .brand .dot{color:var(--amber)}
+  .workspaces{display:flex;gap:0;border:1px solid var(--line-strong);border-radius:3px}
+  .ws{padding:5px 16px;font-size:12.5px;color:var(--text-dim);white-space:nowrap;
+    border-right:1px solid var(--line-strong)}
+  .ws:last-child{border-right:none}
+  .ws.on{background:var(--amber);color:#14171A;font-weight:700}
+  .band-meters{margin-left:auto;display:flex;gap:20px;font-family:var(--mono);
+    font-size:12px;color:var(--text-dim)}
+  .meter{display:flex;align-items:center;gap:6px;white-space:nowrap}
+  .led{width:7px;height:7px;border-radius:50%;background:var(--green);flex:none}
+  .led.warn{background:var(--amber)}
+
+  /* ── 主体：任务流带 + 抽屉 ───────────────── */
+  .main{flex:1;display:flex;min-height:0}
+  .flow{flex:1;display:flex;flex-direction:column;min-width:0}
+
+  /* 工位标头 */
+  .stations{flex:none;display:grid;grid-template-columns:repeat(5,1fr);
+    border-bottom:1px solid var(--line);background:var(--panel)}
+  .station{padding:12px 18px 10px;border-right:1px solid var(--line)}
+  .station:last-child{border-right:none}
+  .station .no{font-family:var(--mono);font-size:11px;color:var(--text-faint);
+    letter-spacing:.12em}
+  .station .name{font-size:13px;font-weight:700;margin-top:1px}
+  .station .en{font-family:var(--mono);font-size:10.5px;color:var(--text-faint);
+    letter-spacing:.08em}
+  .station.on .name{color:var(--amber)}
+  .station.on .no{color:var(--amber)}
+
+  /* 流带区 */
+  .band{flex:1;position:relative;padding:0 20px 16px;overflow:hidden}
+
+  /* 当前 run 放大面板 */
+  .focus-run{position:absolute;top:22px;left:calc(70% - 150px);width:300px;
+    background:var(--panel);border:1px solid var(--amber);border-radius:3px;
+    box-shadow:0 0 0 1px rgba(232,163,61,.18),0 8px 24px rgba(0,0,0,.45)}
+  .focus-run .drop{position:absolute;left:50%;bottom:-68px;width:1px;height:68px;
+    background:var(--amber)}
+  .focus-run .fhead{display:flex;align-items:center;gap:8px;padding:9px 12px;
+    border-bottom:1px solid var(--line)}
+  .fhead .rid{font-family:var(--mono);font-size:13px;font-weight:700}
+  .fhead .tag{margin-left:auto;font-size:11px;color:var(--amber);
+    border:1px solid var(--amber);border-radius:2px;padding:1px 7px;white-space:nowrap}
+  .focus-run .fcmd{padding:10px 12px;font-size:12.5px;color:var(--text-dim);
+    border-bottom:1px solid var(--line);line-height:1.55}
+  .readouts{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line)}
+  .ro{background:var(--panel);padding:8px 12px}
+  .ro .k{font-size:10.5px;color:var(--text-faint);letter-spacing:.05em}
+  .ro .v{font-family:var(--mono);font-size:14px;margin-top:2px;white-space:nowrap}
+  .ro .v b{color:var(--amber);font-weight:700}
+  .scope{padding:10px 12px 8px;border-top:1px solid var(--line)}
+
+  /* 时间轴（事件时间轴） */
+  .axis{position:absolute;left:20px;right:20px;top:390px;height:1px;
+    background:var(--line-strong)}
+  .evmark{position:absolute;top:-6px;transform:translateX(-50%);text-align:center}
+  .evmark .tk{width:2px;height:13px;margin:0 auto;background:var(--line-strong)}
+  .evmark.now .tk{background:var(--amber);height:17px;top:-2px;position:relative}
+  .evmark .lbl{position:absolute;top:18px;left:50%;transform:translateX(-50%);
+    font-family:var(--mono);font-size:10.5px;color:var(--text-dim);white-space:nowrap}
+  .evmark .lbl .ev{display:block;font-size:9.5px;color:var(--text-faint)}
+  .evmark.now .lbl{color:var(--amber)}
+  .evmark.now .lbl .ev{color:var(--amber)}
+  .evmark.gate .tk{background:var(--amber)}
+
+  /* run 块（流带上） */
+  .runs{position:absolute;left:20px;right:20px;top:52px;height:170px}
+  .chip{position:absolute;width:150px;background:var(--panel-2);
+    border:1px solid var(--line-strong);border-radius:3px;padding:7px 10px}
+  .chip .rid{font-family:var(--mono);font-size:12px;font-weight:700}
+  .chip .sum{font-size:11px;color:var(--text-dim);margin-top:2px;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis}
+  .chip .st{margin-top:5px;font-family:var(--mono);font-size:10.5px;
+    display:flex;align-items:center;gap:5px}
+  .chip.ok{border-color:#2F4A42}
+  .chip.ok .st{color:var(--green)}
+  .chip.wait{border-style:dashed;border-color:var(--amber)}
+  .chip.wait .st{color:var(--amber)}
+  .chip .connector{position:absolute;left:50%;bottom:-267px;width:1px;height:267px;
+    background:var(--line-strong)}
+
+  /* ── 右侧抽屉 ───────────────────────────── */
+  .drawer{width:340px;flex:none;border-left:1px solid var(--line);
+    background:var(--panel);display:flex;flex-direction:column;min-height:0}
+  .dhead{padding:12px 16px;border-bottom:1px solid var(--line)}
+  .dhead .t{font-size:13px;font-weight:700}
+  .dhead .s{font-family:var(--mono);font-size:11px;color:var(--text-faint);margin-top:2px}
+  .logs{flex:1;overflow:hidden;padding:10px 16px 14px;
+    font-family:var(--mono);font-size:12px;line-height:1.5}
+  .log{display:flex;gap:8px;padding:2.5px 0;color:var(--text-dim);white-space:nowrap}
+  .log .ts{color:var(--text-faint);flex:none}
+  .log .ev{flex:none;width:150px;overflow:hidden;text-overflow:ellipsis}
+  .ev.register{color:var(--blue)} .ev.tool{color:var(--text-dim)}
+  .ev.progress{color:var(--amber)} .ev.approval{color:var(--amber)}
+  .ev.finished{color:var(--green)} .ev.cancel{color:var(--red)}
+  .log.hi .ev{color:var(--amber)}
+  .log.ok .ev{color:var(--green)}
+
+  /* ── 底部输入区 ─────────────────────────── */
+  .compose{flex:none;border-top:1px solid var(--line);background:var(--panel);
+    padding:12px 20px;display:flex;gap:12px;align-items:center}
+  .compose .field{flex:1;display:flex;align-items:center;gap:10px;
+    background:var(--bg);border:1px solid var(--line-strong);border-radius:3px;
+    padding:9px 14px;font-size:13.5px;color:var(--text-faint)}
+  .compose .field .cursor{width:8px;height:16px;background:var(--amber);flex:none;
+    animation:blink 1.1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .compose .agent{font-family:var(--mono);font-size:11.5px;color:var(--text-dim);
+    border:1px solid var(--line-strong);border-radius:3px;padding:8px 12px;
+    white-space:nowrap}
+  .compose .send{background:var(--amber);color:#14171A;font-weight:700;font-size:13.5px;
+    border:none;border-radius:3px;padding:10px 26px;white-space:nowrap}
+</style>
+</head>
+<body>
+
+<!-- 顶部信号带 -->
+<div class="signal-band">
+  <div class="brand">ARCGIS 自動化<span class="dot"> · </span>測控台</div>
+  <div class="workspaces">
+    <div class="ws on">自然語言</div>
+    <div class="ws">手動工作流</div>
+    <div class="ws">新增工作流</div>
+  </div>
+  <div class="band-meters">
+    <div class="meter"><span class="led"></span>AGENT · GPT-5</div>
+    <div class="meter"><span class="led"></span>ARCPY 3.2 · 就緒</div>
+    <div class="meter"><span class="led warn"></span>核准門 · 1 待處理</div>
+  </div>
+</div>
+
+<div class="main">
+  <!-- 任务流带 -->
+  <div class="flow">
+    <div class="stations">
+      <div class="station"><div class="no">01</div><div class="name">登記</div><div class="en">REGISTERED</div></div>
+      <div class="station"><div class="no">02</div><div class="name">拆解</div><div class="en">DECOMPOSE</div></div>
+      <div class="station"><div class="no">03</div><div class="name">核准</div><div class="en">APPROVAL</div></div>
+      <div class="station on"><div class="no">04</div><div class="name">執行</div><div class="en">EXECUTE</div></div>
+      <div class="station"><div class="no">05</div><div class="name">收尾</div><div class="en">FINISH</div></div>
+    </div>
+
+    <div class="band">
+      <!-- 流带上的 run 块 -->
+      <div class="runs">
+        <div class="chip" style="left:80%">
+          <div class="rid">run-20261016-6b01</div>
+          <div class="sum">建物點位 5m 緩衝 · 412 要素</div>
+          <div class="st"><span class="led" style="background:var(--green)"></span>已收尾 · 23.8s</div>
+          <div class="connector"></div>
+        </div>
+        <div class="chip wait" style="left:33%">
+          <div class="rid">run-20261016-71d2</div>
+          <div class="sum">河川 100m 緩衝 ∩ 淹水潛勢 · 統計表</div>
+          <div class="st"><span class="led warn"></span>待核准 · 已等 3m41s</div>
+          <div class="connector"></div>
+        </div>
+      </div>
+
+      <!-- 当前 run -->
+      <div class="focus-run">
+        <div class="fhead">
+          <span class="led warn"></span>
+          <span class="rid">run-20261016-8f3c</span>
+          <span class="tag">執行中 · 第 4 工位</span>
+        </div>
+        <div class="fcmd">將 500m 內 10,000 個建物點位做緩衝分析，輸出到 projects 工作地理資料庫</div>
+        <div class="readouts">
+          <div class="ro"><div class="k">進度 ROWS</div><div class="v"><b>6,412</b> / 10,000</div></div>
+          <div class="ro"><div class="k">進度 PCT</div><div class="v"><b>64.1%</b></div></div>
+          <div class="ro"><div class="k">輸出 WRITTEN</div><div class="v">16.8 / 26.4 MB</div></div>
+          <div class="ro"><div class="k">預計剩餘 ETA</div><div class="v">7m 12s</div></div>
+        </div>
+        <div class="scope">
+          <svg width="100%" height="46" viewBox="0 0 276 46" preserveAspectRatio="none">
+            <!-- 刻度 -->
+            <g stroke="#2C3238" stroke-width="1">
+              <line x1="0" y1="8" x2="276" y2="8"/>
+            </g>
+            <g fill="#3A4148">
+              <rect x="0"   y="5" width="1" height="6"/>
+              <rect x="68"  y="5" width="1" height="6"/>
+              <rect x="137" y="5" width="1" height="6"/>
+              <rect x="206" y="5" width="1" height="6"/>
+              <rect x="275" y="5" width="1" height="6"/>
+            </g>
+            <!-- 已完成 -->
+            <rect x="0" y="20" width="177" height="14" fill="#E8A33D" opacity="0.85"/>
+            <!-- 剩余 -->
+            <rect x="177" y="20" width="99" height="14" fill="#2C3238"/>
+            <rect x="177" y="20" width="99" height="14" fill="none" stroke="#3A4148" stroke-dasharray="3 3"/>
+            <!-- 波形 -->
+            <polyline points="0,27 20,24 40,30 60,25 80,29 100,26 120,31 140,26 160,28 177,27"
+              fill="none" stroke="#14171A" stroke-width="1.2" opacity="0.6"/>
+            <!-- 现在标记 -->
+            <rect x="176" y="14" width="2" height="26" fill="#E8A33D"/>
+          </svg>
+            <span style="display:flex;justify-content:space-between;font-family:var(--mono);
+              font-size:10px;color:var(--text-faint);margin-top:5px">
+              <span>GP 起點 16:42:08</span><span>64%</span><span>預計收尾 16:56:24</span>
+            </div>
+          </div>
+        </div>
+        <div class="drop"></div>
+      </div>
+
+      <!-- 事件时间轴 -->
+      <div class="axis">
+        <div class="evmark" style="left:12%">
+          <div class="tk"></div>
+          <div class="lbl">16:42:07<span class="ev">登記</span></div>
+        </div>
+        <div class="evmark gate" style="left:38%">
+          <div class="tk"></div>
+          <div class="lbl">16:46:31<span class="ev">核准門 · 71d2</span></div>
+        </div>
+        <div class="evmark now" style="left:70%">
+          <div class="tk"></div>
+          <div class="lbl">16:49:12<span class="ev">現在</span></div>
+        </div>
+        <div class="evmark" style="left:88%">
+          <div class="tk"></div>
+          <div class="lbl">16:56:24<span class="ev">預計收尾</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 右侧抽屉 -->
+  <div class="drawer">
+    <div class="dhead">
+      <div class="t">詳情 · 事件日誌</div>
+      <div class="s">run-20261016-8f3c · 6 EVENTS TAIL</div>
+    </div>
+    <div class="logs">
+      <div class="log ok"><span class="ts">16:44:52.908</span><span class="ev finished">RUN_FINISHED</span></div>
+      <div class="log" style="padding-left:14px"><span class="ts"></span><span class="ev"></span>run-6b01 · succeeded · 23.76s</div>
+      <div class="log hi"><span class="ts">16:46:31.007</span><span class="ev approval">APPROVAL_REQUESTED</span></div>
+      <div class="log" style="padding-left:14px"><span class="ts"></span><span class="ev"></span>run-71d2 · steps=3 · waiting</div>
+      <div class="log"><span class="ts">16:42:07.213</span><span class="ev register">RUN_REGISTERED</span></div>
+      <div class="log" style="padding-left:14px"><span class="ts"></span><span class="ev"></span>run-8f3c · source=nl</div>
+      <div class="log"><span class="ts">16:42:07.540</span><span class="ev tool">TOOL_CALL</span></div>
+      <div class="log" style="padding-left:14px"><span class="ts"></span><span class="ev"></span>env.workspace = projects.gdb</div>
+      <div class="log"><span class="ts">16:42:08.102</span><span class="ev tool">TOOL_CALL</span></div>
+      <div class="log" style="padding-left:14px"><span class="ts"></span><span class="ev"></span>Buffer_analysis(點位,500m)</div>
+      <div class="log hi"><span class="ts">16:49:12.446</span><span class="ev progress">PROGRESS</span></div>
+      <div class="log" style="padding-left:14px"><span class="ts"></span><span class="ev"></span>6412/10000 · 16.8MB · eta 7m12s</div>
+    </div>
+  </div>
+</div>
+
+<!-- 底部输入区 -->
+<div class="compose">
+  <div class="agent">AGENT<br>GPT-5</div>
+  <div class="field">用自然語言描述這次作業，例如：將 500m 內建物點位做緩衝分析，輸出到 projects.gdb<span class="cursor"></span></div>
+  <button class="send">執 行</button>
+</div>
+
+</body>
+</html>
