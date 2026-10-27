@@ -46,18 +46,47 @@ _HOST_ALLOWLIST = {
 class Handler(BaseHTTPRequestHandler):
     bridge: Bridge
 
+    # 拒絕請求前最多丟棄這麼多請求體（8MB）。超過代表客戶端在送大檔，為一個
+    # 必被拒絕的請求燒 IO 不划算，直接關連線。
+    _DRAIN_LIMIT_BYTES = 8 * 1024 * 1024
+
     def log_message(self, *args):  # 安靜
         pass
+
+    def _drain_body(self) -> None:
+        """讀掉並丟棄請求體，讓 4xx 穩定送達（獨立審查 B-2）。
+
+        RFC 7230 §6.6：伺服器在讀完 body 前就回 4xx 並關連線，客戶端可能收到
+        RST 而非回應（Windows 上 WinError 10054）。護欄的語義是「不處理這個
+        請求」，不是「不讀這些位元組」——丟棄既維持 fail-closed（不解析、不
+        執行），也讓客戶端穩定看到 403/413。原本 413/403 各有約 1/8 機率被
+        重置，在 pre-commit 閘門上表現為 flaky。
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            return
+        remaining = min(length, self._DRAIN_LIMIT_BYTES)
+        while remaining > 0:
+            try:
+                chunk = self.rfile.read(min(65536, remaining))
+            except OSError:
+                return
+            if not chunk:
+                return
+            remaining -= len(chunk)
 
     # ── 護欄（G-A3/G-A5）─────────────────────────────────────
     def _guard_request(self, *, post: bool) -> bool:
         host = (self.headers.get("Host") or "").strip().lower()
         if host not in _HOST_ALLOWLIST:
+            self._drain_body()
             self.send_response(403)
             self.end_headers()
             return False
         if post:
             if self.headers.get(POST_HEADER) != POST_HEADER_VALUE:
+                self._drain_body()
                 self.send_response(403)
                 self.end_headers()
                 return False
@@ -66,6 +95,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 length = 0
             if length > MAX_BODY_BYTES:
+                self._drain_body()
                 self.send_response(413)
                 self.end_headers()
                 return False
