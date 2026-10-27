@@ -91,6 +91,10 @@ gui-redesign/bridge/*.log
 # run_specs.json 是 run_id → 規格 的執行期側表（含絕對路徑與時間戳），
 # 每跑一次 bridge 測試就變；MetaStore._load_specs() 缺檔回 {}，會自動重建。
 gui-redesign/bridge/run_specs.json
+# labels.json 同理（獨立審查 B-6）：run_id → 語意標籤，每跑一次測試／每次
+# 真機執行就追加幾筆；MetaStore._load_labels() 缺檔回 {}，會自動重建。
+# 它與 runs.db（未進版控）是同一份資料的兩面，單獨進版控只會製造無意義 diff。
+gui-redesign/bridge/labels.json
 
 # 調查過程的暫存腳本與日誌（非產品碼）。
 scratchpad/
