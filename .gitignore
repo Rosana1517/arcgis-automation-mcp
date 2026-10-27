@@ -88,6 +88,9 @@ qgis_root.txt
 gui-redesign/bridge/workspace/
 gui-redesign/final/shots/
 gui-redesign/bridge/*.log
+# run_specs.json 是 run_id → 規格 的執行期側表（含絕對路徑與時間戳），
+# 每跑一次 bridge 測試就變；MetaStore._load_specs() 缺檔回 {}，會自動重建。
+gui-redesign/bridge/run_specs.json
 
 # 調查過程的暫存腳本與日誌（非產品碼）。
 scratchpad/
