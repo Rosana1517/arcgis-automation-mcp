@@ -106,6 +106,10 @@ class BufferOrchestrator:
         self._pending.pop(preview_digest, None)
         return {"run_id": plan.run_id, "plan": plan}
 
+    def has_pending(self, digest: str) -> bool:
+        """這個編排器是否還持有該 digest 的預覽（跨引擎診斷用，B-5）。"""
+        return digest in self._pending
+
     def run_plan(self, plan) -> dict:
         """執行已 accept 的 plan（阻塞到 worker 收尾）；回傳終態摘要。"""
         event_count = self._runtime.execute(plan)

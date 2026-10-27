@@ -203,12 +203,16 @@ def test_danger_needs_typed_confirmation_on_qgis(bridge_factory, tmp_path):
 
 
 def test_pending_lives_on_the_chosen_engine(bridge_factory, tmp_path):
-    """plan 在 qgis、execute 卻指 arcmap → pending 找不到（引擎是 pending 的另一半鍵）。"""
+    """plan 在 qgis、execute 卻指 arcmap → 必須明說「引擎與預覽不一致」（B-5）。
+
+    舊行為是回「preview_digest does not match any pending preview」——把人導去
+    查 digest，但真因是引擎。B-5 之後訊息直接指向引擎。
+    """
     make, _ = bridge_factory
     bridge = make()
     args = _args(_ws(bridge), project_path=str(_ws(bridge) / "p.qgs"))
     digest = bridge.plan(arguments=args)["digest"]
-    with pytest.raises(Exception, match="preview_digest|arguments"):
+    with pytest.raises(Exception, match="引擎與預覽不一致"):
         bridge.execute_async(args, preview_digest=digest, approved_by="Tong",
                              label="x", engine="arcmap")
 
@@ -248,3 +252,4 @@ def test_cancel_routes_to_the_engine_that_ran_it(bridge_factory, tmp_path):
     _wait_terminal(bridge, run_id)
     qgis_orch = bridge._router.get("buffer", "qgis")
     assert bridge._orchestrator_for_run(run_id) is qgis_orch
+

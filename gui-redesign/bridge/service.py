@@ -200,7 +200,7 @@ class Bridge:
         risk = assess_risk(arguments, str(self.workspace), self.layer_facts(), tool=tool)
         if risk["level"] == "danger" and (approve_text or "").strip() != DANGER_CONFIRM_TEXT:
             raise RiskNotAcknowledged(risk)
-        submitted = orch.submit(arguments, approver, preview_digest)
+        submitted = self._router.submit(chosen, tool, arguments, approver, preview_digest)
         run_id = submitted["run_id"]
         self._meta.remember_label(run_id, label)
         self._meta.remember_spec(run_id, tool, arguments, label)
