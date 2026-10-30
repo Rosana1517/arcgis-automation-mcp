@@ -16,12 +16,18 @@
 第 8 條（把 AI 建議渲染成可執行按鈕）是**渲染**問題，AST 掃不到按鈕的語意，
 `REDLINES["R8"]` 因此標記 `mechanized=False`，只能人工審。這點寫在這裡而不是
 藏起來——`test_all_eight_redlines_are_declared` 會確保沒有人默默把它刪掉。
+
+⚠️ **讀這支測試的輸出時請注意**：`N passed` 只代表「沒有**新增**違規」，
+**不代表紅線已合規**。現況紅線仍有違規（欠帳與理由見
+`GUI_BACKEND_CONTRACTS.md §3.1`）。`test_green_is_not_compliance` 會發一個
+warning 把這句話帶進每一份 pytest 輸出，就是為了不讓人只看摘要行就誤判。
 """
 from __future__ import annotations
 
 import ast
 import io
 import os
+import warnings
 
 import pytest
 
@@ -189,6 +195,40 @@ def _scan_all() -> set[tuple]:
 
 
 # ── 棘輪守門 ────────────────────────────────────────────────────────────────
+
+class RedlineBaselineOutstandingWarning(UserWarning):
+    """紅線基線仍有欠帳——提醒只看重點摘要行的人：綠燈 ≠ 合規。"""
+
+
+def test_green_is_not_compliance():
+    """本檔全綠**不等於**紅線已合規——這條測試讓語意出現在測試輸出裡。
+
+    為什麼需要它：`pytest tests/test_gui_redlines.py` 的摘要行寫「N passed」，
+    只看這行的人很容易以為「八條紅線都守住了」。實際上綠燈只代表
+    「**沒有新增**違規」；紅線**現況仍有違規**，欠帳與理由登記在
+    `GUI_BACKEND_CONTRACTS.md §3.1`。
+
+    所以這條測試做兩件事：
+
+    1. 發一個 warning，把上面那句話帶進每一份 pytest 輸出（摘要行會變成
+       「N passed, 1 warning」，warning 內容在 warnings summary 裡）。
+    2. 斷言基線**非空**——基線清空代表紅線真的乾淨了，此時這條會轉紅，
+       逼人同步刪掉 §3.1 的欠帳表、更新本檔 docstring、並把審查報告的
+       FINDING-001 標為已關閉。與 `test_baseline_is_not_stale` 是同一個棘輪的
+       兩端：一頭守「別新增」，另一頭守「修好了要更新登記」。
+    """
+    warnings.warn(
+        "test_gui_redlines 全綠只代表「沒有新增紅線違規」，不代表紅線已合規；"
+        "現況違規與欠帳理由見 GUI_BACKEND_CONTRACTS.md §3.1。",
+        RedlineBaselineOutstandingWarning,
+        stacklevel=2,
+    )
+    assert _BASELINE, (
+        "紅線基線已清空——紅線現在真的合規了。請同步：刪除 "
+        "GUI_BACKEND_CONTRACTS.md §3.1 的欠帳表、更新本檔 docstring、"
+        "並把審查報告的 FINDING-001 標為已關閉。"
+    )
+
 
 def test_gui_files_are_found():
     """掃不到檔案時後面全部會空轉變綠——先擋住這種假綠。"""

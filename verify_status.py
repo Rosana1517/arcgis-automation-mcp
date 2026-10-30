@@ -31,6 +31,13 @@ import re
 import subprocess
 import sys
 
+from verify_status_report import (
+    EXCLUDED_MARKERS,
+    FULL_TEST_SET_CMD,
+    GP_WIRED_TEST,
+    render_markdown,
+)
+
 ROOT = pathlib.Path(__file__).resolve().parent
 PYTEST_BIN = pathlib.Path(
     os.environ.get("PYTEST_BIN", r"C:\Program Files\Python39\python.exe")
@@ -38,17 +45,6 @@ PYTEST_BIN = pathlib.Path(
 GP_PROBE = pathlib.Path(r"C:\Python27\ArcGIS10.4\python.exe")
 GP_PROBE_SCRIPT = ROOT / "scratchpad" / "gp_probe_now.py"
 FLAKY_REGISTRY = ROOT / "tests" / "FLAKY_REGISTRY.txt"
-# 排除方式從 `--ignore=<file>` 改成 `-m "not <marker>"`（P1-9）：`--ignore` 讓整個
-# 檔案從收集階段消失、摘要行不留痕跡，於是「全集」與「安全電池」的差額無人看得見。
-# 用 marker 後 pytest 會報 `N deselected`，快照能把數字連同理由一起印出來。
-# 清單刻意與 `scripts/precommit_gate.py` 的 EXCLUDED_MARKERS 一致——兩套排除清單
-# 就是「同一件事兩個真相」的老問題。
-EXCLUDED_MARKERS = ("realmachine", "gp", "dist_smoke")
-GP_WIRED_TEST = "tests/test_realmachine_scripts_wired.py"
-# 「測試全集」＝不帶路徑的 `pytest`。不帶路徑很重要：pyproject.toml 的 `testpaths`
-# 同時含 `tests` 與 `arcmap_mcp_server/tests`，而 `pytest tests/` 只收前者——
-# 2026-10-29 實測全集 1415 項、`pytest tests/` 1291 項，124 項巢狀測試長期不在快照裡。
-FULL_TEST_SET_CMD = "pytest"
 OUT_DIR = ROOT / ".tmp"
 
 # re.M 不可省：pytest 的 "FAILED ..." 行在輸出字串中段，少了 MULTILINE 時 "^"
@@ -183,94 +179,10 @@ def main() -> int:
     # 解析本身壞了。這種情況必須讓快照標紅，不能渲染成「確定性失敗：0」。
     parse_failed = _parse_failed(full)
 
-    # ---- render markdown ----
-    lines = []
-    lines.append("# 状态快照（verify_status.py 生成，严禁手改宣称）")
-    lines.append("")
-    lines.append(f"**生成时间**：{ts}（GMT+8）")
-    lines.append("**取证工具**：`verify_status.py` 当场实跑，非人工断言")
-    lines.append("")
-    lines.append("## 机器运行时状态（GP / ArcGIS 响应性）")
-    lines.append("")
-    lines.append(f"- **GP 引擎**：`{gp.get('status')}`"
-                 + (f" — {gp.get('reason','')}" if gp.get('reason') else ""))
-    if gp.get("tail"):
-        lines.append("  - 探针原始输出（证据）：")
-        for ln in gp["tail"].splitlines()[-12:]:
-            if ln.strip():
-                lines.append(f"    ```{ln}```")
-    lines.append("  - 规则：此项只报 `RESPONSIVE as of <ts>` 或 `STUCK/TIMED OUT`，"
-                 "**永不**使用「已修复 / 已解决 / 自愈」等词。")
-    lines.append("")
-    lines.append("## 测试全集与本次排除项")
-    lines.append("")
-    lines.append(f"- **测试全集（一条命令）**：`{FULL_TEST_SET_CMD}`"
-                 "（`verify_status.py --full` 跑的就是这条；"
-                 "**不帶路徑**，才會吃到 `testpaths` 的兩個根目錄）")
-    if excluded:
-        markers = ", ".join(f"`{m}`" for m in EXCLUDED_MARKERS)
-        lines.append(f"- **本次运行**：安全电池 = 全集 − {markers}")
-        lines.append(f"  - `realmachine`：`{GP_WIRED_TEST}` 等以 subprocess 跑真机验收脚本，"
-                     "会驱动可能卡死的 GP 引擎（整轮 900s 超时）")
-        lines.append("  - `gp`：需要可用的 ArcGIS GP 引擎")
-        lines.append("  - `dist_smoke`：EXE 新舊度護欄，改源碼後必然轉紅（AGENTS.md R6），"
-                     "由下方獨立一節報告")
-        lines.append(f"  - **实际 deselected：{full.get('deselected', 0)}**"
-                     "（pytest 摘要行报的数字，不是本工具推算的）")
-        if not full.get("deselected"):
-            lines.append("  - 🔴 **排除项没有生效**：deselected=0 表示 marker 没匹配到任何"
-                         "测试。要么标记被改掉了，要么 pytest 崩在收集阶段——"
-                         "此快照的「全集」其实是残缺的，不可作为全绿依据。")
-        lines.append("  - 要跑被排除的那些："
-                     + " / ".join(f"`pytest -m {m} -q`" for m in EXCLUDED_MARKERS))
-    else:
-        lines.append("- **本次运行**：全集（`--full`，无任何排除；会驱动真机 GP，可能卡住）")
-    lines.append("")
-    lines.append("## 代码正确性状态（pytest）")
-    lines.append("")
-    lines.append(f"- 全量（{'安全电池' if excluded else '全集'}）："
-                 f"**{full['failed']} failed / {full['passed']} passed / "
-                 f"{full['skipped']} skipped / {full.get('deselected', 0)} deselected**")
-    lines.append(f"  - 取证命令：`{full['cmd']}`")
-    if parse_failed:
-        lines.append(f"  - 🔴 **宣判不可信（解析失敗）**：pytest 報 `{full['failed']} failed`，"
-                     "但一個失敗 id 都解析不出來。")
-        lines.append("    - 解析失敗**不得**等同 0 失敗；此快照不可作為「全綠」依據。"
-                     "請先修 `verify_status.py` 的 `_FAILED_RE`。")
-    elif full_cls["deterministic"]:
-        lines.append(f"  - 🔴 **确定性失败（{len(full_cls['deterministic'])}）**：")
-        for fid in full_cls["deterministic"]:
-            lines.append(f"    - `{fid}`")
-    else:
-        lines.append("  - 🟢 确定性失败：0（不含已知 flaky）")
-    if full_cls["flaky"]:
-        lines.append("  - 🟡 已知 flaky（已隔离，不计入全绿）：")
-        for fid in full_cls["flaky"]:
-            lines.append(f"    - `{fid}`")
-    lines.append("")
-    lines.append("## EXE 新鲜度护栏（dist_exe_smoke）")
-    lines.append("")
-    lines.append(f"- 结果：**{exe['failed']} failed / {exe['passed']} passed**")
-    lines.append(f"  - 取证命令：`{exe['cmd']}`")
-    if exe['failed'] and exe['failed'] > 0:
-        lines.append("  - 若刚改过 src，此为**预期**（护栏要求 EXE 不落后于源码），"
-                     "重建 EXE 即可，**不是回归**。")
-    else:
-        lines.append("  - EXE 与源码同步，无需重建。")
-    lines.append("")
-    lines.append("## 已知 flaky 注册表")
-    lines.append("")
-    if flaky:
-        for t in flaky:
-            lines.append(f"- `{t}`")
-    else:
-        lines.append("- （空）")
-    lines.append("")
-    lines.append("---")
-    lines.append("> 本快照由脚本生成；任何「通过/解决」结论必须可追溯至此文件的时间戳与命令。"
-                 "GP 响应性为瞬态，不代表代码已修复。")
-
-    md = "\n".join(lines)
+    # ---- render markdown（FINDING-004：渲染層已抽成 verify_status_report.py）----
+    md = render_markdown(ts=ts, gp=gp, full=full, exe=exe, flaky=flaky,
+                          full_cls=full_cls, parse_failed=parse_failed,
+                          excluded=excluded)
     OUT_DIR.mkdir(exist_ok=True)
     stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
     md_path = OUT_DIR / f"status_snapshot_{stamp}.md"

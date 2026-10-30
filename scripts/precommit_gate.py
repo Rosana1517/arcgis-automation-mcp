@@ -23,8 +23,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FLAKY_REGISTRY = ROOT / "tests" / "FLAKY_REGISTRY.txt"
 
-# 需要真機／GP／EXE 的測試：不進 commit 閘門，改由 verify_status.py 與建置流程跑。
-EXCLUDED_MARKERS = ("realmachine", "gp", "dist_smoke")
+# 排除清單是**單一真相來源**：`verify_status_report.EXCLUDED_MARKERS`。
+# 本檔與 verify_status.py 都要用同一份清單——「兩套人工維持、但宣稱一致」的
+# 清單就是下一個會悄悄分歧的地方（FINDING-004 的連帶修正）。
+# `python scripts/precommit_gate.py` 時 sys.path[0] 是 scripts/ 而非 repo 根，
+# 所以要自己把根目錄放進去才 import 得到。
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from verify_status_report import EXCLUDED_MARKERS  # noqa: E402
 
 
 def load_flaky() -> list[str]:

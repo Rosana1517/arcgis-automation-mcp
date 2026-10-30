@@ -126,7 +126,7 @@ def build_confirm_commit_code(change_spec: dict, dry_run: bool = False) -> str:
         mxd = arcpy.mapping.MapDocument(mxd_path)
         # 2026-10-23 真機實證（相對路徑污染）：saveACopy 到暫存目錄時，ArcMap
         # 會按「暫存檔位置」重算相對路徑；rename 回原位後所有圖層 dataSource
-        # 被污染成 ..\..\Desktop\Project 2\... 形態，且每輪開+存再累加一層，
+        # 被污染成 ..\\..\\Desktop\\Project 2\\... 形態，且每輪開+存再累加一層，
         # 後續 GP action 走 ListLayers→dataSource 即 ERROR 000732。關閉相對
         # 路徑儲存、改存絕對路徑。tests/realmachine_*.py 驗收腳本早已一律
         # relativePaths=False，產品路徑自此補上（見 arcpy_legacy_adapter 同修）。

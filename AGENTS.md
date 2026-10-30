@@ -56,3 +56,11 @@
 
 `verify_status.py` 會把 `deselected` 實測數字印進快照；**看到 0 就是排除項沒生效**
 （marker 被改名或 pytest 崩在收集階段），該快照不可作為全綠依據。
+
+> ⚠️ **全集會驅動真機，卡住是預期行為。**
+> 上面的「全集」命令**不做任何排除**，因此會跑進 `realmachine` 標記的那批測試——
+> 它們以 subprocess 驅動真機驗收腳本，ArcGIS GP 引擎卡死時整輪會掛到 **900 秒
+> 逾時**。GP 引擎是否可用取決於當下機器狀態，不是程式碼的對錯（R1）。
+> **日常請用安全電池**（`python verify_status.py` 或 `python scripts/precommit_gate.py`），
+> 兩者都排除真機／GP／EXE 三類，`deselected` 數字會把差額印出來。
+> 只有在明確要做真機驗收時才跑全集，並且預期它可能停在那裡。

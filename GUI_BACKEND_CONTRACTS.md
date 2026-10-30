@@ -150,6 +150,60 @@ GUI 的唯一整合面就是這些 Query/Command 與其回傳的 events；此外
 R2（worker 內部物件）、R3（`import arcpy`）、R7（直呼 `confirm_commit`）掃描結果為零違規。
 **把這些當成「已達成」之前先看基線**——綠燈代表「沒有新增」，不代表「已經乾淨」。
 
+### 3.2 R6 整治方案（FINDING-001，待主理人拍板）
+
+§3-6 明文要求移除「GUI 兼任 Orchestrator」的現況違規。2026-10-30 審查後的
+事實基礎（都已取證）：
+
+- tkinter GUI **完全沒有 HTTP 客戶端**（`gui_*.py`／`real_flow_gui*.py` 內
+  零處 `urllib`／`requests`／`8765`）——它是獨立行程、行程內直做一切。
+- 橋接端**完全沒有工作流能力**（`bridge/service.py` 內零處 `workflow`；
+  它只做單工具的 `plan`／`execute`）。既有端點：`/api/environment`、
+  `/api/runs`、`/api/mapstate`、`/api/templates`、`/api/diagnostics`、
+  `/api/preview`、`/api/plan`、`/api/execute`、`/api/dispatch`、`/api/cancel`、
+  `/api/reveal`。
+- tkinter **不是淘汰路徑**：`快速開始.md` 仍列它為「ArcMap 已授權用戶」的正式入口，
+  且必須能**單獨啟動**（不依賴橋接行程）。
+
+因此 R6 的整治需要**新增服務端能力 + 新增 GUI 客戶端 + 改寫呼叫點**三件事，
+而三者怎麼做有三個互斥方案，每個都有產品層後果：
+
+| 方案 | 做法 | 優點 | 代價／風險 |
+|---|---|---|---|
+| **A 全面 REST 化** | 橋接新增工作流 CRUD ＋ 執行端點；GUI 改成橋接 client | 完全滿足 R4/R5/R6 原文；兩個入口共用同一條執行管線與審計軌跡 | **改變部署模型**：tkinter 需要橋接在跑（多一個行程、一種失敗模式）；要寫 HTTP client 與事件輪詢消費；使用者行為改變 |
+| **B 行程內服務層** | 把「組環境→開 store→組 adapter→跑 DAG」搬進 `arcgis_automation` 的 service 模組，GUI 只呼叫 service 的單一入口，store 開關也收進 service | 不改部署模型（GUI 仍可單獨啟動）；R6 在結構上成立 | **與契約字面不符**（§3-4 寫的是 REST，方案 B 是行程內呼叫）→ 需主理人決定改契約還是維持；R4 必須與 R6 同一批搬遷才會乾淨 |
+| **C 下架 tkinter 工作流** | 保留 tkinter 的 ArcMap 單工具流程，移除工作流執行功能 | 直接移除 R6 違規源頭；不需新增任何端點 | **功能移除**：ArcMap 授權用戶失去工作流執行能力，需確認產品是否接受 |
+
+**方案 A／B 都需要的新增端點**（橋接端）：
+
+| 端點 | 方法 | 對應紅線 | 用途 |
+|---|---|---|---|
+| `/api/workflows` | GET | R4 | 列出使用者工作流 |
+| `/api/workflows/<id>` | GET / PUT / DELETE | R4 | 讀／存／刪單一工作流 |
+| `/api/workflows/<id>/execute` | POST | R6 | 啟動工作流，回 `run_id`，進度走既有 `/api/runs/<id>/events` |
+
+**驗收條件**（全部達成才算 FINDING-001 關閉）：
+
+1. `tests/test_gui_redlines.py` 的 `_BASELINE` 中 **R6 兩條被刪除**，
+   `test_baseline_is_not_stale` 轉綠；R4/R5 若一併解決也同樣刪除。
+2. 橋接端新增端點有 HTTP 層測試（`tests/test_bridge_*.py`，走 `live_server` 夾具）。
+3. GUI 端改寫後，**真機工作流仍能跑完**——這一項**只能在有 ArcGIS 授權的機器上驗收**。
+   本機的授權層是 `RuntimeError: NotInitialized`，真機鏈路全線 NOT_RUN。
+4. tkinter 的互動流程（modal、佇列輪詢）需人工走查，無法 headless 驗收。
+
+**為什麼本輪沒有動它**：以上三個方案都是架構／產品層決策，不是機械重構；
+而選錯方案的代價（功能移除、或讓 tkinter 依賴另一個行程）比違規本身更大。
+在無法真機驗收的環境下直接改寫，只會把一種「已取證的違規」換成另一種
+「未驗證的新行為」。故本輪只登記基線、寫下本節方案，等主理人選定方向。
+
+> ⚠️ **本節的護欄測試全綠 ≠ 紅線已合規。**
+> `pytest tests/test_gui_redlines.py` 的摘要行寫「N passed」，只看這行很容易
+> 誤以為八條紅線都守住了。實際語意是：**綠燈＝沒有新增違規**，而上表的欠帳
+> 仍然存在。為此 `test_green_is_not_compliance` 會在每次執行時發出一個 warning，
+> 把這句話帶進 pytest 輸出（摘要行會變成「N passed, 1 warning」）。
+> 同一條測試也會在基線清空時轉紅——那代表紅線真的乾淨了，此時請同步刪掉
+> 上表的欠帳列，並把審查報告的 FINDING-001 標為已關閉。
+
 ## 4. Buffer 垂直切片三條硬約束（SPEC §56 + GUI_BACKEND_CONTRACTS 前版 §6）
 
 1. **禁用 `_StructuredLog`**：S07 的進度、步驟與日誌只能來自 `RunState` 的有序事件。

@@ -65,14 +65,6 @@ def load_dotenv(env_path: Path) -> None:
     config.load_env_file(env_path)
 
 
-def executable_dir() -> Path:
-    # PyInstaller 打包後 sys.frozen 為 True，這時可執行檔本身的路徑才是使用者
-    # 實際放 .env 的地方；開發機直接跑 .py 則用這支檔案自己的路徑。
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent
-
-
 def _analyze_with_image_fallback(
     intake: object, text: str | None, image: str | None, log: LogFn
 ) -> dict[str, Any]:
@@ -109,7 +101,7 @@ def run_flow(
     results_callback(outcome, errors) 會在流程結束時被呼叫，讓呼叫端（GUI）
     能拿到結構化錯誤清單，而不只能靠解析 log 文字來判斷。
     """
-    load_dotenv(executable_dir() / ".env")
+    load_dotenv(config.dotenv_dir() / ".env")
 
     # 結構化錯誤清單：在函式開頭初始化。早期的失敗回傳（授權／環境／健康檢查／
     # 種子）都會透過 results_callback 讀取它；若在執行步驟那一段才宣告，前面
@@ -122,8 +114,10 @@ def run_flow(
         # 路徑由 licensing.resolve_license_path() 決定（P1-10：CLI 與橋接共用同一份
         # 候選清單）。舊版寫死 executable_dir()/license.key，於是授權檔放在
         # gui-redesign/bridge/ 時「橋接過得了、CLI 過不了」——同一台機器兩個答案。
+        # 候選清單已含 exe 同目錄、repo 根與 CWD，所以這裡的 fallback 只是讓
+        # 錯誤訊息指得到一個確切路徑，不是另一套查找規則。
         license_path = licensing.resolve_license_path() or (
-            executable_dir() / licensing.DEFAULT_LICENSE_FILE_NAME
+            config.dotenv_dir() / licensing.DEFAULT_LICENSE_FILE_NAME
         )
         try:
             key = read_license_key(license_path)

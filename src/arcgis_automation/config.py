@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import MutableMapping
 from pathlib import Path
 
@@ -33,6 +34,22 @@ SECURITY_KEYS = frozenset({
 ENV_FILE_NAME = ".env"
 WORKSPACE_ROOT_FILE = "workspace_root.txt"
 QGIS_ROOT_FILE = "qgis_root.txt"
+
+
+def dotenv_dir() -> Path:
+    """`.env` 所在目錄——frozen 與開發機共用一條規則（FINDING-002）。
+
+    - frozen：exe 同目錄（使用者實際看到的資料夾）。
+    - 開發機：repo 根。本檔位於 `src/arcgis_automation`，往上兩層才是專案根。
+
+    與 `licensing.executable_dir()` 的差別**只在開發機**：licensing 那個指的是
+    **模組**所在目錄（`src/arcgis_automation`），本函式指的是 **repo 根**——
+    `.env` 與 `workspace_root.txt` 都在 repo 根。兩個不同概念，名字也分開，
+    免得下一個人拿錯（審查 FINDING-002 的成因就是兩個同名函式指著不同目錄）。
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[2]
 
 
 def read_first_value(path: Path) -> tuple[str, str | None]:

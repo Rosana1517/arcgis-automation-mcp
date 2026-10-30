@@ -20,6 +20,29 @@
 | 乾淨安裝與正式 EXE | ⚠️ 部分驗證 | 隔離 GUI／CLI build、CLI help、ArcMap 10.4.1 diagnostics 已通過；仍需無開發環境客戶帳號實際安裝與完整 workflow |
 | 多工／併發 | ❌ 不支援 | v1 限定單機、單使用者、單工作流執行 |
 
+## 設定檔的生效範圍（兩個入口不一樣）
+
+| 設定來源 | CLI／EXE | 網頁測控台（橋接 8765） |
+|---|---|---|
+| `.env` 的 `LLM_*` 鍵 | ✅ | ✅ |
+| `.env` 的 `ARCGIS_*` 鍵（工作區／預覽／逾時／staging） | ✅ | ❌ 刻意不讀 |
+| `workspace_root.txt` | ✅ | ❌ 刻意不讀 |
+| `qgis_root.txt` | ✅ | ❌ 刻意不讀 |
+| OS 環境變數 | ✅ | ✅（子行程繼承） |
+| `ARCGIS_LICENSE_*`（授權開關與金鑰路徑） | ⚠️ 技術上可由 `.env` 設定，但建議用 OS 環境變數 | ❌ 明確拒絕（安全開關） |
+
+**為什麼橋接只吃 `LLM_`：** 橋接自己擁有工作區與預覽目錄的佈局權
+（`stage_workspace()` 會把 `ARCGIS_WORKSPACE_ROOT` 反向覆寫成它自己的
+`gui-redesign\bridge\workspace`）。若它同時吃 `.env` 的 `ARCGIS_PREVIEW_DIR`，
+那個路徑幾乎必然落在橋接政策根之外 → 組裝階段拋 `PreviewDirOutsideWorkspaceError`
+→ 變成「照文件填 `.env` 反而起不來」。
+
+**授權閘門為何拒絕 `.env`：** `ARCGIS_LICENSE_REQUIRED` 等三個鍵不得由產品內部
+的檔案關掉——`.env` 會隨產品一起發出，橋接啟動時會明確拒絕並印出被忽略的鍵名。
+CLI 端目前維持既有語義（不擋），避免改變已交付的部署行為。
+
+`.env.example` 本身已按「兩個入口都生效」與「僅 CLI／EXE 生效」分段，可直接對照。
+
 ## 升級與 rollback
 
 本機可使用 `deployment_snapshot.py` 建立版本快照並還原到隔離目錄；工具預設拒絕覆寫，正式客戶環境仍須由部署人員依備份政策執行並完成驗收。跨機器升級、客戶環境 rollback 尚未驗證。

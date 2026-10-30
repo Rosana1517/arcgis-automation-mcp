@@ -82,8 +82,12 @@ class StructuredLogger:
 
 
 def executable_dir() -> Path:
-    import sys
-    from pathlib import Path
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent
+    """日誌目錄的基準目錄。
+
+    語意與 `licensing.executable_dir()` **完全相同**（FINDING-002）。原本這裡是
+    第三份獨立實作——三份同名函式遲早會各自漂移，改成委派 licensing 那一份。
+    licensing 只依賴標準函式庫、不依賴本模組，所以委派沒有循環風險。
+    """
+    from arcgis_automation import licensing
+
+    return licensing.executable_dir()

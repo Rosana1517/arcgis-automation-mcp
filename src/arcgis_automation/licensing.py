@@ -100,11 +100,12 @@ def _secret_file_candidates() -> list[Path]:
 
     2026-10-20（商業化 B1）新增 exe 同目錄這一支：PyInstaller 打包後
     `Path(__file__).parent` 指向執行期的 `_MEIPASS` 暫存解壓目錄，不是使用者
-    看到的 exe 旁邊。`.env`／`license.key` 都透過 `executable_dir()`
+    看到的 exe 旁邊。`license.key` 透過 `executable_dir()`
     （= `Path(sys.executable).parent`）查找，secret 卻只认 `_MEIPASS`，
     而 `--add-data` 又刻意不把金鑰打進 exe——兩邊一夾，A3 移除內建金鑰後
     客戶機上的 exe 將完全找不到 secret、授權驗證一律拒啟，EXE 等於無法交付。
-    這裡補上「exe 同目錄」，讓 secret 與 .env／license.key 遵循同一套部署規則。
+    這裡補上「exe 同目錄」，讓 secret 與 license.key 遵循同一套部署規則。
+    （`.env` 不走這條路——它由 `real_flow_core.dotenv_dir()` 負責，見 FINDING-002。）
     """
     candidates = [Path(__file__).resolve().parent / _DEFAULT_SECRET_FILE_NAME]
     if getattr(sys, "frozen", False):
