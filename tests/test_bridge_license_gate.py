@@ -62,13 +62,20 @@ def test_disable_does_not_depend_on_case_or_space(monkeypatch):
 
 
 def test_candidate_paths_order(monkeypatch, tmp_path):
+    """P1-10 起候選清單由 `licensing.candidate_license_paths()` 統一產生。
+
+    順序：`ARCGIS_LICENSE_PATH` → 橋接目錄 → 可執行檔同目錄 → repo 根 → CWD。
+    「可執行檔同目錄」在開發機是 `src/arcgis_automation`（`license-secret.key`
+    也在那裡），frozen 後是 exe 旁邊——那是交付三件套的實際位置，不能省。
+    """
     explicit = tmp_path / "custom.key"
     monkeypatch.setenv(lg.ENV_LICENSE_PATH, str(explicit))
     paths = lg.candidate_paths()
     assert paths[0] == explicit
     assert paths[1] == lg.BRIDGE_DIR / lg.DEFAULT_LICENSE_FILE
-    assert paths[2] == lg.REPO_ROOT / lg.DEFAULT_LICENSE_FILE
-    assert len(paths) == 3  # explicit + bridge + repo 根（CWD 與其重複已去重）
+    assert paths[2] == lg.BRIDGE_DIR.parent.parent / "src" / "arcgis_automation" / "license.key"
+    assert paths[3] == lg.REPO_ROOT / lg.DEFAULT_LICENSE_FILE
+    assert len(paths) == 4  # explicit + bridge + exe 同目錄 + repo 根（CWD 重複已去重）
 
 
 def test_candidate_paths_dedup_when_cwd_is_repo_root(monkeypatch):
@@ -76,14 +83,15 @@ def test_candidate_paths_dedup_when_cwd_is_repo_root(monkeypatch):
     monkeypatch.chdir(lg.REPO_ROOT)
     paths = lg.candidate_paths()
     assert len(paths) == len({str(p) for p in paths})
-    assert len(paths) == 2  # bridge 目錄 + repo 根（CWD 與其重複已去重）
+    assert len(paths) == 3  # bridge 目錄 + exe 同目錄 + repo 根（CWD 與其重複已去重）
 
 
 def test_candidate_paths_three_when_cwd_elsewhere(monkeypatch, tmp_path):
-    """CWD 不在 repo 根時不重複，固定位置全留（共 3 個）。"""
+    """CWD 不在 repo 根時不重複，固定位置全留（共 4 個）。"""
     monkeypatch.chdir(tmp_path)
     assert lg.candidate_paths() == [
         lg.BRIDGE_DIR / lg.DEFAULT_LICENSE_FILE,
+        lg.BRIDGE_DIR.parent.parent / "src" / "arcgis_automation" / "license.key",
         lg.REPO_ROOT / lg.DEFAULT_LICENSE_FILE,
         tmp_path / lg.DEFAULT_LICENSE_FILE,
     ]

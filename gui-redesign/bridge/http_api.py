@@ -12,7 +12,6 @@
 """
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -30,9 +29,12 @@ from service import (  # noqa: E402
     Bridge,
     RiskNotAcknowledged,
 )
+from http_io import JsonBodyMixin  # noqa: E402
 from license_gate import enforce as enforce_license  # noqa: E402
 
 MAX_BODY_BYTES = 1_000_000
+# 專案根（`gui-redesign/bridge` 往上兩層）——.env / workspace_root.txt 都放這裡。
+REPO_ROOT = BRIDGE_DIR.parent.parent
 POST_HEADER = "X-ArcGIS-Bridge"
 POST_HEADER_VALUE = "1"
 
@@ -43,38 +45,25 @@ _HOST_ALLOWLIST = {
 }
 
 
-class Handler(BaseHTTPRequestHandler):
+def _find_run(rows: list[dict], run_id: str) -> dict | None:
+    """從 list_runs() 的結果挑一筆（找不到回 None）。純資料篩選，不碰 RunStore。"""
+    return next((r for r in rows if r["run_id"] == run_id), None)
+
+
+class Handler(JsonBodyMixin, BaseHTTPRequestHandler):
     bridge: Bridge
 
-    # 拒絕請求前最多丟棄這麼多請求體（8MB）。超過代表客戶端在送大檔，為一個
-    # 必被拒絕的請求燒 IO 不划算，直接關連線。
-    _DRAIN_LIMIT_BYTES = 8 * 1024 * 1024
+    # P3 FINDING-003：閒置／半開連線不得無限占用執行緒（每個請求一條執行緒，
+    # 沒有逾時就永不回收）。`handle_one_request` 會把 socket.timeout 轉成
+    # `close_connection`，因此只影響「送一半就消失」的客戶端；正常請求不受
+    # 影響——最慢的 /api/mapstate 冷取樣約 11.5s，30s 餘裕充足。
+    timeout = 30
 
     def log_message(self, *args):  # 安靜
         pass
 
-    def _drain_body(self) -> None:
-        """讀掉並丟棄請求體，讓 4xx 穩定送達（獨立審查 B-2）。
-
-        RFC 7230 §6.6：伺服器在讀完 body 前就回 4xx 並關連線，客戶端可能收到
-        RST 而非回應（Windows 上 WinError 10054）。護欄的語義是「不處理這個
-        請求」，不是「不讀這些位元組」——丟棄既維持 fail-closed（不解析、不
-        執行），也讓客戶端穩定看到 403/413。原本 413/403 各有約 1/8 機率被
-        重置，在 pre-commit 閘門上表現為 flaky。
-        """
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except (TypeError, ValueError):
-            return
-        remaining = min(length, self._DRAIN_LIMIT_BYTES)
-        while remaining > 0:
-            try:
-                chunk = self.rfile.read(min(65536, remaining))
-            except OSError:
-                return
-            if not chunk:
-                return
-            remaining -= len(chunk)
+    # 請求體讀寫（_drain_body／_send_json／_read_json）在 http_io.JsonBodyMixin：
+    # 本檔逼近 300 行上限，且位元組進出與路由分開本來就更好讀。
 
     # ── 護欄（G-A3/G-A5）─────────────────────────────────────
     def _guard_request(self, *, post: bool) -> bool:
@@ -100,20 +89,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return False
         return True
-
-    def _send_json(self, obj, code=200):
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _read_json(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
-        if length == 0:
-            return {}
-        return json.loads(self.rfile.read(length).decode("utf-8") or "{}")
 
     def _serve_static(self, rel_path: str):
         # G-A6： parents 包含判斷，不用字串前綴（"final2" 冒充 "final" 類陷阱）。
@@ -164,12 +139,25 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/diagnostics":
             # 排障用：取消語義、背景執行緒例外、佇列/鎖狀態（GUI 不消費此端點）
             return self._send_json(self.bridge.diagnostics())
+        if path.startswith("/api/runs/") and not path.endswith("/events"):
+            # P0-5：單筆 run 的即時狀態。執行期事件現在是串流的，輪詢這支就能
+            # 看到 status／sequence 推進，不必每次拉整份 /api/runs（50 筆）。
+            rid = path[len("/api/runs/"):]
+            row = _find_run(self.bridge.list_runs(), rid)
+            if row is None:
+                return self._send_json({"error": "run not found"}, code=404)
+            return self._send_json(row)
         if path.startswith("/api/runs/") and path.endswith("/events"):
             rid = path[len("/api/runs/"):-len("/events")]
             qs = {k: v for k, v in (p.split("=", 1) for p in parsed.query.split("&") if "=" in p)}
-            after = int(qs.get("after", "0"))
-            events = self.bridge.orchestrator._run_store.replay_events(rid, after_sequence=after)
-            return self._send_json({"run_id": rid, "events": events})
+            # FINDING-002：after 非整數原本裸拋 ValueError → 連線被重置；改為 400。
+            try:
+                after = int(qs.get("after", "0"))
+            except (TypeError, ValueError):
+                return self._send_json({"error": "after 必須是整數"}, code=400)
+            # FINDING-006：HTTP 層不直接碰 orchestrator 的私有 RunStore。
+            return self._send_json({"run_id": rid,
+                                    "events": self.bridge.replay_events(rid, after=after)})
         self.send_response(404)
         self.end_headers()
 
@@ -177,11 +165,18 @@ class Handler(BaseHTTPRequestHandler):
         if not self._guard_request(post=True):
             return
         path = urlparse(self.path).path
+        # 請求體只讀一次（每個 POST 端點都要它）。格式不合法在單一位置轉 400
+        # （FINDING-002）：Content-Length 非整數／body 非合法 JSON／非 UTF-8
+        # 原本裸拋 ValueError，會冒到 handle_one_request 直接關連線，客戶端只
+        # 看到 RST（WinError 10054），分不清是格式錯還是護欄擋下。
+        try:
+            body = self._read_json()
+        except (TypeError, ValueError):
+            return self._send_json({"error": "invalid JSON body"}, code=400)
         if path == "/api/preview":
             # agent 直調契約（DESIGN_NOTES）：{arguments} → digest；內部走 plan
             # 通道以附帶風險分級與審計（G-A8），對只讀 digest/arguments 的舊
             # 呼叫端向後相容。arguments 缺失/非法 → 400，不再裸拋斷連。
-            body = self._read_json()
             try:
                 return self._send_json(self.bridge.plan(
                     arguments=body.get("arguments") or {},
@@ -191,17 +186,16 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._send_json({"error": "%s: %s" % (type(exc).__name__, exc)}, code=400)
         if path == "/api/plan":
-            body = self._read_json()
             try:
                 return self._send_json(self.bridge.plan(
                     text=body.get("text"), arguments=body.get("arguments"),
                     tool=body.get("tool") or "buffer",
                     engine=body.get("engine"),
-                    project_path=body.get("project_path")))
+                    project_path=body.get("project_path"),
+                    params=body.get("params")))
             except Exception as exc:
                 return self._send_json({"error": "%s: %s" % (type(exc).__name__, exc)}, code=400)
         if path == "/api/execute":
-            body = self._read_json()
             args = body.get("arguments", {})
             try:
                 # G-A1：digest 必帶（兩段式）；G-A2：approve_text 收口 danger 確認。
@@ -222,22 +216,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json({"error": "%s: %s" % (type(exc).__name__, exc)}, code=400)
         if path == "/api/dispatch":
             # 相容端點：現在只做「自然語言 → 預覽+風險」（G-A1 拆除自動核准）。
-            body = self._read_json()
             try:
                 return self._send_json(self.bridge.plan(text=body.get("text", "")))
             except Exception as exc:
                 return self._send_json({"error": "%s: %s" % (type(exc).__name__, exc)}, code=400)
         if path == "/api/templates":
-            body = self._read_json()
             try:
                 return self._send_json(self.bridge.templates_save(body))
             except Exception as exc:
                 return self._send_json({"error": "%s: %s" % (type(exc).__name__, exc)}, code=400)
         if path == "/api/cancel":
-            body = self._read_json()
             return self._send_json(self.bridge.cancel(body.get("run_id", "")))
         if path == "/api/reveal":
-            return self._reveal(self._read_json().get("path") or "")
+            return self._reveal(body.get("path") or "")
         self.send_response(404)
         self.end_headers()
 
@@ -268,6 +259,21 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    # P1-10：先套用專案根的 .env，再過授權閘門。只取 `LLM_` 前綴——橋接自己擁有
+    # 工作區／預覽目錄佈局（stage_workspace 會反向覆寫 ARCGIS_WORKSPACE_ROOT），
+    # 若它同時吃 .env 的 ARCGIS_PREVIEW_DIR，那個路徑幾乎必然落在橋接政策根外，
+    # 組裝階段就拋 PreviewDirOutsideWorkspaceError。安全開關另外由 SECURITY_KEYS 擋掉：
+    # .env 是隨產品發出的檔案，它能寫 ARCGIS_LICENSE_REQUIRED=0 就等於閘門可關。
+    from arcgis_automation import config as _cfg
+
+    _report = _cfg.apply_project_config(
+        REPO_ROOT, deny_keys=_cfg.SECURITY_KEYS, allow_prefixes=("LLM_",),
+        root_files=False)
+    if _report["applied"]:
+        print("[config] 套用 %s：%s" % (_report["path"], ", ".join(_report["applied"])))
+    if _report["denied"]:
+        print("[config] ⚠ 忽略 .env 的安全開關（只能由 OS 環境變數設定）：%s"
+              % ", ".join(_report["denied"]))
     # A1 收費載體：未通過授權驗證就不起服務（GUI 控制台與 start_bridge.bat
     # 都經過這個入口，一道閘門覆蓋整條橋接鏈）。預設 fail closed。
     enforce_license()

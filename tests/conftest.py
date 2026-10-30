@@ -3,8 +3,24 @@
 from __future__ import annotations
 
 import os
+import sys
+import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
+
+# 橋接層（gui-redesign/bridge）不是套件，測試要自己把它放進 sys.path。
+BRIDGE_DIR = Path(__file__).resolve().parents[1] / "gui-redesign" / "bridge"
+for _path in (BRIDGE_DIR, BRIDGE_DIR.parent.parent / "src"):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+
+# 護欄測試用的固定環境快照（不碰真機 ArcPy 探測）。
+BRIDGE_STATIC_ENV = {
+    "status": "ready", "arcpy_version": "10.4.1", "product": "ArcInfo",
+    "python_executable": "C://Python27//ArcGIS10.4//python.exe",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -39,3 +55,77 @@ def _workspace_root_env(tmp_path_factory):
     os.environ["ARCGIS_WORKSPACE_ROOT"] = str(tmp_path_factory.getbasetemp())
     yield
     os.environ.pop("ARCGIS_WORKSPACE_ROOT", None)
+
+
+@pytest.fixture(scope="module")
+def live_server(tmp_path_factory):
+    """起一台真的橋接服務，回傳 `(base_url, bridge)`；全模組共用一台。
+
+    原本放在 `tests/test_bridge_http_guards.py`，但護欄測試與格式健壯性測試
+    都要用，而測試檔受單檔 300 行上限約束（ARCH.md 第 11 節），故上移到
+    conftest。
+
+    不用 monkeypatch（function 作用域，module 級夾具取不到）——所有改動都手動
+    存取並在 teardown 歸還。
+    """
+    import http_api
+    import service
+    from arcgis_automation import composition_root
+    from arcgis_automation.engine_router import DetectedEnvironment
+    from arcgis_automation.jobs_store import ADAPTER_ARCPY_LEGACY
+
+    real_build = composition_root.build_buffer_orchestrator
+    run_store = tmp_path_factory.mktemp("bridge-http-guards") / "runs.db"
+    saved_store = service.RUN_STORE_PATH
+    saved_probe = service.probe_environment
+    saved_mapstate = service.MapStateProbe
+    saved_allowlist = set(http_api._HOST_ALLOWLIST)
+    saved_env = {k: os.environ.get(k)
+                 for k in ("ARCGIS_RUN_STORE", "ARCGIS_WORKSPACE_ROOT")}
+    httpd = None
+    try:
+        service.RUN_STORE_PATH = Path(run_store)
+        service.probe_environment = lambda profile: dict(BRIDGE_STATIC_ENV)
+
+        class _NoMapState:
+            """只提供 layer_facts() 會用到的那個方法——不觸發任何 ArcMap 取樣。"""
+
+            def __init__(self, *a, **k):
+                pass
+
+            def facts_if_cached(self):
+                return {}
+
+        service.MapStateProbe = _NoMapState
+        # 護欄測試不需要真的 ArcGIS：Bridge() 會呼叫 build_buffer_orchestrator，
+        # 其 detect_environment 預設參數在定義時就綁死 engine_router 的函式，
+        # 直接 patch 模組屬性無效。這裡包一層注入固定的 LEGACY 偵測結果，
+        # 讓測試與機器授權狀態脫鉤（引擎掛掉時原本 10 個護欄測試全 ERROR）。
+        composition_root.build_buffer_orchestrator = lambda **kw: real_build(
+            detect_environment=lambda: DetectedEnvironment(
+                ADAPTER_ARCPY_LEGACY, r"C:\Python27\ArcGIS10.4\python.exe"),
+            **kw)
+        bridge = service.Bridge()
+
+        http_api.Handler.bridge = bridge
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), http_api.Handler)
+        port = httpd.server_address[1]
+        # 白名單原本只列固定埠 8765；測試用隨機埠，故把該埠加進去。
+        # 護欄的比對邏輯完全沒動，動的只是「哪個 Host 算本機」這份設定。
+        http_api._HOST_ALLOWLIST.update({"127.0.0.1:%d" % port, "localhost:%d" % port})
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        yield "http://127.0.0.1:%d" % port, bridge
+        httpd.shutdown()
+        httpd.server_close()
+    finally:
+        http_api._HOST_ALLOWLIST.clear()
+        http_api._HOST_ALLOWLIST.update(saved_allowlist)
+        service.RUN_STORE_PATH = saved_store
+        service.probe_environment = saved_probe
+        service.MapStateProbe = saved_mapstate
+        composition_root.build_buffer_orchestrator = real_build
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value

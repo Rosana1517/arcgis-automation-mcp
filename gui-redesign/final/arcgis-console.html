@@ -458,7 +458,7 @@
 <header class="signal-band">
   <div class="brand">ARCGIS 自動化<span class="dot"> · </span>測控台</div>
   <nav class="workspaces">
-    <button class="ws" :class="{on:workspace==='nl'}" @click="setWorkspace('nl')">自然語言</button>
+    <button class="ws" :class="{on:workspace==='nl'}" @click="setWorkspace('nl')">作業指令</button>
     <button class="ws" :class="{on:workspace==='manual'}" @click="setWorkspace('manual')">手動工作流</button>
     <button class="ws" :class="{on:workspace==='new'}" @click="setWorkspace('new')">新增工作流</button>
   </nav>
@@ -544,7 +544,7 @@
       <template x-if="!hasActiveRun">
         <div class="empty-slot">
           <div class="t">開始一次作業</div>
-          <div class="s">寫一句作業描述即可登記；系統會拆成工具呼叫並停在核准門等你確認。<br>也可以直接點下面的範例指令開跑：</div>
+          <div class="s">寫一句作業名稱即可登記；系統會用<strong>預設參數</strong>組成一次工具呼叫，停在核准門等你確認。<br>要改參數（距離／輸入圖層／輸出路徑）請按底部「參數」。也可以直接點下面的範例名稱：</div>
           <div class="hero-egs">
             <template x-for="(ex,i) in heroExamples()" :key="i">
               <button class="hero-eg" @click="useExample(ex)">
@@ -1002,7 +1002,7 @@
           <div class="sec">
             <div class="h">怎麼用</div>
             <div style="font-size:13px;color:var(--text-dim);line-height:1.7">
-              範本只記錄步驟與參數，不綁定資料。儲存後可在「手動工作流」載入，或交給自然語言
+              範本只記錄步驟與參數，不綁定資料。儲存後可在「手動工作流」載入，或交給「作業指令」
               工作區當成拆解的參考骨架。觸發方式設定為自動時，仍會停在核准門等待確認。
             </div>
           </div>
@@ -1088,12 +1088,23 @@
       <span class="led"></span>工具 · <span x-text="tool==='kml_export' ? 'KML 匯出' : 'Buffer 緩衝'"></span><span>⇄</span>
     </button>
   </div>
+  <div class="agent-wrap" x-show="bridgeMode && tool!=='kml_export'" style="display:none">
+    <button class="agent" @click="paramsOpen = !paramsOpen"
+      :title="paramsOpen ? '收起參數' : '展開參數：緩衝距離／輸入圖層／輸出路徑'">
+      <span class="led" :class="{on:paramsOpen}"></span>參數<span x-text="paramsOpen ? '⌃' : '⌄'"></span>
+    </button>
+  </div>
   <div class="field" :class="{shake:shake}" x-show="!bridgeMode || tool!=='kml_export'">
     <input x-model="newCmd" x-ref="cmdInput" @keydown.enter="dispatchChecked()" :disabled="workspace!=='nl'"
-      :placeholder="workspace==='nl' ? (bridgeMode ? '輸入作業標籤，執行即送 plan 風險確認後下發真機 Buffer（trace_points3 · 100m）' : '用自然語言描述這次作業，例如：將 500m 內建物點位做緩衝分析，輸出到 projects.gdb') : '切回「自然語言」工作區即可送出指令'">
+      :placeholder="workspace==='nl' ? (bridgeMode ? '作業名稱（只當標籤，不影響參數）→ 送 plan 風險確認 → 下發 Buffer；參數請按左側「參數」' : '作業名稱，例如：建物點位緩衝。文字不會被解析成參數，請按「參數」設定') : '切回「作業指令」工作區即可送出指令'">
     <input x-model="qgsPath" x-show="bridgeMode && tool!=='kml_export' && engine!=='arcmap'" style="display:none;flex:0 0 34%;border-left:1px solid var(--line);padding-left:10px"
       @keydown.enter="dispatchChecked()" placeholder="QGIS 專案 .qgs（選填，決定引擎）">
     <span class="hint" x-show="workspace==='nl'">⏎ 送出</span>
+  </div>
+  <div class="field" :class="{shake:shake}" x-show="bridgeMode && paramsOpen && tool!=='kml_export'" style="display:none">
+    <input x-model="params.distance" @keydown.enter="dispatchChecked()" placeholder="緩衝距離（公尺，預設 100）">
+    <input x-model="params.input_layer" @keydown.enter="dispatchChecked()" placeholder="輸入圖層 .shp（預設 trace_points3.shp）">
+    <input x-model="params.output_path" @keydown.enter="dispatchChecked()" placeholder="輸出路徑 .shp（留空自動命名）">
   </div>
   <div class="field" :class="{shake:shake}" x-show="bridgeMode && tool==='kml_export'" style="display:none">
     <input x-model="kml.project_path" placeholder="專案 mxd 路徑（工作區內）">
@@ -1127,6 +1138,9 @@ function consoleCore() {
     planEngine: '',                                   // plan 回傳的實際引擎（execute 必須帶同一個）
     qgsPath: '',                                      // 選填：QGIS 專案路徑，同時作為引擎判定依據
     kml: {project_path: '', layer: '', output_path: ''},  // KML 匯出的三個引數
+    // Buffer 參數覆寫（P0-3）：橋接不接 LLM，輸入文字只當作業標籤，
+    // 真正會影響執行的參數只從這裡來。留空＝沿用後端預設。
+    paramsOpen: false, params: {distance: '', input_layer: '', output_path: ''},
     axisEvents: [], toastMsg: '', toastShow: false, dropH: 168, chipH: 76,
     _ro: null, _roEl: null,
 
@@ -1162,7 +1176,8 @@ function consoleCore() {
         this.bridgeMode = true;
         this.runs = []; this.selected = null; this.axisEvents = [];
         this.workspace = 'nl';
-        this.agent = 'ArcMap 10.4.1';
+        // P0-4：橋接模式下不得預先宣稱「ArcMap 10.4.1」——引擎要等 plan 回傳才知道。
+        this.agent = this.engineLabel();
         this.$nextTick(() => this.observePanel());
         this.connectBridge();
         return;
@@ -1571,7 +1586,7 @@ function consoleCore() {
       const prev = this._prevSeq[r.run_id] || 0;
       const raw = r.events || [];
       const events = raw.slice().reverse().map(e => {
-        const m = this.mapEvent(e);
+        const m = this.mapEvent(e, r);
         m.fresh = e.sequence > prev;
         return m;
       });
@@ -1586,7 +1601,7 @@ function consoleCore() {
       return {
         id: r.run_id, shortId: short,
         cmd: this.labelMap[r.run_id] || r.label || ('Buffer run · ' + short),
-        status, station, agent: 'ArcMap 10.4.1', events,
+        status, station, agent: this.runtimeLabel(r.runtime_id), events,
         rows: done, total: total || (status === 'succeeded' ? 1 : 0),
         pct: +pct.toFixed(1),
         written: this.phaseText(r, status),
@@ -1607,22 +1622,33 @@ function consoleCore() {
       return 'execute';
     },
 
-    mapEvent(e) {
+    /* P0-4：事件旁白一律由後端 payload 驅動，前端不得寫死引擎名。
+       RunAccepted 的 payload 由 buffer_orchestrator 帶 runtime_id；
+       RunStarted 是 worker 發的、payload 為空，退回 run 列的 runtime_id。 */
+    runtimeLabel(id) {
+      if (!id) return '未知引擎';
+      if (id === 'qgis') return 'QGIS';
+      if (id === 'arcmap' || id === 'arcpy' || id === 'arcpy_legacy') return 'ArcMap 10.4.1';
+      return String(id);
+    },
+    mapEvent(e, run) {
       return {
         key: 's' + e.sequence,
         ts: this.fmtTs(e.timestamp),
         rawTs: e.timestamp,
         seq: e.sequence,
         ev: e.event_type,
-        pl: this.eventPayload(e),
+        pl: this.eventPayload(e, run),
         kind: this.eventKind(e.event_type, e.payload || {})
       };
     },
-    eventPayload(e) {
+    eventPayload(e, run) {
       const p = e.payload || {};
+      const rt = this.runtimeLabel(p.runtime_id || (run && run.runtime_id));
       switch (e.event_type) {
-        case 'RunAccepted': return p.tool_id ? ('tool=' + p.tool_id) : '已受理';
-        case 'RunStarted': return 'ArcMap worker 已接手';
+        case 'RunAccepted':
+          return 'tool=' + (p.tool_id || '—') + ' · runtime=' + rt;
+        case 'RunStarted': return 'worker 已接手 · runtime=' + rt;
         case 'Progress': return (p.completed || 0) + '/' + (p.total || 0) + ' · ' + (p.kind || 'STEP_BASED');
         case 'Result': return 'out=' + ((p.outputs && p.outputs[0] && p.outputs[0].path) || '—');
         case 'Error': return (p.normalized_error || 'ERROR') + (p.raw_error ? (' · ' + String(p.raw_error).slice(0, 70)) : '');
@@ -1652,7 +1678,7 @@ function consoleCore() {
       const last = evs.length ? evs[evs.length - 1].event_type : '';
       if (last === 'Result') return '寫出完成';
       if (last === 'Progress' || last === 'RunStarted') return 'GP 執行';
-      if (last === 'RunAccepted') return 'ArcMap 啟動';
+      if (last === 'RunAccepted') return this.runtimeLabel(r.runtime_id) + ' 啟動';
       return status === 'failed' ? '中斷' : '—';
     },
     stateText(r, status) {
@@ -1877,6 +1903,7 @@ function consoleExtras() {
       this.engine = this.engine === 'auto' ? 'qgis' : (this.engine === 'qgis' ? 'arcmap' : 'auto');
       this.planEngine = '';
       if (this.engine === 'arcmap') this.qgsPath = '';
+      this.agent = this.engineLabel();   // P0-4：AGENT 讀數跟著實際引擎走
     },
     engineLabel() {
       if (this.engine === 'qgis') return 'QGIS';
@@ -1888,11 +1915,12 @@ function consoleExtras() {
       return '點擊切換引擎（自動／QGIS／ArcMap）｜QGIS：' + (q.available ? (q.version || q.root) : '未偵測到');
     },
 
-    /* ⑤ Idle hero：佇列空時給範例指令，消除空白死域 */
+    /* ⑤ Idle hero：佇列空時給範例名稱，消除空白死域。
+       P0-3：這些是「作業名稱」不是可解析的指令——不要寫成看起來會被拆解的句子。 */
     heroExamples() {
       return this.bridgeMode
-        ? ['trace_points3 100m 緩衝，輸出到 projects.gdb', '河川 100m 緩衝 ∩ 淹水潛勢，輸出統計表']
-        : ['將 500m 內 10,000 個建物點位做緩衝分析，輸出到 projects 工作地理資料庫', '河川 100m 緩衝 ∩ 淹水潛勢圖層，輸出統計表'];
+        ? ['建物點位 100m 緩衝', '河川緩衝 ∩ 淹水潛勢']
+        : ['建物點位 500m 緩衝', '河川緩衝 ∩ 淹水潛勢'];
     },
     useExample(text) {
       this.newCmd = text;
@@ -1920,6 +1948,12 @@ function consoleExtras() {
       const body = {text: text, tool: 'buffer'};
       if (this.engine !== 'auto') body.engine = this.engine;      // auto 交給後端判斷
       if (this.qgsPath.trim()) body.project_path = this.qgsPath.trim();
+      // P0-3：輸入文字不解析成參數，只從「參數」欄位取（留空即沿用後端預設）。
+      const p = {};
+      if ((this.params.distance || '').trim()) p.distance = this.params.distance.trim();
+      if ((this.params.input_layer || '').trim()) p.input_layer = this.params.input_layer.trim();
+      if ((this.params.output_path || '').trim()) p.output_path = this.params.output_path.trim();
+      if (Object.keys(p).length) body.params = p;
       this._planFetch(body);
     },
     _planFetch(body) {
@@ -1931,6 +1965,7 @@ function consoleExtras() {
         if (d.error) { this.lastDispatchError = 'plan 失敗：' + d.error; this.toast('plan 失敗'); return; }
         this.planTool = d.tool || body.tool || 'buffer';   // execute 必須帶同一工具
         this.planEngine = d.engine || '';                  // execute 必須帶同一引擎
+        this.agent = this.engineLabel();                   // P0-4：plan 回傳後才敢顯示引擎
         this.openRisk(d.risk, d.digest, d.arguments, d.label || body.text);
       }).catch(e => { this.lastDispatchError = '橋接服務不可用：' + e; this.toast('橋接服務不可用'); });
     },

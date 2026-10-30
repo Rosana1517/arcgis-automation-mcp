@@ -60,3 +60,53 @@ def test_classify_splits_flaky_from_deterministic():
         ["test_flaky_one"])
     assert cls["deterministic"] == ["tests/test_b.py::test_real"]
     assert cls["flaky"] == ["tests/test_a.py::test_flaky_one"]
+
+
+# ── P1-9：排除項必須可數、可追溯 ────────────────────────────────────────────
+
+_WITH_DESELECT = "1291 passed, 3 skipped, 124 deselected in 42.10s\n"
+
+
+def test_deselected_count_is_parsed():
+    """`N deselected` 是「排除項真的生效」的唯一證據。"""
+    assert verify_status._parse_deselected(_WITH_DESELECT) == 124
+
+
+def test_missing_deselected_means_zero():
+    """pytest 只在有排除時才印 deselected；沒印就是 0（快照會因此標紅）。"""
+    assert verify_status._parse_deselected("10 passed in 1.00s") == 0
+
+
+def test_deselected_token_does_not_pollute_counts():
+    """`124 deselected` 不能害 `_parse_counts` 誤讀其他計數。"""
+    assert verify_status._parse_counts(_WITH_DESELECT) == (0, 1291, 3)
+
+
+def test_full_test_set_is_bare_pytest():
+    """全集必須是不帶路徑的 `pytest`。
+
+    `pytest tests/` 只吃 `testpaths` 的第一個根目錄，2026-10-29 實測少收 124 項
+    巢狀測試（`arcmap_mcp_server/tests`）——那批測試因此長期不在狀態快照裡。
+    """
+    assert verify_status.FULL_TEST_SET_CMD == "pytest"
+
+
+def test_excluded_markers_match_precommit_gate():
+    """快照與 pre-commit 用同一套排除清單，否則又是「同一件事兩個真相」。"""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import precommit_gate  # noqa: E402
+
+    assert verify_status.EXCLUDED_MARKERS == precommit_gate.EXCLUDED_MARKERS
+
+
+def test_every_excluded_marker_is_registered_in_pyproject():
+    """未註冊的 marker 會被 pytest 當成未知標記（`-W error` 下直接失敗）。"""
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    for marker in verify_status.EXCLUDED_MARKERS:
+        assert f'"{marker}:' in pyproject, f"pyproject.toml 未註冊 marker：{marker}"
+
+
+def test_realmachine_marker_still_exists_in_tests():
+    """排除清單指向的 marker 若被改名，排除會靜默失效（deselected=0）。"""
+    wired = (ROOT / verify_status.GP_WIRED_TEST).read_text(encoding="utf-8")
+    assert "pytest.mark.realmachine" in wired

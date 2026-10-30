@@ -4,7 +4,7 @@
 
 - 所有正式工作流必須先通過 `read_state`、預覽與人工確認，才能寫入 ArcMap 專案。
 - 不得把 mock、文件或單元測試結果當成 ArcMap 真機成功。
-- 預設禁止任意 ArcPy 程式碼；只有明確授權的測試環境可開啟 raw execution。
+- 本專案不提供任意 ArcPy 執行入口；`ARCMAP_ALLOW_RAW_ARCPY` 僅是診斷回報欄位（`arcmap_mcp_server/diagnostics.py` 讀取後回顯），不開啟任何執行通道，不得當成可用的開關。
 - 所有輸入與輸出路徑必須限制在工作區，禁止路徑穿越與未確認覆寫。
 - agent 發現 blocker 時，工作流不得進入 `confirm_commit`。
 - 每次 agent 執行必須留下規範 hash、角色、結果與阻擋原因。
@@ -33,3 +33,26 @@
 - **R6 EXE 護欄常識**：`dist_exe_smoke` 在改 src 後變紅是**預期行為**（護欄要求 EXE 不落後源碼），重建即可，**不是回歸**；禁止用 `touch` 改 EXE 時間戳繞過。
 - **R7 瞬態故障只描述、不宣判**：GP 卡死只能記「as of HH:MM 卡死，依賴機器層恢復（ArcMap GUI / 重啟 License Manager / Repair）」，**禁止**寫「已修復 / 已解決 / 自愈」。
 - **R8 審查門**：任何狀態宣稱缺 R2 三件套或過期（R4），review 必須打回，不得在「未驗證」上蓋通過章。
+
+## 測試全集（單一命令）
+
+「全集」只有一條命令，就是**不帶路徑**的 `pytest`：
+
+```
+"C:\Program Files\Python39\python.exe" -m pytest -q
+```
+
+不帶路徑是硬要求：`pyproject.toml` 的 `testpaths` 同時含 `tests` 與
+`arcmap_mcp_server/tests`，寫成 `pytest tests/` 只收前者。2026-10-29 實測全集
+**1415** 項、`pytest tests/` **1291** 項——那 124 項巢狀測試曾長期不在狀態快照裡。
+
+三個變體（都是全集減去某些 marker，差額必須可數）：
+
+| 用途 | 命令 | 排除 |
+|---|---|---|
+| 狀態快照（安全電池） | `python verify_status.py` | `realmachine` / `gp` / `dist_smoke` |
+| commit 前 | `python scripts/precommit_gate.py` | 同上 ＋ `FLAKY_REGISTRY.txt` |
+| 真機 / EXE | `pytest -m realmachine -q`、`pytest -m dist_smoke -q` | 反向只跑被排除的 |
+
+`verify_status.py` 會把 `deselected` 實測數字印進快照；**看到 0 就是排除項沒生效**
+（marker 被改名或 pytest 崩在收集階段），該快照不可作為全綠依據。

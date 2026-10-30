@@ -99,19 +99,20 @@ def _apply_root_file_fallback(project_root: Path, filename: str, env_var: str,
     """
     if os.environ.get(env_var, "").strip():
         return "env"
+    # 解析本體在 `arcgis_automation.config.read_first_value()`（P1-10 收斂）；
+    # 這裡延後匯入，因為本模組也被 standalone 匯入（sys.path 未必含 src/）。
+    from arcgis_automation.config import read_first_value
+
     path = project_root / filename
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    status, value = read_first_value(path)
+    if status == "missing":
         _report_missing_config(path, filename, purpose or env_var)
         return "missing"
-    for raw in lines:
-        value = raw.strip()
-        if value and not value.startswith("#"):
-            os.environ[env_var] = value
-            return "file"
-    _report_missing_config(path, filename, purpose or env_var, empty=True)
-    return "empty"
+    if status == "empty" or not value:
+        _report_missing_config(path, filename, purpose or env_var, empty=True)
+        return "empty"
+    os.environ[env_var] = value
+    return "file"
 
 
 def apply_workspace_root_fallback(project_root: Path) -> str:

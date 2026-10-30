@@ -18,7 +18,7 @@
 ### 必須有（v1.1，2026-08-25 新增：從「驗證概念的原型」走向「可商業化」的四項決策）
 - [ ] **正式產品介面**：CLI/GUI 已具備參數驗證、中文錯誤訊息、進度顯示與診斷包入口；仍需完成乾淨環境、正式 EXE 與完整商用部署驗收。
 - [ ] **授權驗證**：離線機器碼綁定，每台機器啟動時驗證授權碼跟本機機器碼是否對應。授權以公司為單位採購（一組授權碼可對應多台機器的授權數量上限），每台機器各自單機單使用者，機器之間不互通、不做多人協作
-- [ ] **錯誤復原機制**：`jobs.db` 寫入前自動備份；Legacy Adapter 的 `.mxd` 寫入失敗時還原原檔（Pro Adapter 的 `os.replace()` 已經是原子寫入，不用額外處理）
+- [ ] **錯誤復原機制**：審計存儲有**兩套**，復原機制必須各自涵蓋——`jobs.db`（MCP／core，`~/.arcgis-automation/jobs.db`）寫入前自動備份；`runs.db`（橋接／網頁控制台，`gui-redesign/bridge/runs.db`）每行程首次寫入前快照、`restore_from_backup()` 驗證後還原（2026-10-29 補）。Legacy Adapter 的 `.mxd` 寫入失敗時還原原檔（Pro Adapter 的 `os.replace()` 已經是原子寫入，不用額外處理）
 - [x] **原始資料集支援**：`.shp`/`.kml` 底層與 CSV `add_xy_table` 已在授權正常的 ArcMap 10.4.1 機器驗證；CSV 中文來源可在配置 ASCII staging 時完成 `propose_change → confirm_commit`；`.xls` 已由 ArcMap worker 原生處理並完成 3 次隔離真機驗收。未配置 staging 的中文預設輸出與 ArcGIS Pro 仍未驗證，不能宣稱全面支援。
 
 ### 將來再說
@@ -51,7 +51,7 @@
 | ArcPy Adapter（Pro） | 實際呼叫 `arcpy.mp` 操作 `.aprx` |
 | Legacy ArcMap Adapter | 實際呼叫 `arcpy.mapping` 操作 `.mxd` |
 | 授權驗證模組（新） | 啟動時驗證離線授權碼是否對應本機機器碼，不通過就拒絕執行 |
-| 錯誤復原機制（新） | `jobs.db` 寫入前備份；`.mxd`/`.aprx` 寫入失敗時還原原檔 |
+| 錯誤復原機制（新） | `jobs.db`（core）與 `runs.db`（橋接）各自寫入前備份＋可還原；`.mxd`/`.aprx` 寫入失敗時還原原檔 |
 | 正式產品介面（新） | CLI/GUI 補齊參數驗證、可讀錯誤訊息、進度顯示，取代原本的冒煙測試腳本定位 |
 
 ## 5. 每個功能的完成定義
@@ -62,7 +62,7 @@
 - **ArcPy/Legacy Adapter**：`propose_change` 不修改原始檔案，`confirm_commit` 原子寫入（先寫暫存檔、成功才覆蓋）
 - **需求輸入層**：純文字輸入可產出結構完整的 requirement_spec；`plan_operations` 依 requirement_spec + read_state 產出的操作步驟清單，每一步都是可直接餵給 propose_change 的合法 change_spec（action 落在 v1 支援範圍內）；`translate_revision` 產出的 change_spec 可直接餵給 propose_change
 - **授權驗證模組**：授權碼跟本機機器碼不對應時，工具在跑任何 ArcGIS 操作之前就明確拒絕並印出原因，不會跑到一半才失敗；合法授權碼在同一台機器上重複驗證要一致通過
-- **錯誤復原機制**：`jobs.db` 損毀時能從備份還原、不會整組 job 歷史遺失；Legacy Adapter 的 `.mxd` 寫入中途失敗（如磁碟滿、程序被中斷）時原檔案維持寫入前的內容，不會留下半寫壞檔
+- **錯誤復原機制**：`jobs.db` 損毀時能從備份還原、不會整組 job 歷史遺失；**`runs.db`（網頁控制台的審計本體）同樣能從 `.bak` 還原**（2026-10-29 補，見 `RunStoreRepository.restore_from_backup`）；Legacy Adapter 的 `.mxd` 寫入中途失敗（如磁碟滿、程序被中斷）時原檔案維持寫入前的內容，不會留下半寫壞檔
 - **正式產品介面**：CLI/GUI 對缺參數、路徑不存在、授權失敗等常見錯誤都有可讀的中文錯誤訊息，不是讓底層例外的 traceback 直接曝露給使用者
 
 ## 6. 數據字段
@@ -77,6 +77,7 @@
 - LLM 圖面解析結果不確定：v1 不做自動重試或多輪追問，由使用者重新輸入
 - 授權碼跟本機機器碼不對應：拒絕執行，明確告知「這台機器未授權」，不模糊成其他錯誤訊息
 - `jobs.db` 損毀：從備份還原，備份也壞掉才視為不可回復（明確告知使用者，不靜默建立空白資料庫蓋過去）
+- `runs.db` 損毀：同一語義——`RunStoreRepository.restore_from_backup()` 先驗證備份可讀（含 `runs`／`run_events` 兩表）再覆蓋；驗不過回 `False` 且**不動現場**，不以壞備份覆寫唯一還讀得出來的資料
 - `.mxd`/`.aprx` 寫入中途失敗：還原成寫入前的內容，`confirm_commit` 回傳明確的寫入失敗訊息，不是靜默當作成功
 
 ## 8. 不做什麼 ⚠️
@@ -126,5 +127,5 @@
 - [ ] 所有 confirm_commit 動作都有對應 job/session 紀錄可查
 - [ ] `sh verify.sh` 全綠
 - [ ] 未授權機器（機器碼不對應）無法執行任何 ArcGIS 操作，錯誤訊息明確
-- [ ] `jobs.db` 或專案檔寫入失敗有可驗證的復原路徑（不是「理論上應該可以」，要真的測過壞掉後能還原）
+- [ ] `jobs.db`、`runs.db` 或專案檔寫入失敗有可驗證的復原路徑（不是「理論上應該可以」，要真的測過壞掉後能還原）
 - [x] ~~至少一種非 `.lyr` 的原始資料格式可以直接餵給 `add_layer`~~ → **技術驗證證明這台機器不可行**（`.kml` 真機測試跟 `.shp` 一樣無限期卡死），改成「已產出明確的技術驗證報告，說明為何維持 `.lyr`-only」，見上方第 8 節與 ARCH.md 已知限制

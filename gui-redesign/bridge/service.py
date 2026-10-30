@@ -39,8 +39,10 @@ DANGER_CONFIRM_TEXT = "確認執行"
 
 sys.path.insert(0, str(BRIDGE_DIR))
 from engines import (  # noqa: E402
-    environment_snapshot, probe_qgis, qgis_root_from_config, resolve_engine)
+    build_primary_orchestrator, environment_snapshot, probe_qgis,
+    qgis_root_from_config, resolve_engine)
 from jobs import default_job, stage_workspace, stringify  # noqa: E402
+from plan_params import merge_params  # noqa: E402
 from probes import MapStateProbe, layer_facts, probe_environment  # noqa: E402
 from risk import assess_risk  # noqa: E402
 from runs_view import list_runs  # noqa: E402
@@ -66,24 +68,11 @@ class Bridge:
         # P1-1：QGIS 安裝根走 P0-3 的檔案式慣例（qgis_root.txt），GUI 與 MCP
         # server 因此用同一套設定；probe 只讀事實、永不拋例外。
         qgis_root_from_config(REPO_ROOT)
-        from arcgis_automation import composition_root
-        from arcgis_automation.engine_router import AdapterNotFoundError
-
         # 雙棲（P1-1）：ArcGIS 引擎不在（未安裝或授權壞掉）時，橋接仍必須起得來
-        # ——否則只想用 QGIS 的客戶端連 GUI 都開不了。此時主編排器換成 QGIS 版
-        # （只借用它的 run store／事件流），arcmap 的請求會在 plan 階段明確報錯。
-        try:
-            self.orchestrator = composition_root.build_buffer_orchestrator(
-                run_store_path=Path(RUN_STORE_PATH))
-            self._arcmap_profile, self._arcmap_error = self.orchestrator._profile, None
-        except AdapterNotFoundError as exc:
-            from arcgis_automation.qgis_orchestration import (
-                build_qgis_buffer_orchestrator,
-            )
-            self.orchestrator = build_qgis_buffer_orchestrator(
-                run_store_path=Path(RUN_STORE_PATH))
-            self._arcmap_profile = None
-            self._arcmap_error = str(exc)
+        # ——否則只想用 QGIS 的客戶端連 GUI 都開不了。ARCGIS_BRIDGE_ENGINE=qgis
+        # 時連 ArcGIS 偵測都跳過（每次探測空轉 8–12s，理由見 engines 的說明）。
+        self.orchestrator, self._arcmap_profile, self._arcmap_error = (
+            build_primary_orchestrator(Path(RUN_STORE_PATH)))
         # 依 (引擎, tool_id) 惰性建立的編排器（共用同一 run_store 與 workspace）。
         # ArcGIS 不在時 primary 傳 None：arcmap 請求改走惰性建立、由 composition_root
         # 拋出明確的「找不到引擎」錯誤，而不是誤用 QGIS 的編排器。
@@ -145,7 +134,8 @@ class Bridge:
     # ── plan：零副作用預覽 + 風險分級（G-A1 第一段）──────────────
     def plan(self, text: str | None = None, arguments: dict | None = None,
              tool: str = "buffer", engine: str | None = None,
-             project_path: str | None = None) -> dict:
+             project_path: str | None = None,
+             params: dict | None = None) -> dict:
         """自然語言（或直接給 arguments）→ 預覽 + 風險；不建 run、不寫事件。
 
         digest 由 orchestrator.preview 寫進記憶體 pending，是 /api/execute 的
@@ -153,6 +143,9 @@ class Bridge:
         engine：None／"auto" 時依引數副檔名推斷（.qgs→qgis、.mxd→arcmap），
         推不出來才用預設 arcmap——P1-1 的雙引擎入口。project_path 只作為
         「引擎判定 + 留痕」的專案依據，會併進 arguments（GUI 用它指定 .qgs）。
+
+        **`text` 只是作業標籤，不影響任何參數**（本層不接 LLM）；要改參數走
+        `params`（白名單覆寫，未知鍵拋 ParamError），見 plan_params 的說明。
         """
         if arguments is None:
             if tool == "kml_export":
@@ -162,6 +155,7 @@ class Bridge:
             stem = "buffer_output_%s_%03d" % (
                 time.strftime("%H%M%S"), int(time.time() * 1000) % 1000)
             arguments = default_job(stem)
+        arguments = merge_params(arguments, params)
         if project_path:
             arguments = dict(arguments, project_path=project_path)
         chosen = resolve_engine(engine, arguments, self.qgis_available)
@@ -293,6 +287,11 @@ class Bridge:
             "run_count": len(runs),
             "reconciled_orphans": self.reconciled,
         }
+
+    # ── 事件流（FINDING-006：HTTP 層不得直接讀 orchestrator 的私有 RunStore）──
+    def replay_events(self, run_id: str, after: int = 0) -> list[dict]:
+        """回傳 run 在序號 after 之後的事件（未知 run 回空清單，不拋例外）。"""
+        return self.orchestrator._run_store.replay_events(run_id, after_sequence=after)
 
     # ── 查詢（轉成 GUI 可直接渲染的形狀；轉換在 runs_view）──────────
     def list_runs(self) -> list[dict]:

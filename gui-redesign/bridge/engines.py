@@ -96,8 +96,12 @@ def probe_qgis(root: str | None = None, with_version: bool = True,
 def environment_snapshot(profile, environment: dict, qgis: dict) -> dict:
     """GUI 的環境快照：把兩個引擎的事實併進 probe_environment 的結果（就地更新）。
 
-    `arcmap.available` 只看 profile 的 arcpy_available——這台機器的授權壞掉時
-    必須顯示「不可用」，不能因為 adapter 物件建得起來就宣稱可用（R2）。
+    **欄位語義（FINDING-004，前端與排障一律照這個判讀）**：
+    - `available` 是唯一的權威健康旗標——決定這一筆請求現在跑不跑得動；
+    - `backend` 只描述「這是哪一家引擎的家族／適配器」（arcmap／qgis），
+      **不代表健康狀態**。看到 `backend` 就推論「可用」是誤讀。
+    - `arcmap.available` 只看 profile 的 arcpy_available——這台機器的授權壞掉時
+      必須顯示「不可用」，不能因為 adapter 物件建得起來就宣稱可用（R2）。
     """
     if "engines" not in environment:
         arcpy_ok = bool(getattr(profile, "arcpy_available", False))
@@ -143,5 +147,38 @@ def resolve_engine(requested: str | None, arguments: dict | None,
     return engine
 
 
-__all__ = ["ENGINES", "AUTO", "infer_engine", "probe_qgis",
-           "qgis_root_from_config", "resolve_engine"]
+def dev_engine_forced() -> bool:
+    """`ARCGIS_BRIDGE_ENGINE` 明確指定 qgis 時為真（開發模式）。"""
+    return os.environ.get("ARCGIS_BRIDGE_ENGINE", "").strip().lower() == "qgis"
+
+
+def build_primary_orchestrator(run_store_path):
+    """回傳 `(orchestrator, arcmap_profile, arcmap_error)`。
+
+    雙棲（P1-1）：ArcGIS 不在時橋接仍必須起得來，否則只想用 QGIS 的客戶端連
+    GUI 都開不了——此時主編排器換成 QGIS 版，arcmap 的請求在 plan 階段明確報錯。
+
+    `ARCGIS_BRIDGE_ENGINE=qgis` 時**直接跳過 ArcGIS 偵測**：`detect_environment()`
+    會為每個候選直譯器跑一次 `arcpy` 探測，授權壞掉時該探測空轉到逾時
+    （本機實測單次 8.2s、整體啟動 12.3s），而 QGIS 模式並不需要這個事實。
+    這不是「靜默換引擎」——引擎選擇仍由 `resolve_engine()` 依事實把關，
+    qgis 沒安裝照樣在 plan 階段明確報錯。
+    """
+    from arcgis_automation.engine_router import AdapterNotFoundError
+
+    if dev_engine_forced():
+        from arcgis_automation.qgis_orchestration import build_qgis_buffer_orchestrator
+        return (build_qgis_buffer_orchestrator(run_store_path=run_store_path), None,
+                "ARCGIS_BRIDGE_ENGINE=qgis：開發模式已跳過 ArcGIS 偵測")
+    from arcgis_automation import composition_root
+
+    try:
+        orch = composition_root.build_buffer_orchestrator(run_store_path=run_store_path)
+        return orch, orch._profile, None
+    except AdapterNotFoundError as exc:
+        from arcgis_automation.qgis_orchestration import build_qgis_buffer_orchestrator
+        return (build_qgis_buffer_orchestrator(run_store_path=run_store_path), None, str(exc))
+
+
+__all__ = ["ENGINES", "AUTO", "build_primary_orchestrator", "dev_engine_forced",
+           "infer_engine", "probe_qgis", "qgis_root_from_config", "resolve_engine"]

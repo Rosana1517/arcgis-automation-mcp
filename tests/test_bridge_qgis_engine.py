@@ -253,3 +253,44 @@ def test_cancel_routes_to_the_engine_that_ran_it(bridge_factory, tmp_path):
     qgis_orch = bridge._router.get("buffer", "qgis")
     assert bridge._orchestrator_for_run(run_id) is qgis_orch
 
+
+# ── FINDING-004：environment_snapshot 的欄位語義（available 才是權威）──────
+class _Profile:
+    """profile 的最小替身：快照只看這兩個欄位。"""
+
+    def __init__(self, arcpy_available: bool, backend: str = "arcmap") -> None:
+        self.arcpy_available = arcpy_available
+        self.backend = backend
+
+
+def test_environment_snapshot_marks_unavailable_qgis():
+    """QGIS 沒裝時 `qgis.available` 必須是 False——不能因為欄位存在就當可用。"""
+    from engines import environment_snapshot
+
+    env = {"status": "ready", "arcpy_version": "10.4.1"}
+    qgis = {"available": False, "root": r"D:\no-such-qgis", "exe": None,
+            "error": "找不到 qgis_process"}
+    environment_snapshot(_Profile(True), env, qgis)
+    assert env["engines"]["qgis"]["available"] is False
+    assert env["engines"]["arcmap"]["available"] is True
+
+
+def test_environment_snapshot_backend_is_family_not_health():
+    """`backend` 只講家族：arcmap 不可用時仍是 arcmap，不得沿用主編排器的 qgis。"""
+    from engines import environment_snapshot
+
+    env = {"status": "unlicensed"}
+    environment_snapshot(_Profile(False, backend="qgis"), env, {"available": False})
+    assert env["engines"]["arcmap"]["available"] is False
+    assert env["engines"]["arcmap"]["backend"] == "arcmap"
+
+
+def test_probe_qgis_with_invalid_root_is_unavailable():
+    """不存在的安裝根：回 available=False + 原因，且**不得拋例外**（GUI 要能渲染）。"""
+    from engines import probe_qgis
+
+    info = probe_qgis(r"D:\definitely-no-qgis-here", with_version=False)
+    assert info["available"] is False
+    assert info["root"] == r"D:\definitely-no-qgis-here"
+    assert info.get("error"), "不可用時必須附原因，否則 GUI 只能顯示空白"
+

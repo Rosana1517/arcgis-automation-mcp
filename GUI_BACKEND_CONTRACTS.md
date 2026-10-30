@@ -132,6 +132,24 @@ GUI 的唯一整合面就是這些 Query/Command 與其回傳的 events；此外
 7. 繞過 preview/approval 直接觸發執行。
 8. 把 AI 建議渲染為可執行按鈕或已執行狀態。
 
+### 3.1 機械守門與現況欠帳（2026-10-29）
+
+`tests/test_gui_redlines.py` 以 AST 掃描 `gui_*.py` / `real_flow_gui*.py`，把上面八條
+變成棘輪守門：新增違規會紅、已登記的違規被修掉也會紅（逼人清基線）。第 8 條是渲染
+語意，AST 掃不到，該檔標記 `mechanized=False`，只能人工審。
+
+**紅線目前不是乾淨的**。基線登記的欠帳（每條都帶理由）：
+
+| 規則 | 位置 | 為什麼還在 |
+|---|---|---|
+| R1 | `gui_widgets.py`、`real_flow_gui_main.py` | `_StructuredLog` 未停用；tkinter 進度尚無 RunState 事件源 |
+| R4 | `gui_handlers.py`（demo）、`gui_workflow.py`、`gui_workflow_logic.py`、`gui_workflow_tabs.py` | 工作流編輯器／真跑直接讀寫 `WorkflowStore`、`jobs_store`，缺 REST 端點 |
+| R5 | `gui_handlers.py:demo_project_path`、`gui_workflow.py`、`real_flow_gui_main.py` | 直接 `detect_environment()` / `collect_diagnostics()`，未走查詢契約 |
+| R6 | `gui_workflow.py`（`run_workflow_bg`、`run_workflow_real_bg`） | 直接呼叫 `execute_workflow`，本條即上文「現況違規必須移除」的那一處 |
+
+R2（worker 內部物件）、R3（`import arcpy`）、R7（直呼 `confirm_commit`）掃描結果為零違規。
+**把這些當成「已達成」之前先看基線**——綠燈代表「沒有新增」，不代表「已經乾淨」。
+
 ## 4. Buffer 垂直切片三條硬約束（SPEC §56 + GUI_BACKEND_CONTRACTS 前版 §6）
 
 1. **禁用 `_StructuredLog`**：S07 的進度、步驟與日誌只能來自 `RunState` 的有序事件。

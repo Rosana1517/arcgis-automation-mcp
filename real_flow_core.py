@@ -8,12 +8,11 @@ CLI（real_flow_cli.py）跟 GUI（real_flow_gui.py）共用這支的 run_flow()
 """
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from arcgis_automation import composition_root, gp_health_check, jobs_store, licensing
+from arcgis_automation import composition_root, config, gp_health_check, jobs_store, licensing
 from arcgis_automation.application_service import (
     ApplicationService,
     HumanApproval,
@@ -57,15 +56,13 @@ ApprovalCallback = Callable[[Any], Optional[HumanApproval]]
 
 
 def load_dotenv(env_path: Path) -> None:
-    """極簡 .env 讀取，不新增 python-dotenv 依賴——這個專案目前零第三方套件。"""
-    if not env_path.exists():
-        return
-    for line in env_path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        os.environ.setdefault(key.strip(), value.strip())
+    """載入 `.env`（`setdefault` 語義：既有環境變數不被覆寫）。
+
+    解析本體在 `arcgis_automation.config.load_env_file()`（P1-10 收斂）——
+    這個專案有三條配置軌（`.env` / `workspace_root.txt` / OS 環境變數），
+    改動前三個入口各寫一份解析器。本函式保留原名字與簽名給既有呼叫端。
+    """
+    config.load_env_file(env_path)
 
 
 def executable_dir() -> Path:
@@ -122,7 +119,12 @@ def run_flow(
     # ── 步驟 0：授權驗證（PRD 用戶流程第 0 步）──
     # skip_license_check 只由離線示範／測試程式內部傳入；環境變數不得成為授權旁路。
     if not skip_license_check:
-        license_path = executable_dir() / licensing.DEFAULT_LICENSE_FILE_NAME
+        # 路徑由 licensing.resolve_license_path() 決定（P1-10：CLI 與橋接共用同一份
+        # 候選清單）。舊版寫死 executable_dir()/license.key，於是授權檔放在
+        # gui-redesign/bridge/ 時「橋接過得了、CLI 過不了」——同一台機器兩個答案。
+        license_path = licensing.resolve_license_path() or (
+            executable_dir() / licensing.DEFAULT_LICENSE_FILE_NAME
+        )
         try:
             key = read_license_key(license_path)
         except licensing.LicenseInvalidError as exc:

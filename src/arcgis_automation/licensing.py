@@ -60,6 +60,7 @@ import hashlib
 import hmac
 import os
 import sys
+from collections.abc import Mapping
 import winreg
 from pathlib import Path
 
@@ -207,3 +208,56 @@ def read_license_key(path: Path) -> str:
         raise LicenseInvalidError(f"授權檔案內容是空的：{path}")
 
     return key
+
+
+def executable_dir() -> Path:
+    """`license.key` / `.env` 的「可執行檔同目錄」——frozen 與開發機共用一條規則。
+
+    PyInstaller 打包後 `Path(__file__).parent` 指向執行期的 `_MEIPASS` 暫存解壓
+    目錄，不是使用者看到的 exe 旁邊；開發機直接跑 `.py` 時則是 `src/arcgis_automation`。
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def candidate_license_paths(extra_dirs=(), env: Mapping[str, str] | None = None) -> list[Path]:
+    """授權檔的候選位置（**唯一真相**，CLI 與橋接都走這裡）。
+
+    順序：`ARCGIS_LICENSE_PATH` → `extra_dirs`（呼叫端專屬，如橋接目錄）→
+    可執行檔同目錄 → repo 根 → CWD。去重但保序（CWD 常等於 repo 根）。
+
+    改動前兩邊各有一份清單：橋接認得 `ARCGIS_LICENSE_PATH` 與 repo 根，CLI 只認
+    可執行檔同目錄。於是同一台機器上「橋接過得了授權、CLI 過不了」——同一件事
+    兩個真相，排查時完全看不出來。
+    """
+    target: Mapping[str, str] = os.environ if env is None else env
+    paths: list[Path] = []
+    explicit = target.get("ARCGIS_LICENSE_PATH", "").strip()
+    if explicit:
+        paths.append(Path(explicit))
+    paths.extend(Path(d) / DEFAULT_LICENSE_FILE_NAME for d in extra_dirs)
+    paths.append(executable_dir() / DEFAULT_LICENSE_FILE_NAME)
+    paths.append(Path(__file__).resolve().parents[2] / DEFAULT_LICENSE_FILE_NAME)
+    paths.append(Path.cwd() / DEFAULT_LICENSE_FILE_NAME)
+
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for path in paths:
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            unique.append(path)
+    return unique
+
+
+def resolve_license_path(extra_dirs=(), env: Mapping[str, str] | None = None) -> Path | None:
+    """回傳第一個存在的授權檔；都找不到回 `None`（由呼叫端決定怎麼報錯）。"""
+    for path in candidate_license_paths(extra_dirs, env):
+        try:
+            if path.is_file():
+                return path
+        except OSError:
+            continue
+    return None
+

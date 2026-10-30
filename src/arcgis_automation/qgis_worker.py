@@ -165,71 +165,81 @@ class QgisWorker:
         self._killed = True
 
     # ── 事件產生 ─────────────────────────────────────────────────────────
-    def _execute_events(self, run_id: str, payload: dict, start: int) -> list[dict]:
-        events = [_event("ACCEPTED", run_id, start, {})]
+    def _execute_events(self, run_id: str, payload: dict, start: int) -> Iterator[dict]:
+        """逐筆產出事件——**必須維持 generator**（見下方 2026-10-29 的說明）。
+
+        原本這裡先建完整個 list 才 `return`，於是 `confirm_commit` 阻塞的十餘秒
+        內一筆事件都到不了 store：GUI 全程 `STEP 0/0`、`PCT 0.0%`、status 卡在
+        `accepted`，結束瞬間才全部湧出（UX 審計 2026-10-29 第 5 條）。改成
+        generator 後，ACCEPTED／STARTED／PROGRESS 會在真正開跑**之前**落地。
+        任何改動都不得把它改回「先收集再回傳」。
+        """
+        yield _event("ACCEPTED", run_id, start, {})
         tool_id = payload.get("tool_id")
         if tool_id not in _SUPPORTED_TOOLS:
-            return events + [
-                _event("ERROR", run_id, start + 1, {"normalized_error": "UNSUPPORTED_TOOL"}),
-                _event("FINISHED", run_id, start + 2, {"status": "failed"})]
+            yield _event("ERROR", run_id, start + 1,
+                         {"normalized_error": "UNSUPPORTED_TOOL"})
+            yield _event("FINISHED", run_id, start + 2, {"status": "failed"})
+            return
         arguments = payload.get("arguments") or {}
         change_spec, problem = self._change_spec(arguments)
         if problem:
-            return events + [
-                _event("ERROR", run_id, start + 1, {"normalized_error": problem}),
-                _event("FINISHED", run_id, start + 2, {"status": "failed"})]
+            yield _event("ERROR", run_id, start + 1, {"normalized_error": problem})
+            yield _event("FINISHED", run_id, start + 2, {"status": "failed"})
+            return
         output_path = change_spec["output_path"]
         if os.path.exists(output_path):
-            return events + [
-                _event("ERROR", run_id, start + 1, {"normalized_error": "OUTPUT_EXISTS"}),
-                _event("FINISHED", run_id, start + 2, {"status": "failed"})]
+            yield _event("ERROR", run_id, start + 1, {"normalized_error": "OUTPUT_EXISTS"})
+            yield _event("FINISHED", run_id, start + 2, {"status": "failed"})
+            return
         if self._await_cancel():
-            return events + [
-                _event("CANCEL_ACK", run_id, start + 1, {}),
-                _event("CLEANUP", run_id, start + 2,
-                       {"status": "nothing_to_clean", "removed": [], "retained": []}),
-                _event("FINISHED", run_id, start + 3, {"status": "cancelled"})]
-        events.append(_event("STARTED", run_id, start + 1, {}))
-        events.append(_event("PROGRESS", run_id, start + 2,
-                             {"kind": "STEP_BASED", "completed": 0, "total": 1}))
+            yield _event("CANCEL_ACK", run_id, start + 1, {})
+            yield _event("CLEANUP", run_id, start + 2,
+                         {"status": "nothing_to_clean", "removed": [], "retained": []})
+            yield _event("FINISHED", run_id, start + 3, {"status": "cancelled"})
+            return
+        # 這三筆必須在 confirm_commit 之前落地，否則使用者看到的仍然是
+        # 「送出了但什麼都沒發生」。取消檢查點已過，此刻宣告開跑是如實的。
+        yield _event("STARTED", run_id, start + 1, {})
+        yield _event("PROGRESS", run_id, start + 2,
+                     {"kind": "STEP_BASED", "completed": 0, "total": 1})
         try:
             project_path = str(arguments.get("project_path") or "")
             summary = self._adapter.confirm_commit(project_path, change_spec)
         except WorkspaceBoundaryError as error:
-            events.append(_event("ERROR", run_id, start + 3,
-                                 {"normalized_error": _boundary_error_code(error)}))
-            events.append(_event("FINISHED", run_id, start + 4, {"status": "failed"}))
-            return events
+            yield _event("ERROR", run_id, start + 3,
+                         {"normalized_error": _boundary_error_code(error)})
+            yield _event("FINISHED", run_id, start + 4, {"status": "failed"})
+            return
         except DistanceError as error:
-            events.append(_event("ERROR", run_id, start + 3,
-                                 {"normalized_error": _DISTANCE_ERROR_CODES.get(
-                                     error.reason, "VALIDATION_FAILED")}))
-            events.append(_event("FINISHED", run_id, start + 4, {"status": "failed"}))
-            return events
+            yield _event("ERROR", run_id, start + 3,
+                         {"normalized_error": _DISTANCE_ERROR_CODES.get(
+                             error.reason, "VALIDATION_FAILED")})
+            yield _event("FINISHED", run_id, start + 4, {"status": "failed"})
+            return
         except UnsupportedActionError as error:
-            events.append(_event("ERROR", run_id, start + 3,
-                                 {"normalized_error": "UNSUPPORTED_TOOL",
-                                  "raw_error": str(error)}))
-            events.append(_event("FINISHED", run_id, start + 4, {"status": "failed"}))
-            return events
+            yield _event("ERROR", run_id, start + 3,
+                         {"normalized_error": "UNSUPPORTED_TOOL",
+                          "raw_error": str(error)})
+            yield _event("FINISHED", run_id, start + 4, {"status": "failed"})
+            return
         except (QgisBackendError, ValueError, OSError) as error:
-            events.append(_event("ERROR", run_id, start + 3,
-                                 {"normalized_error": "QGIS_EXECUTION_ERROR",
-                                  "raw_error": repr(error)}))
-            events.append(_event("FINISHED", run_id, start + 4, {"status": "failed"}))
-            return events
+            yield _event("ERROR", run_id, start + 3,
+                         {"normalized_error": "QGIS_EXECUTION_ERROR",
+                          "raw_error": repr(error)})
+            yield _event("FINISHED", run_id, start + 4, {"status": "failed"})
+            return
         if self._await_cancel():
             removed = _discard_partial_output(output_path)
-            return events + [
-                _event("CANCEL_ACK", run_id, start + 3, {}),
-                _event("CLEANUP", run_id, start + 4,
-                       {"status": "cleaned", "removed": removed, "retained": []}),
-                _event("FINISHED", run_id, start + 5, {"status": "cancelled"})]
-        events.append(_event("RESULT", run_id, start + 3,
-                             {"outputs": [{"path": output_path}],
-                              "summary": (summary or {}).get("diff_summary", "")}))
-        events.append(_event("FINISHED", run_id, start + 4, {"status": "succeeded"}))
-        return events
+            yield _event("CANCEL_ACK", run_id, start + 3, {})
+            yield _event("CLEANUP", run_id, start + 4,
+                         {"status": "cleaned", "removed": removed, "retained": []})
+            yield _event("FINISHED", run_id, start + 5, {"status": "cancelled"})
+            return
+        yield _event("RESULT", run_id, start + 3,
+                     {"outputs": [{"path": output_path}],
+                      "summary": (summary or {}).get("diff_summary", "")})
+        yield _event("FINISHED", run_id, start + 4, {"status": "succeeded"})
 
     @staticmethod
     def _change_spec(arguments: dict) -> tuple[dict, str | None]:

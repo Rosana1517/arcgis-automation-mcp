@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import shutil
 import sqlite3
 import time
 from pathlib import Path
@@ -10,6 +11,8 @@ from typing import Iterator
 from uuid import uuid4
 
 from arcgis_automation.application_contracts import ApplicationEvent, utc_now
+
+_BACKUP_SUFFIX = ".bak"
 
 
 _MIGRATION_V1 = """
@@ -34,7 +37,65 @@ class RunStoreRepository:
     def __init__(self, db_path: Path | str) -> None:
         self._path = Path(db_path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._backup_done = False
         self._migrate()
+
+    # ── 備份／還原（2026-10-29：與 jobs_store 對齊，見 _backup_before_write）──
+    @property
+    def backup_path(self) -> Path:
+        """`<db>.bak`——與 jobs_store 同一套命名慣例。"""
+        return self._path.with_name(self._path.name + _BACKUP_SUFFIX)
+
+    def _backup_before_write(self) -> None:
+        """本行程第一次寫入前留一份可復原備份（每個行程一次）。
+
+        為什麼不照 jobs_store 那樣「每次寫入前都複製」：RunStore 每收一筆事件就
+        寫一次，一個 run 至少 5 筆；每次複製整份 DB（實測 250KB）會把事件流拖成
+        O(n²)，而事件流是產品的真實來源，拖慢它等於拖慢每一條 run。
+
+        改用**每個行程開工前的狀態**留一份：代價只有一次，能還原歷史；代價是
+        本行程新增的 run 不在備份內（比完全沒有復原路徑好，且與 jobs_store 的
+        「寫入前快照」語義一致——只是粒度是行程而非單筆）。
+
+        快照走 SQLite 的 backup API 而非 `copy2`：後者只複製主檔，異常終止後
+        `-wal` 裡尚未 checkpoint 的事件會漏掉。
+        """
+        if self._backup_done:
+            return
+        self._backup_done = True
+        if not self._path.exists() or self._path.stat().st_size == 0:
+            return                                   # 全新庫沒東西可備份
+        try:
+            source = sqlite3.connect(self._path, timeout=15)
+            try:
+                target = sqlite3.connect(self.backup_path)
+                try:
+                    source.backup(target)            # 一致性快照（含 WAL 內容）
+                finally:
+                    target.close()
+            finally:
+                source.close()
+        except sqlite3.Error:
+            pass                                     # 備份失敗不得阻止服務啟動
+
+    def restore_from_backup(self) -> bool:
+        """驗證備份可讀後還原；找不到備份或備份也壞回 False（絕不覆蓋現有檔）。
+
+        先驗證再覆蓋：寧可回報「無法還原」，也不要用一個同樣壞掉的檔蓋掉
+        現場證據——那會讓事故變成不可追查。
+        """
+        backup = self.backup_path
+        if not backup.exists() or not _is_readable_run_store(backup):
+            return False
+        for suffix in ("-wal", "-shm"):
+            side = self._path.with_name(self._path.name + suffix)
+            if side.exists():
+                try:
+                    side.unlink()
+                except OSError:
+                    pass
+        shutil.copy2(backup, self._path)
+        return True
 
     @contextlib.contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -59,6 +120,7 @@ class RunStoreRepository:
         `attempt to write a readonly database`。這不是資料錯誤，重試即可；
         不重試就會像 2026-10-17 復驗時那樣，整條 run 的事件被靜默丟掉。
         """
+        self._backup_before_write()
         for attempt in range(4):
             try:
                 with self._transaction() as connection:
@@ -176,6 +238,25 @@ class RunStoreRepository:
 
 
 _TERMINAL_STATUSES = ("succeeded", "failed", "cancelled", "partial")
+
+
+def _is_readable_run_store(path: Path) -> bool:
+    """備份檔是不是一個「讀得出來、而且有 RunStore 兩張核心表」的 SQLite。
+
+    只看檔案存在與大小不夠：中斷的複製會留下大小正常但 header 壞掉的檔。
+    """
+    try:
+        connection = sqlite3.connect("file:%s?mode=ro" % path.as_posix(), uri=True)
+    except sqlite3.Error:
+        return False
+    try:
+        names = {row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+    except sqlite3.Error:
+        return False
+    finally:
+        connection.close()
+    return {"runs", "run_events"} <= names
 
 
 def _status_from_event(event_type: str, payload: dict | None = None) -> str | None:

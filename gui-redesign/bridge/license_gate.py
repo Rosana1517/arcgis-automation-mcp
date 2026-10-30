@@ -10,8 +10,10 @@
 
 設計決策：
 - **預設強制（fail closed）**：`ARCGIS_LICENSE_REQUIRED` 未設定即視為必須驗證。
-  本專案沒有任何 .env 載入器（.env 只是給人看的文件），所以開關不能只寫在 .env
-  裡；預設值必須是安全的那一個，否則打包出去的 EXE 一樣沒有授權。
+  橋接啟動時會載入專案根的 `.env`（P1-10，`arcgis_automation.config`），但授權
+  相關的鍵列在 `config.SECURITY_KEYS` 裡、**不得由 `.env` 設定**——`.env` 是隨
+  產品一起發的檔案，若它能寫 `ARCGIS_LICENSE_REQUIRED=0`，這條閘門就等於可以從
+  產品內部關掉。開關只能來自真正的 OS 環境變數。
 - 明確設定 `ARCGIS_LICENSE_REQUIRED=0` 才跳過（本機開發／CI 用），並在啟動輸出
   印出顯眼警告，避免「忘了開」被誤讀成「有授權」。
 - 授權檔搜尋順序：`ARCGIS_LICENSE_PATH` → 本模組同目錄 → repo 根 → CWD。
@@ -57,23 +59,15 @@ def license_required(env: dict | None = None) -> bool:
 
 
 def candidate_paths() -> list[Path]:
-    """授權檔的候選位置（依優先順序，已去重——CWD 常等同 repo 根）。"""
-    explicit = os.environ.get(ENV_LICENSE_PATH, "").strip()
-    paths: list[Path] = []
-    if explicit:
-        paths.append(Path(explicit))
-    paths.append(BRIDGE_DIR / DEFAULT_LICENSE_FILE)
-    paths.append(REPO_ROOT / DEFAULT_LICENSE_FILE)
-    paths.append(Path.cwd() / DEFAULT_LICENSE_FILE)
+    """授權檔的候選位置（依優先順序）。
 
-    unique: list[Path] = []
-    seen: set[str] = set()
-    for path in paths:
-        key = str(path)
-        if key not in seen:
-            seen.add(key)
-            unique.append(path)
-    return unique
+    清單本身住在 `arcgis_automation.licensing.candidate_license_paths()`——
+    P1-10 之前這裡與 `real_flow_core` 各有一份，導致「橋接過得了授權、CLI 過不了」。
+    橋接只額外貢獻自己的目錄（`extra_dirs`），其餘順序由共用解析器決定。
+    """
+    from arcgis_automation import licensing
+
+    return licensing.candidate_license_paths(extra_dirs=[BRIDGE_DIR])
 
 
 def _find_license_file(paths: list[Path]) -> Path | None:

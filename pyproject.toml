@@ -2,6 +2,17 @@
 name = "arcgis-automation"
 version = "0.1.0"
 requires-python = ">=3.9"
+# 核心零第三方依賴：ArcPy 由 ArcGIS 安裝提供（Py2.7／Py3.x 各自帶），不經 pip，
+# 也不該進 install_requires（裝了會蓋掉 Esri 的 site-packages）。
+dependencies = []
+
+[project.optional-dependencies]
+# 只有真的 import 這幾個套件的功能才需要對應 extra。對應關係由
+# tests/test_optional_extras.py 機械比對原始碼 import 與本表，漏寫會紅。
+excel = ["openpyxl"]      # .xlsx 匯出：屬性表、XY 表（adapters/、xy_table_prep）
+mcp = ["mcp"]             # arcmap_mcp_server 的 stdio MCP server（fastmcp）
+console = ["pywebview"]   # 原生控制台視窗（run_console_gui.py；缺了會降級開瀏覽器）
+dev = ["pytest", "ruff", "mypy"]
 
 [tool.pytest.ini_options]
 # arcmap_mcp_server 是巢狀套件（自己有 pyproject.toml），但它的測試一定要跟著

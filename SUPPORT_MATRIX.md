@@ -24,11 +24,58 @@
 
 本機可使用 `deployment_snapshot.py` 建立版本快照並還原到隔離目錄；工具預設拒絕覆寫，正式客戶環境仍須由部署人員依備份政策執行並完成驗收。跨機器升級、客戶環境 rollback 尚未驗證。
 
+### ⚠️ 先讀這段：rollback 會讓審計軌跡倒退，不只是程式碼倒退
+
+審計紀錄有**兩套、在兩個地方**，而且**都不在版本快照裡**：
+
+**A. 家目錄（MCP／core 路徑）** — `%USERPROFILE%\.arcgis-automation\`
+
+| 檔案 | 內容 | 現況 |
+|---|---|---|
+| `jobs.db` | job／revision／pending_change 紀錄 | 寫入前自動快照（`jobs_store._backup_before_write`），另有 `restore_from_backup()` |
+| `jobs.db.bak` | 上一份自動備份 | 隨 `jobs.db` 產生 |
+| `workflows\` | 工作流定義 | 目前為空；若日後 GUI 存這裡，需納入備份 |
+
+`jobs.db` 的位置可用環境變數 `ARCGIS_JOBS_DB` 改掉——**改過就要備份實際位置**。
+
+**B. 安裝目錄內（橋接／網頁控制台）** — `<安裝目錄>\gui-redesign\bridge\`
+
+| 檔案 | 內容 | 被 `.gitignore` 排除 |
+|---|---|---|
+| `runs.db` | **橋接審計本體**（`/api/runs` 的執行歷史） | `.gitignore:5`（`*.db`） |
+| `bridge_audit.log` | plan／execute 稽核日誌（digest、核准者、風險等級） | `.gitignore:90` |
+| `workspace\` | 執行產物（輸出 shp／png、範本 `templates.json`） | `.gitignore:88` |
+| `run_specs.json` | 每次執行的規格側表 | `.gitignore:93` |
+| `labels.json` | 每次執行的標籤側表 | `.gitignore:97` |
+
+**因此：**
+- `git pull`／版控式升級**不會**刪掉它們（安全）；
+- `deployment_snapshot.py restore`、整目錄覆蓋式重裝、任何「清乾淨再裝」的流程**會**帶走它們，而且**快照裡沒有，救不回來**；
+- **升級前手動備份 A＋B；rollback 後手動放回。**
+
+> `bridge\` 目錄另有一個 `runs2.db`（2026-10-17 的殘留檔，全專案 0 處引用）。
+> 備份它無害，但**不要把它當成要還原的對象**。
+
+### 步驟
+
 1. 關閉 GUI、CLI、MCP client 與 ArcMap worker。
-2. 產生診斷包，並備份 `.mxd`、`.env`、`jobs.db` 與目前版本目錄。
-3. 安裝新版本到新的目錄，不覆寫舊版本。
-4. 執行 `doctor`、MCP `ping`、`health_check`，再用測試副本跑第一條工作流。
-5. 失敗時關閉新版本，恢復舊版本目錄與備份；不得直接刪除客戶原始資料。
+2. 產生診斷包。
+3. **手動備份 A（家目錄）＋ B（橋接目錄）**，另加 `.mxd`、`.env`、`workspace_root.txt`、`qgis_root.txt` 與目前版本目錄。
+4. 安裝新版本到新的目錄，不覆寫舊版本。
+5. 執行 `doctor`、MCP `ping`、`health_check`，再用測試副本跑第一條工作流。
+6. 失敗時關閉新版本，恢復舊版本目錄與備份（含 A＋B）；不得直接刪除客戶原始資料。
+7. **rollback 後驗證兩處審計都還在**：`GET /api/runs` 應看得到 rollback 前的執行歷史（＝ `runs.db` 放回了）；MCP／core 的 job 歷史應可查（＝ `jobs.db` 放回了）。**只看一處不算通過。**
+
+### 橋接審計本體（`runs.db`）的復原
+
+橋接在**每個行程第一次寫入前**會把 `runs.db` 快照成 `runs.db.bak`（走 SQLite backup API，含 WAL 內容）。主檔損毀時：
+
+```python
+from arcgis_automation.run_store import RunStoreRepository
+RunStoreRepository(r"gui-redesign\bridge\runs.db").restore_from_backup()   # True=已還原
+```
+
+還原前會先驗證備份「讀得出來且含 `runs`／`run_events` 兩張表」；驗不過就回 `False` 且**不覆蓋現場**。注意粒度：備份是**本行程開工前**的狀態，本行程新增的 run 不在裡面。
 
 ## 支援窗口要求
 

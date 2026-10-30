@@ -38,36 +38,49 @@ PYTEST_BIN = pathlib.Path(
 GP_PROBE = pathlib.Path(r"C:\Python27\ArcGIS10.4\python.exe")
 GP_PROBE_SCRIPT = ROOT / "scratchpad" / "gp_probe_now.py"
 FLAKY_REGISTRY = ROOT / "tests" / "FLAKY_REGISTRY.txt"
+# 排除方式從 `--ignore=<file>` 改成 `-m "not <marker>"`（P1-9）：`--ignore` 讓整個
+# 檔案從收集階段消失、摘要行不留痕跡，於是「全集」與「安全電池」的差額無人看得見。
+# 用 marker 後 pytest 會報 `N deselected`，快照能把數字連同理由一起印出來。
+# 清單刻意與 `scripts/precommit_gate.py` 的 EXCLUDED_MARKERS 一致——兩套排除清單
+# 就是「同一件事兩個真相」的老問題。
+EXCLUDED_MARKERS = ("realmachine", "gp", "dist_smoke")
 GP_WIRED_TEST = "tests/test_realmachine_scripts_wired.py"
+# 「測試全集」＝不帶路徑的 `pytest`。不帶路徑很重要：pyproject.toml 的 `testpaths`
+# 同時含 `tests` 與 `arcmap_mcp_server/tests`，而 `pytest tests/` 只收前者——
+# 2026-10-29 實測全集 1415 項、`pytest tests/` 1291 項，124 項巢狀測試長期不在快照裡。
+FULL_TEST_SET_CMD = "pytest"
 OUT_DIR = ROOT / ".tmp"
 
 # re.M 不可省：pytest 的 "FAILED ..." 行在輸出字串中段，少了 MULTILINE 時 "^"
 # 只錨定整段字串開頭，finditer 永遠抓不到 → failed_ids=[] → 分類結果變成
 # 「確定性失敗：0」，把任何真實回歸洗成全綠（獨立審查 B-1，2026-10-27）。
 _FAILED_RE = re.compile(r"^FAILED\s+(\S+)", re.M)
+# pytest 只在有排除時才印 `N deselected`；沒印就是 0。
+_DESELECTED_RE = re.compile(r"(\d+)\s+deselected")
+
+
+def _parse_deselected(out: str) -> int:
+    """讀 `N deselected`。排除項必須**可數**：marker 打錯字時 pytest 不報錯，
+    只會 deselected=0 然後照跑真機腳本（卡死 900s）。快照看到 0 就要標紅。"""
+    m = _DESELECTED_RE.search(out)
+    return int(m.group(1)) if m else 0
 
 
 def _parse_counts(out: str):
     """Parse pytest summary robustly.
 
-    pytest omits zero-count categories from its final line (e.g. a fully
-    green run prints '1043 passed, 3 skipped', with no 'failed' token), so we
-    match each metric independently instead of one combined regex.
+    pytest omits zero-count categories from its final line (a fully green run
+    prints '1043 passed, 3 skipped', with no 'failed' token), so each metric is
+    matched independently instead of one combined regex.
     """
-    present = ("passed" in out) or ("failed" in out)
-    if not present:
+    if "passed" not in out and "failed" not in out:
         return -1, -1, -1  # pytest likely crashed before producing a summary
-    failed = passed = skipped = 0
-    m = re.search(r"(\d+)\s+failed", out)
-    if m:
-        failed = int(m.group(1))
-    m = re.search(r"(\d+)\s+passed", out)
-    if m:
-        passed = int(m.group(1))
-    m = re.search(r"(\d+)\s+skipped", out)
-    if m:
-        skipped = int(m.group(1))
-    return failed, passed, skipped
+
+    def _n(word: str) -> int:
+        m = re.search(r"(\d+)\s+" + word, out)
+        return int(m.group(1)) if m else 0
+
+    return _n("failed"), _n("passed"), _n("skipped")
 
 
 def _run_pytest(args: list[str]) -> dict:
@@ -83,7 +96,8 @@ def _run_pytest(args: list[str]) -> dict:
     failed, passed, skipped = _parse_counts(out)
     failed_ids = [mm.group(1) for mm in _FAILED_RE.finditer(out)]
     return {"cmd": " ".join(cmd), "failed": failed, "passed": passed,
-            "skipped": skipped, "failed_ids": failed_ids, "raw": out[-1500:]}
+            "skipped": skipped, "deselected": _parse_deselected(out),
+            "failed_ids": failed_ids, "raw": out[-1500:]}
 
 
 def _load_flaky() -> list[str]:
@@ -146,12 +160,20 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--probe-gp", action="store_true",
                     help="also attempt the GP probe (may time out if stuck)")
+    ap.add_argument("--full", action="store_true",
+                    help="run the FULL test set (no marker exclusion; will drive "
+                         "the real-machine GP scripts and may hang)")
     args = ap.parse_args()
 
     ts = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     flaky = _load_flaky()
 
-    full = _run_pytest(["tests/", f"--ignore={GP_WIRED_TEST}"])
+    if args.full:
+        full = _run_pytest([])
+        excluded = False
+    else:
+        full = _run_pytest(["-m", " and ".join("not " + m for m in EXCLUDED_MARKERS)])
+        excluded = True
     exe = _run_pytest(["tests/test_dist_exe_smoke.py"])
     gp = _probe_gp() if args.probe_gp else {"status": "NOT_PROBED",
         "reason": "omit --probe-gp to avoid hanging on a possibly-stuck GP engine"}
@@ -180,11 +202,35 @@ def main() -> int:
     lines.append("  - 规则：此项只报 `RESPONSIVE as of <ts>` 或 `STUCK/TIMED OUT`，"
                  "**永不**使用「已修复 / 已解决 / 自愈」等词。")
     lines.append("")
-    lines.append("## 代码正确性状态（pytest，已排除会驱动卡死 GP 的 wired 测试）")
+    lines.append("## 测试全集与本次排除项")
     lines.append("")
-    lines.append(f"- 全量（除 `{GP_WIRED_TEST}`）："
+    lines.append(f"- **测试全集（一条命令）**：`{FULL_TEST_SET_CMD}`"
+                 "（`verify_status.py --full` 跑的就是这条；"
+                 "**不帶路徑**，才會吃到 `testpaths` 的兩個根目錄）")
+    if excluded:
+        markers = ", ".join(f"`{m}`" for m in EXCLUDED_MARKERS)
+        lines.append(f"- **本次运行**：安全电池 = 全集 − {markers}")
+        lines.append(f"  - `realmachine`：`{GP_WIRED_TEST}` 等以 subprocess 跑真机验收脚本，"
+                     "会驱动可能卡死的 GP 引擎（整轮 900s 超时）")
+        lines.append("  - `gp`：需要可用的 ArcGIS GP 引擎")
+        lines.append("  - `dist_smoke`：EXE 新舊度護欄，改源碼後必然轉紅（AGENTS.md R6），"
+                     "由下方獨立一節報告")
+        lines.append(f"  - **实际 deselected：{full.get('deselected', 0)}**"
+                     "（pytest 摘要行报的数字，不是本工具推算的）")
+        if not full.get("deselected"):
+            lines.append("  - 🔴 **排除项没有生效**：deselected=0 表示 marker 没匹配到任何"
+                         "测试。要么标记被改掉了，要么 pytest 崩在收集阶段——"
+                         "此快照的「全集」其实是残缺的，不可作为全绿依据。")
+        lines.append("  - 要跑被排除的那些："
+                     + " / ".join(f"`pytest -m {m} -q`" for m in EXCLUDED_MARKERS))
+    else:
+        lines.append("- **本次运行**：全集（`--full`，无任何排除；会驱动真机 GP，可能卡住）")
+    lines.append("")
+    lines.append("## 代码正确性状态（pytest）")
+    lines.append("")
+    lines.append(f"- 全量（{'安全电池' if excluded else '全集'}）："
                  f"**{full['failed']} failed / {full['passed']} passed / "
-                 f"{full['skipped']} skipped**")
+                 f"{full['skipped']} skipped / {full.get('deselected', 0)} deselected**")
     lines.append(f"  - 取证命令：`{full['cmd']}`")
     if parse_failed:
         lines.append(f"  - 🔴 **宣判不可信（解析失敗）**：pytest 報 `{full['failed']} failed`，"
@@ -233,6 +279,11 @@ def main() -> int:
     json_path.write_text(json.dumps({
         "generated_at": ts, "gp": gp, "pytest_full": full,
         "pytest_exe": exe, "flaky_tokens": flaky,
+        # P1-9：排除項要可追溯，不能只留在 markdown 給人看。
+        "full_test_set_cmd": FULL_TEST_SET_CMD,
+        "excluded_markers": list(EXCLUDED_MARKERS) if excluded else [],
+        "deselected": full.get("deselected", 0),
+        "exclusion_effective": bool(full.get("deselected")) if excluded else True,
         "deterministic_failures": full_cls["deterministic"],
         "flaky_failures": full_cls["flaky"],
         # B-1：failed>0 但 failed_ids 為空 = 解析壞了，不是 0 失敗。
