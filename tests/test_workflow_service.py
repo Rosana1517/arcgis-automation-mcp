@@ -1,0 +1,151 @@
+# -*- coding: utf-8 -*-
+"""方案 B 服務層測試：`arcgis_automation.workflow.service` 的編排接線。
+
+FINDING-001（GUI 兼任 Orchestrator）的整治採方案 B（2026-10-30 主理人
+拍板）：「組環境→開 store→組 adapter→跑 DAG」的編排職責收進服務層，
+GUI 只呼叫 `run_workflow()`。本檔釘住三件事：
+
+1. **真跑路徑的接線**——偵測環境→開 store→組 mcp→建 job，`execute_workflow`
+   收到 `for_job(job_id)` 的 mcp、audit callback 要回寫到同一個 job；
+2. **示範路徑的隔離**——不碰 jobs_store、不偵測環境，依賴全 mock；
+3. **WorkflowStore 門面與 `demo_project_extension()` 的委派語意**。
+
+GUI 側的隔離（不得 import executor／store／jobs_store）由
+`tests/test_gui_redlines.py` 的掃描器把關，不在這裡重複。
+"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest import mock
+
+from arcgis_automation.workflow import service
+from arcgis_automation.workflow.models import Workflow
+
+
+def _wf() -> Workflow:
+    return Workflow(id="wf-1", name="測試工作流")
+
+
+# ── 真跑路徑：編排接線 ───────────────────────────────────────────────────────
+
+def test_real_path_wires_job_store_and_audit(monkeypatch):
+    """真跑：create_job(project, adapter, {}) → mcp.for_job(job_id) →
+    execute_workflow 收到綁定 job 的 mcp；audit 事件回寫同一個 job。"""
+    env = SimpleNamespace(adapter_used="legacy_arcmap")
+    store = mock.Mock()
+    store.create_job.return_value = "job-42"
+    mcp = mock.Mock()
+    mcp.for_job.return_value = "mcp-for-job-42"
+    captured: dict = {}
+
+    def fake_execute(workflow, mcp_tools, project_path, *, progress_callback=None,
+                     audit_callback=None, **kwargs):
+        captured.update(mcp=mcp_tools, audit=audit_callback,
+                        path=project_path, progress=progress_callback)
+        return "RESULT"
+
+    monkeypatch.setattr(service.composition_root.engine_router, "detect_environment",
+                        lambda: env)
+    monkeypatch.setattr(service.jobs_store, "open_or_restore", lambda **kw: store)
+    monkeypatch.setattr(service.composition_root, "build_mcp_tools", lambda **kw: mcp)
+    monkeypatch.setattr(service, "execute_workflow", fake_execute)
+
+    sentinel = object()
+    result = service.run_workflow(_wf(), "P:/demo.mxd", real=True,
+                                  progress_callback=sentinel)
+
+    assert result == "RESULT"
+    store.create_job.assert_called_once_with("P:/demo.mxd", "legacy_arcmap", {})
+    mcp.for_job.assert_called_once_with("job-42")
+    assert captured["mcp"] == "mcp-for-job-42"
+    assert captured["path"] == "P:/demo.mxd"
+    assert captured["progress"] is sentinel
+    captured["audit"]({"step": 1})  # audit 事件要回寫到對應的 job
+    store.record_agent_audit.assert_called_once_with("job-42", {"step": 1})
+
+
+# ── 示範路徑：隔離（不碰 store、不偵測環境）────────────────────────────────
+
+def test_demo_path_isolates_store_and_environment(monkeypatch):
+    """示範：零 ArcGIS／零 LLM／零 store——碰到 jobs_store 或
+    detect_environment 立刻炸，證明隔離是結構性的，不是剛好沒踩到。"""
+
+    def _bomb(*args, **kwargs):
+        raise AssertionError("示範路徑不得碰 jobs_store / detect_environment")
+
+    monkeypatch.setattr(service.jobs_store, "open_or_restore", _bomb)
+    monkeypatch.setattr(service.composition_root.engine_router,
+                        "detect_environment", _bomb)
+    captured: dict = {}
+
+    def fake_execute(workflow, mcp_tools, project_path, *, progress_callback=None,
+                     **kwargs):
+        captured.update(mcp=mcp_tools, path=project_path)
+        return "DEMO"
+
+    monkeypatch.setattr(service, "execute_workflow", fake_execute)
+    result = service.run_workflow(_wf(), "P:/demo.mxd", real=False)
+
+    assert result == "DEMO"
+    mcp = captured["mcp"]
+    assert mcp._is_mock is True
+    assert mcp.read_state.return_value == {"layers": [], "supported_actions": []}
+    assert mcp.propose_change.return_value["change_token"] == "test-token"
+    assert mcp.confirm_commit.return_value == {"success": True, "revision_id": 1}
+    assert mcp.llm_client.chat_json.return_value == {"issues": [], "findings": []}
+
+
+# ── WorkflowStore 門面 ──────────────────────────────────────────────────────
+
+def test_store_facade_delegates(monkeypatch):
+    """門面函式逐一委派到 WorkflowStore 對應方法，不改語意。"""
+    calls: list = []
+
+    class _FakeStore:
+        def save(self, wf):
+            calls.append(("save", wf))
+            return wf
+
+        def load(self, wf_id):
+            calls.append(("load", wf_id))
+            return None
+
+        def delete(self, wf_id):
+            calls.append(("delete", wf_id))
+            return True
+
+        def list_all(self):
+            calls.append(("list_all",))
+            return []
+
+    monkeypatch.setattr(service, "WorkflowStore", _FakeStore)
+    wf = _wf()
+    assert service.save_user_workflow(wf) is wf
+    assert service.load_user_workflow("x") is None
+    assert service.delete_user_workflow("x") is True
+    assert service.list_user_workflows() == []
+    assert calls == [("save", wf), ("load", "x"), ("delete", "x"), ("list_all",)]
+
+
+# ── demo_project_extension ──────────────────────────────────────────────────
+
+def test_demo_project_extension_follows_engine(monkeypatch):
+    """副檔名跟本機引擎一致：legacy→.mxd、Pro→.aprx。"""
+    router = service.composition_root.engine_router
+    monkeypatch.setattr(router, "detect_environment",
+                        lambda: SimpleNamespace(adapter_used="arcpy_legacy_bridge"))
+    assert service.demo_project_extension() == ".mxd"
+    monkeypatch.setattr(router, "detect_environment",
+                        lambda: SimpleNamespace(adapter_used="ArcGISPro"))
+    assert service.demo_project_extension() == ".aprx"
+
+
+def test_demo_project_extension_falls_back_to_mxd(monkeypatch):
+    """偵測失敗（如授權層 NotInitialized）退回 .mxd，不擋示範按鈕。"""
+
+    def _boom():
+        raise RuntimeError("NotInitialized")
+
+    monkeypatch.setattr(service.composition_root.engine_router,
+                        "detect_environment", _boom)
+    assert service.demo_project_extension() == ".mxd"

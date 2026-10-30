@@ -82,6 +82,10 @@ _FORBIDDEN_CALLS = {"confirm_commit": "R7", "propose_change": "R7"}
 
 # 已登記的現況違規（棘輪基線）。修掉一條就必須同步刪一行。
 # 鍵 -> 為什麼還在（不寫理由的基線會變成永久藉口，`test_baseline_is_documented` 會擋）。
+#
+# 2026-10-30（方案 B，FINDING-001 落地）：gui_workflow.py 的編排職責已收進
+# arcgis_automation/workflow/service.py，連帶關閉 R6×2、R4×3（gui_workflow／
+# logic／tabs 的 store 直連）、R5×2（gui_workflow／demo_project_path）。
 _BASELINE = {
     # ── R1：`_StructuredLog` 尚未停用 ──────────────────────────────────────
     ("R1", "gui_widgets.py", "_StructuredLog"):
@@ -93,26 +97,11 @@ _BASELINE = {
     # ── R4：GUI 直接開 store ──────────────────────────────────────────────
     ("R4", "gui_handlers.py", "run_demo_background"):
         "離線示範刻意 mock 掉 jobs_store.open_or_restore，不碰真庫（掃描器分不出 mock 與真呼叫）",
-    ("R4", "gui_workflow.py", "run_workflow_real_bg"):
-        "工作流真跑自建 job（store.create_job），未走 REST；待三閘門統一",
-    ("R4", "gui_workflow_logic.py", "<module>"):
-        "工作流編輯器直接讀寫 WorkflowStore，尚無對應 REST 端點",
-    ("R4", "gui_workflow_tabs.py", "<module>"):
-        "同上：分頁載入／刪除工作流直接碰 store",
     # ── R5：GUI 自行 probe ────────────────────────────────────────────────
-    ("R5", "gui_handlers.py", "demo_project_path"):
-        "為挑 .mxd/.aprx 副檔名直接偵測環境，未走 EnvironmentStatus 查詢",
-    ("R5", "gui_workflow.py", "run_workflow_real_bg"):
-        "自組 mcp_tools 前先偵測環境（detect_environment 同時被當成參數傳入）",
     ("R5", "real_flow_gui_main.py", "<module>"):
         "import collect_diagnostics，與下面同一件事",
     ("R5", "real_flow_gui_main.py", "_create_diagnostics"):
         "診斷按鈕直接跑探針，未走 /api/diagnostics",
-    # ── R6：GUI 兼任 Orchestrator ─────────────────────────────────────────
-    ("R6", "gui_workflow.py", "run_workflow_bg"):
-        "示範路徑直接呼叫 execute_workflow",
-    ("R6", "gui_workflow.py", "run_workflow_real_bg"):
-        "真跑路徑直接呼叫 execute_workflow",
 }
 
 

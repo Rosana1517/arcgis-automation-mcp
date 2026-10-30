@@ -128,11 +128,11 @@ GUI 的唯一整合面就是這些 Query/Command 與其回傳的 events；此外
 3. GUI `import arcpy` 或持有任何 ArcPy object。
 4. 直接讀 SQLite tables / Run Store 檔案 / `jobs_store` / `WorkflowStore`。
 5. GUI 自行呼叫 `detect_environment()` 或任何 probe（只能查 `EnvironmentStatus`）。
-6. GUI 兼任 Orchestrator（`gui_workflow.py:124-134`、`workflow_server.py:138-162` 的現況違規必須移除）。
+6. GUI 兼任 Orchestrator（「組環境→開 store→組 adapter→跑 DAG」的編排必須住在 `arcgis_automation.workflow.service`，GUI 只呼叫服務層入口；2026-10-30 方案 B 落地，見 §3.2）。
 7. 繞過 preview/approval 直接觸發執行。
 8. 把 AI 建議渲染為可執行按鈕或已執行狀態。
 
-### 3.1 機械守門與現況欠帳（2026-10-29）
+### 3.1 機械守門與現況欠帳（2026-10-30 方案 B 後更新）
 
 `tests/test_gui_redlines.py` 以 AST 掃描 `gui_*.py` / `real_flow_gui*.py`，把上面八條
 變成棘輪守門：新增違規會紅、已登記的違規被修掉也會紅（逼人清基線）。第 8 條是渲染
@@ -143,58 +143,59 @@ GUI 的唯一整合面就是這些 Query/Command 與其回傳的 events；此外
 | 規則 | 位置 | 為什麼還在 |
 |---|---|---|
 | R1 | `gui_widgets.py`、`real_flow_gui_main.py` | `_StructuredLog` 未停用；tkinter 進度尚無 RunState 事件源 |
-| R4 | `gui_handlers.py`（demo）、`gui_workflow.py`、`gui_workflow_logic.py`、`gui_workflow_tabs.py` | 工作流編輯器／真跑直接讀寫 `WorkflowStore`、`jobs_store`，缺 REST 端點 |
-| R5 | `gui_handlers.py:demo_project_path`、`gui_workflow.py`、`real_flow_gui_main.py` | 直接 `detect_environment()` / `collect_diagnostics()`，未走查詢契約 |
-| R6 | `gui_workflow.py`（`run_workflow_bg`、`run_workflow_real_bg`） | 直接呼叫 `execute_workflow`，本條即上文「現況違規必須移除」的那一處 |
+| R4 | `gui_handlers.py`（demo） | 離線示範刻意 mock 掉 `jobs_store.open_or_restore`（掃描器分不出 mock 與真呼叫） |
+| R5 | `real_flow_gui_main.py` | 診斷按鈕直接跑 `collect_diagnostics()`，未走查詢契約 |
 
-R2（worker 內部物件）、R3（`import arcpy`）、R7（直呼 `confirm_commit`）掃描結果為零違規。
+R2（worker 內部物件）、R3（`import arcpy`）、R6（兼任 Orchestrator）、
+R7（直呼 `confirm_commit`）掃描結果為零違規——**R6 已於 2026-10-30 方案 B
+落地關閉**（編排收進 `arcgis_automation.workflow.service`，見 §3.2）。
 **把這些當成「已達成」之前先看基線**——綠燈代表「沒有新增」，不代表「已經乾淨」。
 
-### 3.2 R6 整治方案（FINDING-001，待主理人拍板）
+### 3.2 R6 整治記錄（FINDING-001：方案 B 已於 2026-10-30 落地）
 
-§3-6 明文要求移除「GUI 兼任 Orchestrator」的現況違規。2026-10-30 審查後的
-事實基礎（都已取證）：
+**決策**：主理人拍板**方案 B（行程內服務層）**——把「組環境→開 store→組
+adapter→跑 DAG」的編排職責搬進 `arcgis_automation` 的 service 模組，部署
+模型不變（tkinter GUI 仍可單獨啟動、不依賴橋接行程）。契約文字同步調整：
+R4／R5 型違規的整改不再限縮於「REST 端點」，**行程內服務層邊界（本模組）
+亦是合法邊界**，條件是紅線掃描器的禁用清單機械守住（GUI 仍不得 import
+executor／store／jobs_store）。三方案的完整取捨分析見審查報告
+`deliverables/gstack/CODE-REVIEW-2026-10-30-R4.md`。
 
-- tkinter GUI **完全沒有 HTTP 客戶端**（`gui_*.py`／`real_flow_gui*.py` 內
-  零處 `urllib`／`requests`／`8765`）——它是獨立行程、行程內直做一切。
-- 橋接端**完全沒有工作流能力**（`bridge/service.py` 內零處 `workflow`；
-  它只做單工具的 `plan`／`execute`）。既有端點：`/api/environment`、
-  `/api/runs`、`/api/mapstate`、`/api/templates`、`/api/diagnostics`、
-  `/api/preview`、`/api/plan`、`/api/execute`、`/api/dispatch`、`/api/cancel`、
-  `/api/reveal`。
-- tkinter **不是淘汰路徑**：`快速開始.md` 仍列它為「ArcMap 已授權用戶」的正式入口，
-  且必須能**單獨啟動**（不依賴橋接行程）。
+**拍板前的事實基礎**（2026-10-30 審查取證）：tkinter GUI 完全沒有 HTTP
+客戶端；橋接端完全沒有工作流能力；tkinter 不是淘汰路徑（`快速開始.md`
+仍列它為 ArcMap 授權用戶的正式入口）。方案 A 會改部署模型、方案 C 會
+移除功能，代價皆高於方案 B。
 
-因此 R6 的整治需要**新增服務端能力 + 新增 GUI 客戶端 + 改寫呼叫點**三件事，
-而三者怎麼做有三個互斥方案，每個都有產品層後果：
+**落了什麼**：
 
-| 方案 | 做法 | 優點 | 代價／風險 |
-|---|---|---|---|
-| **A 全面 REST 化** | 橋接新增工作流 CRUD ＋ 執行端點；GUI 改成橋接 client | 完全滿足 R4/R5/R6 原文；兩個入口共用同一條執行管線與審計軌跡 | **改變部署模型**：tkinter 需要橋接在跑（多一個行程、一種失敗模式）；要寫 HTTP client 與事件輪詢消費；使用者行為改變 |
-| **B 行程內服務層** | 把「組環境→開 store→組 adapter→跑 DAG」搬進 `arcgis_automation` 的 service 模組，GUI 只呼叫 service 的單一入口，store 開關也收進 service | 不改部署模型（GUI 仍可單獨啟動）；R6 在結構上成立 | **與契約字面不符**（§3-4 寫的是 REST，方案 B 是行程內呼叫）→ 需主理人決定改契約還是維持；R4 必須與 R6 同一批搬遷才會乾淨 |
-| **C 下架 tkinter 工作流** | 保留 tkinter 的 ArcMap 單工具流程，移除工作流執行功能 | 直接移除 R6 違規源頭；不需新增任何端點 | **功能移除**：ArcMap 授權用戶失去工作流執行能力，需確認產品是否接受 |
+- 新增 `src/arcgis_automation/workflow/service.py`：`run_workflow()` 單一
+  入口（真跑＝偵測環境→開 jobs store→組 mcp_tools→建 job→跑 DAG，audit
+  回寫 store；示範＝依賴全 mock、零 token 消耗），加 WorkflowStore 門面
+  （`list_user_workflows`／`save_user_workflow`／`load_user_workflow`／
+  `delete_user_workflow`）與 `demo_project_extension()`（示範專案副檔名的
+  環境偵測也收進服務層）。
+- `gui_workflow.py`：兩個背景函式合併為 `run_workflow_in_background()`，
+  只呼叫服務層與進度佇列。
+- `gui_workflow_logic.py`／`gui_workflow_tabs.py`：WorkflowStore 讀寫改走門面。
+- `gui_handlers.py:demo_project_path`：副檔名偵測委派服務層。
 
-**方案 A／B 都需要的新增端點**（橋接端）：
+**基線變動**（`tests/test_gui_redlines.py::_BASELINE`）：13 → 6 條。
+R6×2、R4×3（gui_workflow／logic／tabs）、R5×2（gui_workflow／
+demo_project_path）同步關閉；剩餘 R1×3、R4×1（gui_handlers 離線示範的
+mock）、R5×2（real_flow_gui_main 的 collect_diagnostics）為獨立欠帳。
 
-| 端點 | 方法 | 對應紅線 | 用途 |
-|---|---|---|---|
-| `/api/workflows` | GET | R4 | 列出使用者工作流 |
-| `/api/workflows/<id>` | GET / PUT / DELETE | R4 | 讀／存／刪單一工作流 |
-| `/api/workflows/<id>/execute` | POST | R6 | 啟動工作流，回 `run_id`，進度走既有 `/api/runs/<id>/events` |
+**驗收條件狀態**：
 
-**驗收條件**（全部達成才算 FINDING-001 關閉）：
+| 條件 | 狀態 | 證據 |
+|---|---|---|
+| R6 基線條目刪除、`test_baseline_is_not_stale` 綠 | ✅ | `pytest tests/test_gui_redlines.py` → 14 passed |
+| 服務層有單元測試 | ✅ | `tests/test_workflow_service.py`（真跑接線、示範隔離、門面委派、副檔名偵測） |
+| 真機工作流能跑完 | **NOT RUN** | 本機 ArcGIS 授權層 `RuntimeError: NotInitialized`，須在有授權的機器補驗 |
+| tkinter 互動走查（modal、佇列輪詢） | **NOT RUN** | headless 環境無法人工走查 |
 
-1. `tests/test_gui_redlines.py` 的 `_BASELINE` 中 **R6 兩條被刪除**，
-   `test_baseline_is_not_stale` 轉綠；R4/R5 若一併解決也同樣刪除。
-2. 橋接端新增端點有 HTTP 層測試（`tests/test_bridge_*.py`，走 `live_server` 夾具）。
-3. GUI 端改寫後，**真機工作流仍能跑完**——這一項**只能在有 ArcGIS 授權的機器上驗收**。
-   本機的授權層是 `RuntimeError: NotInitialized`，真機鏈路全線 NOT_RUN。
-4. tkinter 的互動流程（modal、佇列輪詢）需人工走查，無法 headless 驗收。
-
-**為什麼本輪沒有動它**：以上三個方案都是架構／產品層決策，不是機械重構；
-而選錯方案的代價（功能移除、或讓 tkinter 依賴另一個行程）比違規本身更大。
-在無法真機驗收的環境下直接改寫，只會把一種「已取證的違規」換成另一種
-「未驗證的新行為」。故本輪只登記基線、寫下本節方案，等主理人選定方向。
+**條文同步**：§3-6 原文的「`gui_workflow.py:124-134`、`workflow_server.py:138-162`」
+行號引用為舊版殘留——`workflow_server.py` 不是 GUI 檔（掃描器不掃），
+其 138–162 現為 CRUD 端點；規則文字已改寫為指向服務層邊界。
 
 > ⚠️ **本節的護欄測試全綠 ≠ 紅線已合規。**
 > `pytest tests/test_gui_redlines.py` 的摘要行寫「N passed」，只看這行很容易

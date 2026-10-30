@@ -13,18 +13,12 @@ from real_flow_core import FlowOutcome, _error_summary, run_flow
 def demo_project_path() -> str:
     """示範用的暫存專案路徑，交給 adapter 的「自動建立空白專案」去生成。
 
-    副檔名要跟本機實際偵測到的引擎一致（.mxd 給 ArcMap、.aprx 給 Pro），
-    偵測失敗就退回 .mxd——這個專案的部署目標是 ArcMap 10.4.1。
+    副檔名要跟本機實際偵測到的引擎一致（.mxd 給 ArcMap、.aprx 給 Pro）——
+    偵測由服務層代理（GUI 不自行 probe，紅線 §3-5），偵測失敗退回 .mxd：
+    這個專案的部署目標是 ArcMap 10.4.1。
     """
-    extension = ".mxd"
-    try:
-        from arcgis_automation import composition_root
-
-        env = composition_root.engine_router.detect_environment()
-        if "pro" in str(env.adapter_used).lower():
-            extension = ".aprx"
-    except Exception:  # noqa: BLE001 — 偵測失敗不該擋住示範按鈕，退回預設即可
-        pass
+    from arcgis_automation.workflow import service as workflow_service
+    extension = workflow_service.demo_project_extension()
     return os.path.join(tempfile.gettempdir(),
                         "arcgis_automation_demo", "demo_map" + extension)
 

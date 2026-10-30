@@ -72,47 +72,15 @@ def _switch_tab(self, tab_name: str) -> None:  # noqa: D401
     self._redraw_tabs()
 
 
-def run_workflow_bg(self, wf, project_path: str) -> None:  # noqa: D401
-    """背景執行緒：只跑 mock 工作流、把進度事件丟進 self._wf_queue，
-    絕不從此執行緒直接碰 Tk 元件（tkinter 非執行緒安全）。UI 更新一律交給主執行緒的
-    _poll_wf_queue（對齊自然語言流程的 queue+poll，2026-09-28 走查發現原本直接跨
-    執行緒改 widget 是 undefined behavior）。"""
-    from arcgis_automation.workflow.executor import execute_workflow
-    from unittest import mock
-    q = self._wf_queue
-    mcp = mock.Mock()
-    mcp._is_mock = True
-    mcp.read_state.return_value = {"layers": [], "supported_actions": []}
-    mcp.propose_change.return_value = {"change_token": "test-token",
-                                       "preview_path": None, "diff_summary": "test"}
-    mcp.confirm_commit.return_value = {"success": True, "revision_id": 1}
-    # 測試模式：掛「無問題」的 mock LLM client，讓 5 個 agent 節點能真正跑完
-    # （對齊 tests/test_agent_collaboration_e2e.py::_make_mock_mcp，findings 空）。
-    llm = mock.Mock()
-    llm.chat_json.return_value = {"issues": [], "findings": []}
-    mcp.llm_client = llm
-    total = len(wf.nodes)
-    idx = [0]
-
-    def _progress(done, total_n, label, result):
-        idx[0] += 1
-        q.put(("node", idx[0], total, label, result.get("success", False), result))
-
-    try:
-        result = execute_workflow(wf, mcp, project_path, progress_callback=_progress)
-        q.put(("done", result.all_succeeded, result.success_count, result.failure_count))
-    except Exception as exc:  # noqa: BLE001
-        q.put(("error", str(exc)))
-
-
-def run_workflow_real_bg(self, wf, project_path: str) -> None:  # noqa: D401
-    """背景執行緒：對真實 ArcGIS 專案執行整條工作流（真跑，不 mock）。
-
-    建真實 mcp_tools（偵測環境→開 job store→組 adapter），呼叫 execute_workflow；
-    agent 節點會自動用環境變數 LLM_* 建 LLM client。任何例外轉成友善訊息丟進佇列，
-    絕不從此執行緒碰 Tk 元件。需要 ArcGIS 與種子 blank_seed.mxd，缺了會在此報錯。"""
-    from arcgis_automation import composition_root, jobs_store
-    from arcgis_automation.workflow.executor import execute_workflow
+def run_workflow_in_background(self, wf, project_path: str, real: bool = False) -> None:  # noqa: D401
+    """背景執行緒：透過服務層執行工作流（真跑或示範），把進度事件丟進
+    self._wf_queue。編排職責（組環境→開 store→組 adapter→跑 DAG）已收進
+    arcgis_automation.workflow.service——GUI 不再兼任 Orchestrator
+    （GUI_BACKEND_CONTRACTS §3-6，2026-10-30 方案 B）。絕不從此執行緒直接
+    碰 Tk 元件（tkinter 非執行緒安全）；UI 更新一律交給主執行緒的
+    _poll_wf_queue（對齊自然語言流程的 queue+poll，2026-09-28 走查發現原本
+    直接跨執行緒改 widget 是 undefined behavior）。"""
+    from arcgis_automation.workflow import service as workflow_service
     q = self._wf_queue
     total = len(wf.nodes)
     idx = [0]
@@ -122,16 +90,8 @@ def run_workflow_real_bg(self, wf, project_path: str) -> None:  # noqa: D401
         q.put(("node", idx[0], total, label, result.get("success", False), result))
 
     try:
-        env = composition_root.engine_router.detect_environment()
-        store = jobs_store.open_or_restore(log=lambda *_a, **_k: None)
-        mcp = composition_root.build_mcp_tools(store=store,
-                                               detect_environment=lambda: env)
-        # executor 的節點以 job_id 取狀態，不是原始路徑——必須先替這個專案建 job，
-        # 再把 job_id 丟給 execute_workflow（否則每個節點都會報「job_id 不存在」，
-        # 2026-09-28 真跑實測抓到）。工作流節點是明確步驟、不走 LLM 規劃，spec 給空即可。
-        job_id = store.create_job(project_path, env.adapter_used, {})
-        result = execute_workflow(wf, mcp.for_job(job_id), project_path, progress_callback=_progress,
-                                  audit_callback=lambda audit: store.record_agent_audit(job_id, audit))
+        result = workflow_service.run_workflow(wf, project_path, real=real,
+                                               progress_callback=_progress)
         q.put(("done", result.all_succeeded, result.success_count, result.failure_count))
     except Exception as exc:  # noqa: BLE001
         q.put(("error", str(exc)))
@@ -150,17 +110,16 @@ def _run_workflow_bg(self, wf, project_path: str, real: bool = False) -> None:  
         self._log_box.insert("end",
                              "⚙ 正式執行：對真實專案逐一執行工作流節點；"
                              "需要 ArcGIS 與種子 .mxd，若缺會直接報錯。\n", "step")
-        worker = run_workflow_real_bg
     else:
         if hasattr(self, "_mode_banner"):
             self._mode_banner.configure(text="\U0001f6e8️  測試模式 — 不消耗 API Token")
         self._log_box.insert("end",
                              "\U0001f6c8 測試模式：AI 專家節點會實際檢查；需要 ArcGIS 或"
                              "完整 AI 規劃的節點僅示範，會標為「測試略過」，不是錯誤。\n", "step")
-        worker = run_workflow_bg
     self._log_box.configure(state="disabled")
     self._wf_queue = _queue.Queue()  # type: ignore[attr-defined]
-    threading.Thread(target=worker, args=(self, wf, project_path),
+    threading.Thread(target=run_workflow_in_background,
+                     args=(self, wf, project_path, real),
                      daemon=True).start()
     self._poll_wf_queue()
 

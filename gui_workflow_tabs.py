@@ -4,7 +4,7 @@ import os
 import tkinter as tk
 
 from arcgis_automation.workflow.presets import get_builtin_workflows
-from arcgis_automation.workflow.store import WorkflowStore
+from arcgis_automation.workflow import service as workflow_service
 from arcgis_automation.workflow.node_types import NODE_TYPE_INFO
 
 from gui_workflow_models import WorkflowCard
@@ -96,8 +96,7 @@ def load_workflow_cards(self) -> None:  # noqa: D401
         w.destroy()
     self._workflow_cards = []  # type: ignore[attr-defined]
 
-    store = WorkflowStore()
-    user_wfs = store.list_all()
+    user_wfs = workflow_service.list_user_workflows()
     builtin_ids = {w.id for w in get_builtin_workflows()}
     all_wfs = list(user_wfs) + [
         w for w in get_builtin_workflows() if w.id not in {u.id for u in user_wfs}]
@@ -198,13 +197,13 @@ def get_workflow(self, wf_id: str):  # noqa: D401
     for wf in get_builtin_workflows():
         if wf.id == wf_id:
             return wf
-    return WorkflowStore().load(wf_id)
+    return workflow_service.load_user_workflow(wf_id)
 
 
 def delete_user_workflow(self, wf_id: str) -> None:  # noqa: D401
     if wf_id.startswith("_builtin_"):
         return
-    if WorkflowStore().delete(wf_id):
+    if workflow_service.delete_user_workflow(wf_id):
         self._selected_workflow_id = None  # type: ignore[attr-defined]
         load_workflow_cards(self)
         if hasattr(self, "_status_var"):

@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 
 from arcgis_automation.workflow.models import Workflow, WorkflowNode, WorkflowEdge
-from arcgis_automation.workflow.store import WorkflowStore
+from arcgis_automation.workflow import service as workflow_service
 from gui_workflow_form import add_edge_row, add_node_row
 from gui_theme import (
     FONT_CJK as _F_CJK, FONT_MONO as _F_MONO,
@@ -161,7 +161,7 @@ def on_save_custom_clicked(self) -> None:  # noqa: D401
     wf = Workflow(id=wf_id, name=wf_name, description=wf_desc,
                   nodes=nodes, edges=edges, version=1)
     try:
-        WorkflowStore().save(wf)
+        workflow_service.save_user_workflow(wf)
         messagebox.showinfo("儲存成功", "工作流「" + wf_name + "」已儲存。")
         clear_custom_form(self)
     except ValueError as exc:
