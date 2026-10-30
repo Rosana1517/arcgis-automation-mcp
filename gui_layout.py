@@ -6,7 +6,6 @@ import tkinter as tk
 from tkinter import scrolledtext
 
 from gui_widgets import (
-    _TaskCard,
     browse_image,
     browse_output_dir,
     browse_project,
@@ -100,7 +99,7 @@ def _build_header(self) -> None:  # noqa: D401
     left.pack(side="left", padx=20, pady=9)
     tk.Label(left, text="ArcGIS 自動化助手",
              font=(_F_CJK, 16, "bold"), fg=_FG, bg=_BG, anchor="w").pack(anchor="w")
-    tk.Label(left, text="把想法交給 AI，專注在最後的地圖成果",
+    tk.Label(left, text="ArcGIS 地圖任務自動化工具",
              font=(_F_CJK, 9), fg=_MUT, bg=_BG, anchor="w").pack(anchor="w")
     # 右：系統就緒狀態燈
     status = tk.Frame(header, bg=_BG)

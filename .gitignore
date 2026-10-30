@@ -106,3 +106,4 @@ gui-redesign/bridge/labels.json
 # 調查過程的暫存腳本與日誌（非產品碼）。
 scratchpad/
 .tmp_pytest_full.log
+.oil-ui/

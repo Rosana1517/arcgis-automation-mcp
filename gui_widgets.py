@@ -1,19 +1,20 @@
 # -*- coding: utf-8 -*-
-"""GUI 小工具與 UI 元件：被 real_flow_gui_main.py 導入，不直接執行。"""
+"""GUI 小工具與 UI 元件：被 real_flow_gui_main.py 導入，不直接執行。
+
+2026-10-30 企業風改版：_TaskCard（Canvas 大卡片）已移除——任務選擇改用
+gui_layout_detail._build_task_selector 內的 Listbox（主從式雙欄版面）。
+"""
 from __future__ import annotations
 import os
 import tkinter as tk
 from tkinter import filedialog
 from arcgis_automation.gui_presets import STEP_MARKERS
 from gui_widgets_util import wrap_label
-from gui_draw import _neu_card as _draw_neu_card, _rounded, _fit_text
 from gui_theme import (
     ACCENT as _ACCENT, ACCENT_DARK as _ACC_DK,
     BG as _BG, FG as _FG,
     LIGHT as _LIT, MUTED as _MUT, RUST as _RUST,
     RECESS as _RECESS, RULE as _RULE,
-    SHADOW_DARK as _S_DK, SHADOW_LIGHT as _S_LT,
-    SURFACE as _SURFACE,
     FONT_CJK as _F_CJK,
 )
 
@@ -38,112 +39,6 @@ class _StructuredLog:
                 pass
             elif stripped:
                 self._on("line", message)
-
-
-class _TaskCard(tk.Frame):
-    """單一任務卡片：Canvas 繪製的柔和圓角卡片，文字自動裁切不越界。"""
-
-    _CARD_HEIGHT = 116
-    _PAD = 6
-
-    def __init__(self, parent, task: dict, on_select) -> None:
-        super().__init__(parent, bg=_BG, cursor="hand2",
-                         height=self._CARD_HEIGHT)
-        self._task = task
-        self._on_select = on_select
-        self._selected = False
-        self._hover = False
-        self._canvas: tk.Canvas | None = None
-        self.bind("<Configure>", self.on_configure)  # 點擊/hover 綁在 canvas（見 on_configure）
-
-    def _redraw(self) -> None:
-        if self._canvas is None:
-            return
-        self._canvas.delete("all")
-        w = self.winfo_width()
-        if w < 60:
-            return
-        x0, y0 = self._PAD, self._PAD
-        cw, ch = w - 2 * self._PAD, self._CARD_HEIGHT - 2 * self._PAD
-        active = self._selected or self._hover
-        _draw_neu_card(self._canvas, x0, y0, cw, ch, r=10, selected=active)
-        pad = 14
-        ix = x0 + pad
-        iw = cw - 2 * pad                     # 內容可用寬度（文字上限）
-        # 狀態燈：選取/hover 亮綠實心，否則淡邊框待命
-        led_x, led_y = ix + 4, y0 + 18
-        self._canvas.create_oval(led_x - 4, led_y - 4, led_x + 4, led_y + 4,
-                                 fill=_ACCENT if active else _SURFACE,
-                                 outline=_ACCENT, width=1)
-        # 標題（含 icon），裁切到不越界
-        title_font = (_F_CJK, 10, "bold")
-        title = _fit_text(title_font,
-                          f"{self._task['icon']} {self._task['label']}", iw - 16)
-        self._canvas.create_text(led_x + 12, y0 + 18, anchor="w",
-                                 text=title, font=title_font, fill=_FG)
-        # 說明：限制寬度自動換行，且整段裁切避免撐破卡片
-        desc_font = (_F_CJK, 9)
-        desc = self._task.get("desc", "")
-        if len(desc) > 44:
-            desc = desc[:42] + "…"
-        self._canvas.create_text(ix, y0 + 42, anchor="nw", text=desc,
-                                 font=desc_font, fill=_MUT, width=iw)
-        # 底部：柔和分隔線 + 右側綠色小按鈕（「選擇 →」），皆在卡片界內
-        sep_y = y0 + ch - 34
-        self._canvas.create_line(ix, sep_y, ix + iw, sep_y, fill=_RULE)
-        btn_w, btn_h = 74, 24
-        bx0 = ix + iw - btn_w
-        by0 = sep_y + 6
-        _rounded(self._canvas, bx0, by0, btn_w, btn_h, r=6,
-                 fill=_ACCENT if active else _LIT)
-        self._canvas.create_text(bx0 + btn_w / 2, by0 + btn_h / 2,
-                                 text="選擇 →", font=(_F_CJK, 9, "bold"),
-                                 fill="#FFFFFF" if active else _MUT)
-
-    def _on_click(self, _event=None) -> None:
-        self._on_select(self._task["id"])
-
-    def _on_hover_in(self, _event=None) -> None:
-        self._hover = True
-        if self._canvas is not None:
-            self._redraw()
-
-    def _on_hover_out(self, _event=None) -> None:
-        self._hover = False
-        if self._canvas is not None:
-            self._redraw()
-
-    def on_configure(self, event=None) -> None:
-        """響應寬度變化，重建 canvas 並重繪卡片。
-
-        2026-09-21 抓到：canvas width 原本只在首次建立時寫死，之後 resize
-        只 _redraw() 沒同步更新 width，若第一次 <Configure> 抓到過渡性的
-        錯誤寬度就永久烙印，導致內容跟父容器對不上、被裁在卡片邊界內看
-        不到（「頁面位移」成因之一）。改成每次都同步更新 canvas 寬度。
-        """
-        w = self.winfo_width()
-        if w < 60:
-            return
-        if self._canvas is None:
-            self._canvas = tk.Canvas(self, width=w, height=self._CARD_HEIGHT,
-                                     bg=_BG, highlightthickness=0, bd=0)
-            self._canvas.pack(fill="x")
-            self._canvas.bind("<Button-1>", self._on_click)
-            self._canvas.bind("<Enter>", self._on_hover_in)
-            self._canvas.bind("<Leave>", self._on_hover_out)
-        elif self._canvas.winfo_reqwidth() != w:
-            self._canvas.configure(width=w)
-        self._redraw()
-
-    def set_selected(self, selected: bool) -> None:
-        self._selected = selected
-        if self._canvas is not None:
-            self._redraw()
-
-    def configure(self, **kw) -> None:
-        kw.pop("height", None)
-        kw.pop("cursor", None)
-        super().configure(**kw)
 
 
 def build_field_row(parent_frame, label, var, browse_cmd, hint_var,

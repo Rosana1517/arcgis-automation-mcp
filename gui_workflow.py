@@ -38,21 +38,14 @@ def attach_workflow_methods(cls) -> None:
 
 def _switch_tab(self, tab_name: str) -> None:  # noqa: D401
     self._current_tab = tab_name  # type: ignore[attr-defined]
-    # 先全部收起，再依分頁按正確順序重排——舊版只選擇性 forget，切走再切回
-    # 自然語言分頁時，AI 人格／執行狀態會跑到卡片上方（2026-09-28 走查發現的
-    # 資訊架構錯亂）。統一收起再排能保證順序一致，也讓 AI 人格只在自然語言
-    # 分頁出現、執行狀態排在各分頁內容之後。
-    for attr in ("_task_frame", "_agent_frame", "_input_area_frame",
-                 "_log_frame", "_handbook_tab", "_custom_tab"):
+    # 先全部收起（左欄／表單隨 _task_tab_frame 整體收放，2026-10-30 雙欄改版）
+    for attr in ("_task_tab_frame", "_log_frame", "_handbook_tab", "_custom_tab"):
         frame = getattr(self, attr, None)
         if frame is not None:
             frame.pack_forget()
     if tab_name == "task":
-        # 順序：01 工作模式 → 02 AI 人格 → 03 需求輸入 → 04 執行狀態。
-        # 先放 log，_select_task 重建輸入區時會用 before= 插到 log 之前，確保順序正確。
-        self._build_task_selector()
-        if getattr(self, "_agent_frame", None) is not None:
-            self._agent_frame.pack(fill="x", padx=16, pady=(10, 4))
+        # 骨架只建一次（_build_task_selector 內建防重入）；切回只需 pack。
+        self._task_tab_frame.pack(fill="both", expand=True, padx=16, pady=(8, 0))  # type: ignore[attr-defined]
         if getattr(self, "_log_frame", None) is not None:
             self._log_frame.pack(fill="x", padx=16, pady=(8, 0))
         self._select_task(getattr(self, "_selected_task_id", None) or TASKS[0]["id"])

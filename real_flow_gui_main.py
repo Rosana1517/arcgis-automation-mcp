@@ -96,19 +96,48 @@ class SmokeTestGUI:
         except Exception:  # noqa: BLE001
             pass
 
+    def _on_task_list_select(self, _event=None) -> None:
+        """左欄任務清單的選取事件：換任務前先確認（描述框有使用者輸入時）。"""
+        lb = getattr(self, "_task_listbox", None)
+        if lb is None:
+            return
+        sel = lb.curselection()
+        if not sel:
+            return
+        task = TASKS[sel[0]]
+        if task["id"] == getattr(self, "_selected_task_id", None):
+            return
+        if not self._may_replace_description(task):
+            # 使用者拒絕換任務：把清單選取還原回原任務
+            current = getattr(self, "_selected_task_id", None)
+            lb.selection_clear(0, "end")
+            for i, t in enumerate(TASKS):
+                if t["id"] == current:
+                    lb.selection_set(i)
+                    break
+            return
+        self._select_task(task["id"])
+
     def _select_task(self, task_id: str) -> None:
         task = next(t for t in TASKS if t["id"] == task_id)
         if not self._may_replace_description(task):
             return
         self._selected_task_id = task_id
-        for card in self._cards:
-            card.set_selected(card._task["id"] == task_id)
+        lb = getattr(self, "_task_listbox", None)
+        if lb is not None:
+            for i, t in enumerate(TASKS):
+                if t["id"] == task_id:
+                    lb.selection_clear(0, "end")
+                    lb.selection_set(i)
+                    lb.see(i)
+                    break
+        if hasattr(self, "_task_desc_var"):
+            self._task_desc_var.set(task.get("desc", ""))
         if hasattr(self, "_status_var"):
-            self._status_var.set(f"已選擇：{task['label']} — 可在下方修改需求後執行")
+            self._status_var.set(f"已選擇：{task['label']} — 可在右側修改需求後執行")
         # 先重建輸入區（依 needs_image 顯示/隱藏影像欄位），再填範例文字——順序不能反：
         # _rebuild_input_area 會 destroy 舊 _desc_box 另建新的，若先填後重建，範例會被
-        # 清掉、描述框變空白（2026-09-28 第二輪走查發現的 bug：副標寫「自動帶入範例」
-        # 但框是空的，使用者按執行被擋「請填寫需求描述」）。
+        # 清掉、描述框變空白（2026-09-28 第二輪走查發現的 bug）。
         self._rebuild_input_area()
         self._desc_box.delete("1.0", "end")
         self._desc_box.insert("1.0", task["example_text"])
@@ -122,10 +151,6 @@ class SmokeTestGUI:
         hints = [HELP_TEXTS.get(f, "") for f in visible_fields]
         summary = "；".join(h.split("\n", 1)[0] for h in hints if h)
         self._help_var.set(summary)
-        # 使用者主動選任務後，自動捲到輸入區——否則輸入欄被 12 張卡片壓在下方、
-        # 新手看不到會卡在「選了任務然後呢」（2026-09-28 走查發現的致命傷）。
-        if getattr(self, "_ui_ready", False) and self._current_tab == "task":
-            self._scroll_to(self._input_area_frame)
 
     def _may_replace_description(self, task: dict) -> bool:
         """切換任務會覆蓋需求描述框；若裡面是使用者自己打的內容，先問過再蓋。"""
@@ -146,8 +171,8 @@ class SmokeTestGUI:
         tab_bar = tk.Frame(self._root, bg=_BG, height=36)
         tab_bar.pack(fill="x", before=self._scroll_canvas)
         tab_bar.pack_propagate(False)
-        tk.Label(tab_bar, text="\u2699  工作模式：",
-                 font=("Georgia", 9), fg=_MUT, bg=_BG
+        tk.Label(tab_bar, text="工作模式：",
+                 font=("Microsoft JhengHei", 9), fg=_MUT, bg=_BG
                  ).pack(side="left", padx=(16, 4), pady=8)
         self._tab_items = [("task", "自然語言"), ("handbook", "手冊工作流"), ("custom", "新增工作流")]
         self._tab_btns: list[dict] = []
@@ -171,8 +196,9 @@ class SmokeTestGUI:
         for name, label in getattr(self, "_tab_items", []):
             w = 26 + 13 * len(label)
             selected = getattr(self, "_current_tab", "task") == name
-            _draw_neu(cv, x, 6, w, 24, r=8, selected=selected)
-            fg = _ACC if selected else _MUT
+            # 企業風分頁：選取＝深藍底白字，未選取＝白底灰字
+            _draw_neu(cv, x, 6, w, 24, r=3, fill=_ACC if selected else "")
+            fg = "#FFFFFF" if selected else _MUT
             cv.create_text(x + w / 2, 18, text=label,
                            font=("Microsoft JhengHei", 9, "bold" if selected else "normal"),
                            fill=fg)
@@ -245,8 +271,11 @@ class SmokeTestGUI:
         self._desc_box.delete("1.0", "end")
         self._last_example_text = ""
         self._selected_task_id = None
-        for card in self._cards:
-            card.set_selected(False)
+        lb = getattr(self, "_task_listbox", None)
+        if lb is not None:
+            lb.selection_clear(0, "end")
+        if hasattr(self, "_task_desc_var"):
+            self._task_desc_var.set("")
         self._help_var.set("")
         self._agent_var.set(LLMAgent.OPENAI_COMPATIBLE.value)
         reset_progress(self)
