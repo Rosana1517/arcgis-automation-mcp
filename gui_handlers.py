@@ -145,6 +145,7 @@ def poll_log_queue(root_gui) -> None:
             event_type, value = q.get_nowait()
             if event_type == "step_change":
                 _set_step(root_gui, value, STEP_LABELS[value])
+                root_gui.exec_enter(value)
             elif event_type == "step_line":
                 _append_log(root_gui, value, "step")
             elif event_type == "error_line":
@@ -157,6 +158,11 @@ def poll_log_queue(root_gui) -> None:
             elif event_type == "done":
                 _set_running(root_gui, False)
                 _set_step(root_gui, total, STEP_LABELS[total])
+                ok = str(getattr(value, "value", value)) == "success"
+                root_gui.exec_finish(ok)
+                root_gui.exec_log(
+                    "流程完成。" if ok else "流程結束，但有步驟未成功——請看上方節點表。",
+                    "ok" if ok else "fail")
                 _show_result(root_gui, value)
     except queue.Empty:
         pass
@@ -170,43 +176,53 @@ def reset_progress(root_gui) -> None:
     從沒被清除過——連續跑兩次，第一次 PARTIAL 第二次 SUCCESS，第二次的成功
     對話框會錯誤地附上第一次殘留的錯誤摘要。這裡一併歸零。
     """
-    root_gui._step_label.configure(text="請先選擇任務")
+    root_gui._step_label.configure(text="")
     root_gui._progress_bar.coords(root_gui._progress_fill, 2, 2, 2, 14)
     root_gui._step_counter.configure(text="")
     root_gui._pending_errors = None
 
 
-def _set_step(root_gui, index: int, label: str) -> None:
-    root_gui._step_label.configure(text=label)
-    ratio = max(0, min(1, index / root_gui._total_steps))
-    # 寬度要問 Canvas 本人，不能寫死：版面調整過寬度就會對不上，
-    # 舊值 420 對上實際的 300 會讓進度條在 72% 就畫滿。
+def _set_progress(root_gui, done: int, total: int) -> None:
+    """更新狀態列進度條與「done / total」計數（自然語言與工作流共用）。"""
     bar = root_gui._progress_bar
     width = bar.winfo_width()
     if width <= 1:  # 尚未 map 到畫面時 winfo_width() 回傳 1
         width = bar.winfo_reqwidth()
+    ratio = max(0.0, min(1.0, done / max(1, total)))
     bar.coords(root_gui._progress_fill, 2, 2, 2 + (width - 4) * ratio, 14)
-    root_gui._step_counter.configure(text=f"步驟 {index} / {root_gui._total_steps}")
+    root_gui._step_counter.configure(text="%d / %d" % (done, total))
+
+
+def _set_step(root_gui, index: int, label: str) -> None:
+    root_gui._step_label.configure(text=label.replace("⚐ ", "").replace("…", ""))
+    _set_progress(root_gui, index, root_gui._total_steps)
 
 
 def _append_log(root_gui, line: str, tag: str = "normal") -> None:
-    root_gui._log_box.configure(state="normal")
-    root_gui._log_box.insert("end", line + "\n", tag)
-    root_gui._log_box.see("end")
-    root_gui._log_box.configure(state="disabled")
+    """寫一行：原始日誌分頁保留完整文字，訊息分頁只留語意化的重點。"""
+    root_gui.exec_raw(line, "" if tag == "normal" else tag)
+    if tag == "error":
+        root_gui.exec_log(line, "fail")
+        # 自然語言流程沒有逐步成功回報，錯誤行是唯一線索——把當前步驟轉紅，
+        # 否則下一個 step_change 會把它自動收成「完成」，失敗被畫成成功。
+        root_gui.exec_fail_current(line[:120])
+    elif tag == "step":
+        root_gui.exec_log(line, "step")
+    else:
+        root_gui.exec_log(line, "muted")
 
 
 def _set_running(root_gui, running: bool) -> None:
     root_gui._running = running
     if root_gui._btn_run:
         state = "disabled" if running else "normal"
-        root_gui._btn_run.configure(state=state, text="執行中…請稍候" if running else "▶ 開始執行")
+        root_gui._btn_run.configure(state=state, text="執行中…請稍候" if running else "▶  開始執行")
         root_gui._btn_demo.configure(state=state)
         root_gui._btn_clear.configure(state=state)
     root_gui._status_var.set("執行中…請不要關閉視窗" if running else "就緒 — 可以執行下一個任務")
     # 執行結束時清掉「測試模式」橫幅，避免離線示範跑完後殘留到下一次真實執行造成誤導。
-    if not running and getattr(root_gui, "_mode_banner", None) is not None:
-        root_gui._mode_banner.configure(text="")
+    if not running and getattr(root_gui, "_mode_banner_var", None) is not None:
+        root_gui._mode_banner_var.set("")
 
 
 def _show_result(root_gui, outcome) -> None:

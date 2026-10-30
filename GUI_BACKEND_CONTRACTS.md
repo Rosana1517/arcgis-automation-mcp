@@ -205,8 +205,50 @@ mock）、R5×2（real_flow_gui_main 的 collect_diagnostics）為獨立欠帳�
 > 同一條測試也會在基線清空時轉紅——那代表紅線真的乾淨了，此時請同步刪掉
 > 上表的欠帳列，並把審查報告的 FINDING-001 標為已關閉。
 
-## 4. Buffer 垂直切片三條硬約束（SPEC §56 + GUI_BACKEND_CONTRACTS 前版 §6）
+### 3.3 GUI 第二次重設計（2026-10-30）：執行監控狀態機契約
 
+使用者驗收條件是「整個頁面重新設計，**工作流執行過程也要顯示**，不得沿用既有
+呈現方式」。這一輪因此不是調色而是換架構：Canvas 自繪卡片／捲動 Canvas／
+純文字 log 全部退場，改成 ttk 原生元件。紅線基線**不變（仍 6 條）**——新模組
+沒有新增違規，也沒有讓既有欠帳變陳舊。
+
+**模組分工**（`gui_layout*`／`gui_draw`／`gui_widgets_util` 已刪除）：
+
+| 檔案 | 職責 |
+|---|---|
+| `gui_theme.py` | 色票與字型 token（單一真相） |
+| `gui_style.py` | `init_style()` 切 `clam` 主題 ＋ widget 工廠（`card`／`make_tree`／`action_button`…） |
+| `gui_shell.py` | 三段式骨架：工具列 52px／垂直 paned／狀態列 32px |
+| `gui_exec_panel.py` | 執行監控面板：節點表 ＋ 訊息／原始日誌分頁（只建元件、寫文字） |
+| `gui_exec_state.py` | 執行監控**狀態機**：`begin_plan`／`enter`／`mark`／`finish`（不碰 widget） |
+| `gui_page_task.py` | 自然語言頁（左右兩欄） |
+| `gui_workflow_tabs.py` | 工作流頁（主從式清單 ＋ 節點順序） |
+| `gui_workflow_logic.py` | 新建工作流頁 |
+| `gui_workflow.py` | 分頁切換 ＋ 工作流事件流 |
+| `real_flow_gui_main.py` | 只負責組裝與跨頁狀態 |
+
+**狀態機契約**（`gui_exec_state.py`，`tests/test_gui_exec_state.py` 機械守門）。
+狀態值：`pending`／`running`／`ok`／`fail`／`skip`／`preview`／`abort`，
+顯示為 待執行／執行中／完成／失敗／略過／待批准／未回報。兩條硬規則：
+
+1. **失敗不得被下一個步驟蓋成完成。** 自然語言流程只有「進入第 N 步」事件、
+   沒有逐步成功回報，`fail_current()` 是唯一能把當前步驟轉紅的入口。少了它，
+   錯誤行之後的下一個 `step_change` 會把失敗列自動收成「完成」。
+2. **流程結束不得留下「待執行」的列。** `finish()` 會把從未收到事件的列轉成
+   `abort`（未回報），標題計數同步顯示「N 未回報」。
+
+**已知限制（後端事件粒度，非 GUI 缺陷）**：`batch_loop` 節點的下游子節點只
+回報一次彙總結果，個別子節點永遠不會有 `progress_callback`。預設集
+`batch_buffer_export` 實測 4 列只有 2 列收到事件，其餘兩列因此顯示「未回報」。
+要讓它們逐列顯示，得改 `batch_loop.execute_batch_loop()` 逐輪回呼——屬於
+executor 側的變更，不在本輪範圍。
+
+**列數一致性**：`service.ordered_node_plan()` 直接複用 executor 的
+`_topological_sort`（含「停用節點排最後」），不另寫一套排序——兩套排序一定
+會分歧，列一錯結果就標到別的節點上。`tests/test_gui_redesign_contracts.py`
+用離線示範真跑一遍比對回呼順序與計畫順序。
+
+## 4. Buffer 垂直切片三條硬約束（SPEC §56 + GUI_BACKEND_CONTRACTS 前版 §6）
 1. **禁用 `_StructuredLog`**：S07 的進度、步驟與日誌只能來自 `RunState` 的有序事件。
 2. **GUI 不得直連內部**：禁止呼叫 `detect_environment()` / `jobs_store` / `WorkflowStore`；一律走 §1 的 Query。
 3. **三閘門走既有 ApplicationService**：preview → approval → commit 必須經 `application_service.py` 的 `preview_tool` / `commit_tool`（preview_token + request_digest 三重比對；現行 `execution_service.py:40-62` 的 digest 驗證為第一道實作），不得另開快捷路徑。

@@ -34,9 +34,40 @@ __all__ = [
     "demo_project_extension",
     "list_user_workflows",
     "load_user_workflow",
+    "ordered_node_plan",
     "run_workflow",
     "save_user_workflow",
 ]
+
+
+def ordered_node_plan(workflow: Workflow) -> list[dict]:
+    """回傳**執行順序**的節點描述，供 GUI 在開跑前預填「執行監控」表。
+
+    順序必須與 `execute_workflow` 的 progress_callback 索引完全一致，否則
+    GUI 會把結果標到錯的列上。所以這裡直接複用 executor 的排序（含
+    「停用節點排到最後」的規則），不另外寫一套——兩套排序一定會分歧。
+
+    回傳 [{"id","type","label"}...]；type 用類別中文名（顯示用），
+    找不到類別時退回原始節點型別。
+    """
+    from arcgis_automation.workflow.executor import _topological_sort
+    from arcgis_automation.workflow.node_types import NODE_TYPE_INFO
+
+    ordered = sorted(workflow.nodes, key=lambda n: not n.enabled)
+    out: list[dict] = []
+    for node in _topological_sort(ordered, workflow.edges):
+        cat = NODE_TYPE_INFO.get(node.type, {}).get("category", "")
+        out.append({"id": node.id,
+                    "type": _CATEGORY_LABEL.get(cat, cat or node.type),
+                    "label": node.label or node.type})
+    return out
+
+
+_CATEGORY_LABEL = {
+    "llm": "AI 規劃", "data_input": "資料匯入", "geoprocessing": "地理處理",
+    "editing": "編輯操作", "display": "圖層顯示", "layout": "版面輸出",
+    "utility": "工具節點", "agent": "專家驗證",
+}
 
 
 def run_workflow(

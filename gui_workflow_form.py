@@ -6,15 +6,19 @@ import tkinter.scrolledtext as tkst
 from typing import Any, Dict, List, Optional
 
 from gui_workflow_models import make_node_type_options
-from gui_theme import BG as _BG, FG as _FG, LIGHT as _LIT, MUTED as _MUT, RUST as _RUST, SURFACE as _SURFACE
-from gui_theme import FONT_CJK as _F_CJK, FONT_MONO as _F_MONO
-from arcgis_automation.workflow.node_types import NODE_TYPE_INFO
+from gui_theme import (
+    FG as _FG, FONT_MONO as _F_MONO, LIGHT as _LIT, MUTED as _MUT,
+    RUST as _RUST, SURFACE as _SURFACE,
+)
 
 from gui_workflow_form_params import (
     _all_action_types,
     _field_label,
     _schema_keys,
 )
+
+# 表單一律白底（嵌在新版白卡內，灰底會變成一條突兀的色帶）
+_BG = _SURFACE
 
 
 class DynamicParamForm:

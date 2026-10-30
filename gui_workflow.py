@@ -1,5 +1,16 @@
 # -*- coding: utf-8 -*-
-"""工作流 Tab 統一匯出點。供 real_flow_gui_main.py 導入。"""
+"""工作流 Tab 統一匯出點：頁面切換與工作流執行事件流。
+
+2026-10-30 第二次重設計：執行事件不再只寫純文字 log，而是同時餵給
+`gui_exec_panel` 的節點執行表（`exec_enter` / `exec_mark`），讓「第幾個
+節點正在跑、跑多久、哪一個失敗」在畫面上是結構化的一張表，不必讀文字。
+原始文字仍完整寫進「原始日誌」分頁，稽核軌跡不減。
+"""
+from __future__ import annotations
+
+from arcgis_automation.gui_presets import TASKS
+from gui_handlers import _set_progress
+from gui_style import set_toggle_active
 from gui_workflow_logic import (
     build_custom_tab,
     clear_custom_form,
@@ -8,14 +19,13 @@ from gui_workflow_logic import (
     on_save_custom_clicked,
 )
 from gui_workflow_tabs import (
+    build_handbook_tab,
     delete_user_workflow,
     get_workflow,
     load_workflow_cards,
     run_selected_workflow,
     select_workflow,
-    build_handbook_tab,
 )
-from arcgis_automation.gui_presets import TASKS
 
 
 def attach_workflow_methods(cls) -> None:
@@ -36,33 +46,28 @@ def attach_workflow_methods(cls) -> None:
     cls._switch_tab             = _switch_tab
 
 
+_PAGE_ATTR = {"task": "_task_page", "handbook": "_handbook_tab",
+              "custom": "_custom_tab"}
+
+
 def _switch_tab(self, tab_name: str) -> None:  # noqa: D401
+    """切換主工作區頁面：只 pack／unpack，不重建（避免孤兒化與輸入遺失）。"""
+    if tab_name not in _PAGE_ATTR:
+        return
     self._current_tab = tab_name  # type: ignore[attr-defined]
-    # 先全部收起（左欄／表單隨 _task_tab_frame 整體收放，2026-10-30 雙欄改版）
-    for attr in ("_task_tab_frame", "_log_frame", "_handbook_tab", "_custom_tab"):
+    for attr in _PAGE_ATTR.values():
         frame = getattr(self, attr, None)
         if frame is not None:
             frame.pack_forget()
-    if tab_name == "task":
-        # 骨架只建一次（_build_task_selector 內建防重入）；切回只需 pack。
-        self._task_tab_frame.pack(fill="both", expand=True, padx=16, pady=(8, 0))  # type: ignore[attr-defined]
-        if getattr(self, "_log_frame", None) is not None:
-            self._log_frame.pack(fill="x", padx=16, pady=(8, 0))
+    frame = getattr(self, _PAGE_ATTR[tab_name], None)
+    if frame is not None:
+        frame.pack(fill="both", expand=True, padx=12, pady=(10, 0))
+    for item in getattr(self, "_tab_btns", []):
+        set_toggle_active(item["btn"], item["name"] == tab_name)
+    if tab_name == "task" and not getattr(self, "_running", False):
         self._select_task(getattr(self, "_selected_task_id", None) or TASKS[0]["id"])
-    elif tab_name == "handbook":
-        self._handbook_tab.pack(fill="both", expand=True)  # type: ignore[attr-defined]
-        if getattr(self, "_log_frame", None) is not None:
-            self._log_frame.pack(fill="x", padx=16, pady=(8, 0))
-    elif tab_name == "custom":
-        self._custom_tab.pack(fill="both", expand=True)  # type: ignore[attr-defined]
-    # 切換分頁一律捲回頂端——否則沿用上一個分頁（或剛跑完的 demo）的捲動位置，
-    # 內容較短的分頁會停在空白處（2026-09-28 走查發現切到手冊分頁一片空白）。
-    try:
-        self._root.update_idletasks()
-        self._scroll_canvas.yview_moveto(0.0)
-    except Exception:  # noqa: BLE001
-        pass
-    self._redraw_tabs()
+    elif tab_name == "handbook" and hasattr(self, "_load_workflow_cards"):
+        self._load_workflow_cards()
 
 
 def run_workflow_in_background(self, wf, project_path: str, real: bool = False) -> None:  # noqa: D401
@@ -71,8 +76,7 @@ def run_workflow_in_background(self, wf, project_path: str, real: bool = False) 
     arcgis_automation.workflow.service——GUI 不再兼任 Orchestrator
     （GUI_BACKEND_CONTRACTS §3-6，2026-10-30 方案 B）。絕不從此執行緒直接
     碰 Tk 元件（tkinter 非執行緒安全）；UI 更新一律交給主執行緒的
-    _poll_wf_queue（對齊自然語言流程的 queue+poll，2026-09-28 走查發現原本
-    直接跨執行緒改 widget 是 undefined behavior）。"""
+    _poll_wf_queue。"""
     from arcgis_automation.workflow import service as workflow_service
     q = self._wf_queue
     total = len(wf.nodes)
@@ -91,25 +95,26 @@ def run_workflow_in_background(self, wf, project_path: str, real: bool = False) 
 
 
 def _run_workflow_bg(self, wf, project_path: str, real: bool = False) -> None:  # noqa: D401
-    """主執行緒：設定橫幅／說明、建立事件佇列、啟動 worker（真跑或示範）與輪詢器。"""
+    """主執行緒：預填節點執行表、建立事件佇列、啟動 worker 與輪詢器。"""
     import queue as _queue
     import threading
-    self._wf_real = real  # type: ignore[attr-defined]  # 供 _poll_wf_queue 決定用語
-    self._mock_mode = not real  # type: ignore[attr-defined]
-    self._log_box.configure(state="normal")
+
+    from arcgis_automation.workflow import service as workflow_service
+
+    self._wf_real = real  # type: ignore[attr-defined]
+    self._wf_running = True  # type: ignore[attr-defined]
+    plan = workflow_service.ordered_node_plan(wf)
+    mode = "正式執行" if real else "離線示範"
+    self.exec_begin_plan(plan, "%s：%s" % (mode, wf.name))
+    self.exec_log("開始執行「%s」— %d 個節點（%s）"
+                  % (wf.name, len(plan), mode), "step")
+    if plan:
+        self.exec_enter(0)  # 第一個節點立刻轉「執行中」
     if real:
-        if hasattr(self, "_mode_banner"):
-            self._mode_banner.configure(text="⚙  正式執行 — 對真實 ArcGIS 專案操作")
-        self._log_box.insert("end",
-                             "⚙ 正式執行：對真實專案逐一執行工作流節點；"
-                             "需要 ArcGIS 與種子 .mxd，若缺會直接報錯。\n", "step")
+        self.exec_log("正式執行會操作真實 ArcGIS 專案；缺少 ArcGIS 或種子 .mxd 會直接報錯。")
     else:
-        if hasattr(self, "_mode_banner"):
-            self._mode_banner.configure(text="\U0001f6e8️  測試模式 — 不消耗 API Token")
-        self._log_box.insert("end",
-                             "\U0001f6c8 測試模式：AI 專家節點會實際檢查；需要 ArcGIS 或"
-                             "完整 AI 規劃的節點僅示範，會標為「測試略過」，不是錯誤。\n", "step")
-    self._log_box.configure(state="disabled")
+        self.exec_log("離線示範不碰 ArcGIS、不呼叫 LLM、不消耗 API；"
+                      "需要真實環境的節點會標為「略過」，不是錯誤。")
     self._wf_queue = _queue.Queue()  # type: ignore[attr-defined]
     threading.Thread(target=run_workflow_in_background,
                      args=(self, wf, project_path, real),
@@ -117,61 +122,72 @@ def _run_workflow_bg(self, wf, project_path: str, real: bool = False) -> None:  
     self._poll_wf_queue()
 
 
+def _node_detail(inner: dict) -> str:  # noqa: D401
+    """從節點結果抽出給「摘要」欄看的一行說明。"""
+    if not isinstance(inner, dict):
+        return ""
+    for key in ("message", "summary", "diff_summary", "detail"):
+        value = inner.get(key)
+        if value:
+            return str(value)[:120]
+    preview = inner.get("preview")
+    if isinstance(preview, dict) and preview.get("diff_summary"):
+        return str(preview["diff_summary"])[:120]
+    return "成功"
+
+
 def _poll_wf_queue(self) -> None:  # noqa: D401
-    """主執行緒輪詢工作流事件佇列，安全更新 log／進度／完成訊息。"""
+    """主執行緒輪詢工作流事件佇列，更新節點表／進度／訊息。"""
     import queue as _queue
     finished = False
+    real = getattr(self, "_wf_real", False)
     try:
         while True:
             ev = self._wf_queue.get_nowait()
-            self._log_box.configure(state="normal")
-            real = getattr(self, "_wf_real", False)
             if ev[0] == "node":
                 _, i, total, label, ok, node_result = ev
-                preview_only = bool(node_result.get("result", {}).get("preview_only"))
-                if ok:
-                    tag, prefix = "success", "[預覽完成]" if preview_only else "[通過]"
-                elif real:
-                    tag, prefix = "error", "[失敗]"       # 真跑失敗＝真的錯誤
-                else:
-                    tag, prefix = "step", "[測試略過]"     # 示範：非錯誤
-                self._log_box.insert("end", prefix + " " + label + "\n", tag)
+                idx = i - 1
+                inner = node_result.get("result", {}) or {}
+                preview_only = bool(isinstance(inner, dict)
+                                    and inner.get("preview_only"))
                 if preview_only:
-                    preview = node_result.get("result", {}).get("preview", {})
-                    token = preview.get("change_token", "")
-                    summary = preview.get("diff_summary", "")
-                    self._log_box.insert("end", "  待人工批准；token=" + token + "\n", "step")
-                    if summary:
-                        self._log_box.insert("end", "  " + summary + "\n", "step")
-                ratio = max(0, min(1, i / max(1, total)))
-                w = self._progress_bar.winfo_width()
-                if w <= 1:
-                    w = self._progress_bar.winfo_reqwidth()
-                self._progress_bar.coords(self._progress_fill, 2, 2, 2 + (w - 4) * ratio, 14)
-                self._step_label.configure(text=label)
-                self._step_counter.configure(text=str(i) + " / " + str(total))
+                    token = str((inner.get("preview") or {}).get("change_token", ""))
+                    self.exec_mark(idx, "preview", "待人工批准；token=" + token)
+                elif node_result.get("skipped"):
+                    self.exec_mark(idx, "skip", "節點已停用")
+                elif ok:
+                    self.exec_mark(idx, "ok", _node_detail(inner))
+                elif real:
+                    self.exec_mark(idx, "fail", str(node_result.get("error", ""))[:120])
+                else:
+                    self.exec_mark(idx, "skip", "測試模式略過（需真實環境）")
+                prefix = "[通過]" if ok else ("[失敗]" if real else "[測試略過]")
+                self.exec_raw(prefix + " " + label)
+                # 下一個節點轉「執行中」——executor 只在節點**完成**時回呼，
+                # 所以「執行中」由上一列的完成事件推導，才會在下一個節點跑
+                # 的期間持續顯示，而不是一閃而過。
+                self.exec_enter(idx + 1)
+                _set_progress(self, i, total)
             elif ev[0] == "done":
                 _, all_ok, sc, fc = ev
+                self.exec_finish(all_ok)
                 if real:
                     if all_ok:
-                        self._log_box.insert("end", "✅ 執行完成：所有節點成功！\n", "success")
+                        self.exec_log("執行完成：%d 個節點全部成功。" % sc, "ok")
                     else:
-                        self._log_box.insert("end",
-                                             "⚠️ 執行完成：" + str(sc) + " 個節點成功、" + str(fc)
-                                             + " 個失敗，請看上方標「[失敗]」的節點訊息。\n", "error")
+                        self.exec_log("執行完成：%d 個成功、%d 個失敗——"
+                                      "請看節點表標紅的列。" % (sc, fc), "fail")
                 elif all_ok:
-                    self._log_box.insert("end", "✅ 測試示範完成：所有節點通過！\n", "success")
+                    self.exec_log("離線示範完成：%d 個節點通過。" % sc, "ok")
                 else:
-                    self._log_box.insert("end",
-                                         "✅ 測試示範完成：" + str(sc) + " 個節點通過；" + str(fc)
-                                         + " 個需真實環境（ArcGIS／完整 AI 規劃）的節點已在測試模式略過，"
-                                         "正式執行時才會真的跑。\n", "success")
+                    self.exec_log("離線示範完成：%d 個通過、%d 個需真實環境而略過。"
+                                  % (sc, fc), "ok")
                 finished = True
             elif ev[0] == "error":
-                self._log_box.insert("end", "[ERROR] " + ev[1] + "\n", "error")
+                self.exec_log("[ERROR] " + ev[1], "fail")
+                self.exec_raw("[ERROR] " + ev[1], "error")
+                self.exec_finish(False)
                 finished = True
-            self._log_box.see("end")
-            self._log_box.configure(state="disabled")
     except _queue.Empty:
         pass
     if finished:
@@ -181,19 +197,11 @@ def _poll_wf_queue(self) -> None:  # noqa: D401
 
 
 def _wf_finish(self) -> None:  # noqa: D401
-    """工作流結束後在主執行緒重置按鈕／狀態列／進度條。"""
+    """工作流結束後在主執行緒重置按鈕／狀態列。"""
     self._wf_running = False  # type: ignore[attr-defined]
-    self._mock_mode = False  # type: ignore[attr-defined]
-    if hasattr(self, "_mode_banner"):
-        self._mode_banner.configure(text="")
-    if self._btn_run:
-        self._btn_run.configure(state="normal", text="▸  開始執行")
-        self._btn_demo.configure(state="normal")
-        self._btn_clear.configure(state="normal")
-    self._status_var.set("就緒 — 可以執行下一個任務")
-    self._step_label.configure(text="請先選擇任務")
-    self._step_counter.configure(text="")
-    w = self._progress_bar.winfo_width()
-    if w <= 1:
-        w = self._progress_bar.winfo_reqwidth()
-    self._progress_bar.coords(self._progress_fill, 2, 2, 2, 14)
+    if hasattr(self, "_mode_banner_var"):
+        self._mode_banner_var.set("")
+    btn = getattr(self, "_btn_wf_run", None)
+    if btn is not None:
+        btn.configure(state="normal", text="▶  執行選中工作流")
+    self._status_var.set("就緒 — 可以執行下一個工作流")

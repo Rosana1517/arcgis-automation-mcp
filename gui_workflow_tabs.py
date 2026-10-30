@@ -1,163 +1,247 @@
 # -*- coding: utf-8 -*-
-"""工作流 Tab 版面佈局：手冊工作流頁。"""
+"""工作流頁：清單（Treeview）＋ 節點預覽 ＋ 執行控制。
+
+2026-10-30 第二次重設計。舊版是 3 欄的 Canvas 卡片牆（每張卡 150px 高、
+自繪按鈕與點擊區），工作流一多就要捲很久，而且卡片上的「▶ 執行」是
+canvas 座標命中測試——點偏一格就沒反應。新版改成**主從式清單**：
+
+    左：工作流清單（Treeview，可排序欄寬、鍵盤上下選取）
+    右：選中工作流的節點順序預覽（執行前就能看到會跑哪幾步）
+    下：執行模式、專案路徑、執行／刪除按鈕
+
+模式隔離契約（`tests/test_gui_workflow_mode.py` 逐字掃描本檔）：
+執行模式必須由使用者明確選擇，不得用「路徑空白」隱式切換成 mock。
+"""
+from __future__ import annotations
+
 import os
 import tkinter as tk
+from tkinter import messagebox, ttk
 
-from arcgis_automation.workflow.presets import get_builtin_workflows
 from arcgis_automation.workflow import service as workflow_service
 from arcgis_automation.workflow.node_types import NODE_TYPE_INFO
+from arcgis_automation.workflow.presets import get_builtin_workflows
 
-from gui_workflow_models import WorkflowCard
-from gui_widgets import browse_project
+from gui_style import action_button, attach_scroll, card, make_tree
 from gui_theme import (
-    FONT_CJK as _F_CJK, FONT_MONO as _F_MONO,
-    ACCENT as _ACC, BG as _BG, BORDER as _BDR, FG as _FG,
-    LIGHT as _LIT, MUTED as _MUT, RECESS as _RECESS, RULE as _RULE,
+    ACCENT, BG, FG, FONT_CJK, FONT_MONO, HEAD_BG, MUTED, RULE, SURFACE,
 )
+from gui_widgets import browse_project
+
+_CAT_LABEL = {"llm": "AI 規劃", "data_input": "資料匯入", "geoprocessing": "地理處理",
+              "editing": "編輯操作", "display": "圖層顯示", "layout": "版面輸出",
+              "utility": "工具節點", "agent": "專家驗證"}
+_CAT_ORDER = {"llm": 0, "data_input": 1, "geoprocessing": 2, "editing": 3,
+              "display": 4, "layout": 5, "utility": 6, "agent": 7}
 
 
 def build_handbook_tab(self) -> None:  # noqa: D401
-    tab = tk.Frame(self._container, bg=_BG)
+    """建立工作流頁（主區內容，只建一次）。"""
+    page = tk.Frame(self._main_area, bg=BG)
+    self._handbook_tab = page
 
-    # 說明橫幅：執行模式必須由使用者明確選擇，避免留空路徑誤進 mock。
-    banner = tk.Label(
-        tab,
-        text=("選一個工作流卡片後按「▶ 執行」，進度與結果會顯示在下方「執行狀態」。\n"
-              "請先選擇執行模式；真實模式需要 .mxd／.aprx，離線示範不會操作 ArcGIS。"),
-        font=(_F_CJK, 9), fg=_MUT, bg=_LIT, justify="left", anchor="w",
-        padx=12, pady=8)
-    banner.pack(fill="x", padx=16, pady=(6, 2))
+    # ── 上方：模式與專案 ─────────────────────────────────────────────────
+    cfg = tk.Frame(page, bg=BG)
+    cfg.pack(fill="x", padx=12, pady=(10, 6))
+    cfg_card = card(cfg, "執行設定")
+    cfg_card.pack(fill="x")
+    cfg_body = cfg_card.body
 
-    def _wrap_banner(_e=None) -> None:
-        banner.configure(wraplength=max(200, banner.winfo_width() - 24))
-    banner.bind("<Configure>", _wrap_banner)
-
-    mode = tk.Frame(tab, bg=_BG)
-    mode.pack(fill="x", padx=16, pady=(4, 0))
-    tk.Label(mode, text="執行模式：", width=16, anchor="w",
-             font=(_F_CJK, 9, "bold"), fg=_MUT, bg=_BG).pack(side="left")
+    mode_row = tk.Frame(cfg_body, bg=SURFACE)
+    mode_row.pack(fill="x")
+    tk.Label(mode_row, text="執行模式", font=(FONT_CJK, 9), fg=MUTED,
+             bg=SURFACE, width=10, anchor="w").pack(side="left")
     self._wf_mode_var = tk.StringVar(value="real")  # type: ignore[attr-defined]
     for value, label in (("real", "真實 ArcGIS"), ("demo", "離線示範")):
-        tk.Radiobutton(mode, text=label, variable=self._wf_mode_var, value=value,
-                       font=(_F_CJK, 9), fg=_FG, bg=_BG,
-                       activebackground=_BG, activeforeground=_ACC,
-                       selectcolor=_LIT, anchor="w", cursor="hand2").pack(side="left", padx=(4, 12))
+        tk.Radiobutton(mode_row, text=label, variable=self._wf_mode_var,
+                       value=value, font=(FONT_CJK, 9), fg=FG, bg=SURFACE,
+                       activebackground=SURFACE, activeforeground=ACCENT,
+                       selectcolor="#FFFFFF", anchor="w", cursor="hand2",
+                       highlightthickness=0, bd=0
+                       ).pack(side="left", padx=(0, 14))
 
-    # ArcGIS 專案欄位：真實模式必填；離線示範忽略此欄位。
-    proj = tk.Frame(tab, bg=_BG)
-    proj.pack(fill="x", padx=16, pady=(2, 2))
-    tk.Label(proj, text="ArcGIS 專案（真實模式必填）：", width=24, anchor="w",
-             font=(_F_CJK, 9, "bold"), fg=_MUT, bg=_BG).pack(side="left")
+    proj_row = tk.Frame(cfg_body, bg=SURFACE)
+    proj_row.pack(fill="x", pady=(6, 0))
+    tk.Label(proj_row, text="ArcGIS 專案", font=(FONT_CJK, 9), fg=MUTED,
+             bg=SURFACE, width=10, anchor="w").pack(side="left")
     self._wf_project_path_var = tk.StringVar()  # type: ignore[attr-defined]
-    slot = tk.Frame(proj, bg=_RECESS, highlightthickness=1, highlightbackground=_RULE)
-    slot.pack(side="left", fill="x", expand=True, padx=(6, 0), pady=3)
-    tk.Entry(slot, textvariable=self._wf_project_path_var, font=(_F_CJK, 10),
-             fg=_FG, bg=_RECESS, relief="flat", bd=0, highlightthickness=0
-             ).pack(side="left", fill="x", expand=True, padx=8, pady=6)
+    slot = tk.Frame(proj_row, bg=SURFACE, highlightthickness=1,
+                    highlightbackground="#B8BEC6")
+    slot.pack(side="left", fill="x", expand=True)
+    tk.Entry(slot, textvariable=self._wf_project_path_var, font=(FONT_CJK, 10),
+             fg=FG, bg=SURFACE, relief="flat", bd=0, highlightthickness=0
+             ).pack(side="left", fill="x", expand=True, padx=7, pady=5)
     tk.Button(slot, text="瀏覽…",
               command=lambda: browse_project(self._wf_project_path_var, self._root),
-              font=(_F_CJK, 9, "bold"), fg=_ACC, bg=_RECESS, relief="flat",
-              cursor="hand2", bd=0, activebackground=_RECESS
-              ).pack(side="right", padx=(0, 6))
+              font=(FONT_CJK, 9), fg=ACCENT, bg=SURFACE, relief="flat",
+              cursor="hand2", bd=0, highlightthickness=0,
+              activebackground=SURFACE).pack(side="right", padx=(0, 4))
 
-    cat_bar = tk.Frame(tab, bg=_BG)
-    cat_bar.pack(fill="x", padx=16, pady=(4, 4))
-    tk.Label(cat_bar, text="類別篩選：",
-             font=(_F_CJK, 9), fg=_MUT, bg=_BG).pack(side="left")
+    # ── 中間：清單 ｜ 節點預覽 ───────────────────────────────────────────
+    split = tk.Frame(page, bg=BG)
+    split.pack(fill="both", expand=True, padx=12)
+
+    left = tk.Frame(split, bg=BG)
+    left.pack(side="left", fill="both", expand=True)
+    lb_card = card(left, "工作流清單")
+    lb_card.pack(fill="both", expand=True)
+    lb = lb_card.body
+    self._wf_tree = make_tree(
+        lb, [("name", "名稱", 240, "w"), ("nodes", "節點", 54, "center"),
+             ("src", "來源", 60, "center")], height=7)
+    wf_sb = attach_scroll(self._wf_tree, lb)
+    self._wf_tree.pack(side="left", fill="both", expand=True)
+    wf_sb.pack(side="right", fill="y")
+    self._wf_tree.bind("<<TreeviewSelect>>", lambda _e: _on_wf_tree_select(self))
+
+    right = tk.Frame(split, bg=BG, width=300)
+    right.pack(side="left", fill="both", padx=(8, 0))
+    right.pack_propagate(False)
+    nb_card = card(right, "節點順序", "執行時由上往下")
+    nb_card.pack(fill="both", expand=True)
+    nb = nb_card.body
+    # 說明先 pack 到底部，Treeview 才會佔滿上方剩餘空間（同容器混用 side 會亂）
+    self._wf_desc_var = tk.StringVar(value="尚未選擇工作流")
+    tk.Label(nb, textvariable=self._wf_desc_var, font=(FONT_CJK, 8), fg=MUTED,
+             bg=SURFACE, anchor="w", justify="left", wraplength=272
+             ).pack(side="bottom", fill="x", pady=(6, 0))
+    self._wf_nodes_tree = make_tree(
+        nb, [("no", "#", 34, "center"), ("node", "節點", 180, "w"),
+             ("cat", "類別", 80, "w")], height=7)
+    n_sb = attach_scroll(self._wf_nodes_tree, nb)
+    self._wf_nodes_tree.pack(side="left", fill="both", expand=True)
+    n_sb.pack(side="right", fill="y")
+
+    # ── 下方：動作列 ─────────────────────────────────────────────────────
+    actions = tk.Frame(page, bg=BG)
+    actions.pack(fill="x", padx=12, pady=(8, 10))
+    self._btn_wf_run = action_button(actions, "▶  執行選中工作流",
+                                     self._run_selected_workflow,
+                                     kind="primary", bold=True, font_size=10,
+                                     padx=18, pady=7)
+    self._btn_wf_run.pack(side="left")
+    self._btn_wf_delete = action_button(actions, "刪除", lambda: _delete_selected(self),
+                                        kind="danger", padx=14, pady=7)
+    self._btn_wf_delete.pack(side="left", padx=(8, 0))
+
+    tk.Label(actions, text="類別篩選", font=(FONT_CJK, 9), fg=MUTED,
+             bg=BG).pack(side="left", padx=(16, 4))
     self._cat_filter_var = tk.StringVar(value="全部")  # type: ignore[attr-defined]
-    order = {"llm": 0, "data_input": 1, "geoprocessing": 2,
-             "editing": 3, "display": 4, "layout": 5, "utility": 6, "agent": 7}
     cats = ["全部"] + sorted(
-        set(NODE_TYPE_INFO.get(n, {}).get("category", "other") for n in NODE_TYPE_INFO),
-        key=lambda c: order.get(c, 99))
-    for cat in cats:
-        label = {"全部": "全部", "llm": "AI 規劃", "data_input": "資料匯入",
-                 "geoprocessing": "地理處理", "editing": "編輯操作",
-                 "display": "圖層顯示", "layout": "版面輸出",
-                 "utility": "工具節點", "agent": "專家驗證"}.get(cat, cat)
-        tk.Radiobutton(cat_bar, text=label, variable=self._cat_filter_var,
-                       value=cat, font=("Microsoft JhengHei", 8), fg=_FG, bg=_BG,
-                       activebackground=_BG, activeforeground=_ACC,
-                       selectcolor=_LIT, anchor="w", cursor="hand2",
-                       command=self._load_workflow_cards
-                       ).pack(side="left", padx=(4, 0), pady=2)
+        {NODE_TYPE_INFO.get(n, {}).get("category", "other") for n in NODE_TYPE_INFO},
+        key=lambda c: _CAT_ORDER.get(c, 99))
+    combo = ttk.Combobox(actions, textvariable=self._cat_filter_var,
+                         values=[_CAT_LABEL.get(c, c) for c in cats],
+                         state="readonly", width=12, font=(FONT_CJK, 9))
+    combo.pack(side="left")
+    combo.bind("<<ComboboxSelected>>", lambda _e: self._load_workflow_cards())
+    self._cat_combo = combo
+    self._cat_keys = cats
 
-    self._cards_frame = tk.Frame(tab, bg=_BG)
-    self._cards_frame.pack(fill="both", expand=True, padx=16, pady=(8, 0))
-
-    self._workflow_cards = []  # type: ignore[attr-defined]
+    self._workflow_cards = []  # type: ignore[attr-defined]  # 相容舊屬性
     self._selected_workflow_id = None  # type: ignore[attr-defined]
-    self._handbook_tab = tab  # type: ignore[attr-defined]
     self._load_workflow_cards()
 
 
+def _all_workflows() -> list:
+    """使用者自存的工作流在前，內建手冊在後（同名 id 以使用者版為準）。"""
+    user = workflow_service.list_user_workflows()
+    user_ids = {w.id for w in user}
+    return list(user) + [w for w in get_builtin_workflows() if w.id not in user_ids]
+
+
 def load_workflow_cards(self) -> None:  # noqa: D401
-    for w in getattr(self, "_workflow_cards", []):
-        w.destroy()
-    self._workflow_cards = []  # type: ignore[attr-defined]
-
-    user_wfs = workflow_service.list_user_workflows()
-    builtin_ids = {w.id for w in get_builtin_workflows()}
-    all_wfs = list(user_wfs) + [
-        w for w in get_builtin_workflows() if w.id not in {u.id for u in user_wfs}]
-
-    cat = getattr(self, "_cat_filter_var", tk.StringVar(value="全部")).get()
-    if cat != "全部":
-        filtered = []
-        for wf in all_wfs:
-            for node in wf.nodes:
-                if NODE_TYPE_INFO.get(node.type, {}).get("category", "") == cat:
-                    filtered.append(wf)
-                    break
-        all_wfs = filtered
-
-    if not all_wfs:
-        empty = tk.Label(self._cards_frame,
-                         text="這個類別還沒有工作流。",
-                         font=("Microsoft JhengHei", 10), fg=_MUT, bg=_BG)
-        empty.pack(pady=40)
+    """重新載入工作流清單（名稱沿用舊介面，內容已改為 Treeview）。"""
+    tree = getattr(self, "_wf_tree", None)
+    if tree is None:
         return
+    for iid in tree.get_children():
+        tree.delete(iid)
+    self._wf_items = {}
+    builtin_ids = {w.id for w in get_builtin_workflows()}
+    label = self._cat_filter_var.get() if hasattr(self, "_cat_filter_var") else "全部"
+    key = label
+    if label != "全部":
+        for k, v in _CAT_LABEL.items():
+            if v == label:
+                key = k
+                break
+    shown = 0
+    for i, wf in enumerate(_all_workflows()):
+        if key != "全部" and not any(
+                NODE_TYPE_INFO.get(n.type, {}).get("category") == key
+                for n in wf.nodes):
+            continue
+        iid = tree.insert("", "end", values=(
+            wf.name, len(wf.nodes), "手冊" if wf.id in builtin_ids else "自訂"),
+            tags=("odd",) if shown % 2 else ())
+        self._wf_items[iid] = wf
+        shown += 1
+    if shown == 0:
+        tree.insert("", "end", values=("（此類別沒有工作流）", "", ""))
+    if getattr(self, "_selected_workflow_id", None):
+        select_workflow(self, self._selected_workflow_id)
 
-    cols = 3
-    for col in range(cols):
-        self._cards_frame.grid_columnconfigure(col, weight=1, uniform="wf_card")
 
-    for i, wf in enumerate(all_wfs):
-        is_builtin = wf.id in builtin_ids
-        card = WorkflowCard(self._cards_frame, wf, self._select_workflow,
-                            self._run_selected_workflow, self._delete_user_workflow,
-                            is_builtin)
-        card.grid(row=i // cols, column=i % cols, sticky="nsew", padx=6, pady=6)
-        self._workflow_cards.append(card)
-
-    rows = (len(all_wfs) + cols - 1) // cols
-    for r in range(rows):
-        self._cards_frame.grid_rowconfigure(r, weight=1)
+def _on_wf_tree_select(self) -> None:
+    sel = self._wf_tree.selection()
+    if not sel:
+        return
+    wf = getattr(self, "_wf_items", {}).get(sel[0])
+    if wf is not None:
+        select_workflow(self, wf.id)
 
 
 def select_workflow(self, wf_id: str) -> None:  # noqa: D401
+    """選取工作流：同步 Treeview 選取、節點預覽與狀態列。"""
     self._selected_workflow_id = wf_id  # type: ignore[attr-defined]
-    for card in self._workflow_cards:  # type: ignore[attr-defined]
-        card.set_selected(card._wf.id == wf_id)
+    wf = get_workflow(self, wf_id)
+    if wf is None:
+        return
+    for iid, item in getattr(self, "_wf_items", {}).items():
+        if item.id == wf_id and self._wf_tree.selection() != (iid,):
+            self._wf_tree.selection_set(iid)
+            self._wf_tree.see(iid)
+            break
+    tree = self._wf_nodes_tree
+    for iid in tree.get_children():
+        tree.delete(iid)
+    for i, node in enumerate(wf.nodes):
+        cat = NODE_TYPE_INFO.get(node.type, {}).get("category", "")
+        tree.insert("", "end", values=(
+            i + 1, node.label or node.type, _CAT_LABEL.get(cat, cat)),
+            tags=("odd",) if i % 2 else ())
+    desc = wf.description or "（無說明）"
+    self._wf_desc_var.set("%s ｜ %d 節點 · %d 連接\n%s"
+                          % (wf.name, len(wf.nodes), len(wf.edges), desc))
     if hasattr(self, "_status_var"):
-        wf = next((w for w in self._workflow_cards if w._wf.id == wf_id), None)
-        if wf is not None:
-            self._status_var.set("已選擇工作流：" + wf._wf.name + "（"
-                                 + str(len(wf._wf.nodes)) + " 個節點）")
+        self._status_var.set("已選擇工作流：%s（%d 個節點）"
+                             % (wf.name, len(wf.nodes)))
+
+
+def _delete_selected(self) -> None:
+    wf_id = getattr(self, "_selected_workflow_id", None)
+    if not wf_id:
+        messagebox.showwarning("請先選工作流", "請在清單中選一個工作流。")
+        return
+    if wf_id.startswith("_builtin_"):
+        messagebox.showinfo("無法刪除", "內建手冊工作流不可刪除。")
+        return
+    if not messagebox.askyesno("確認刪除", "確定要刪除工作流「%s」？" % wf_id):
+        return
+    delete_user_workflow(self, wf_id)
 
 
 def run_selected_workflow(self) -> None:  # noqa: D401
     wf_id = getattr(self, "_selected_workflow_id", None)
     if not wf_id:
-        from tkinter import messagebox
-        messagebox.showwarning("請先選工作流", "請在上方的卡片中選一個工作流。")
+        messagebox.showwarning("請先選工作流", "請在上方的清單中選一個工作流。")
         return
-    # 模式由使用者明確選擇；不再以空白路徑隱式切換 mock。
+    # 模式由使用者明確選擇；不以空白路徑隱式切換 mock。
     path_var = getattr(self, "_wf_project_path_var", None)
     path = path_var.get().strip() if path_var is not None else ""
     real = getattr(self, "_wf_mode_var", None) is None or self._wf_mode_var.get() == "real"
     if real:
-        from tkinter import messagebox
         if not path.lower().endswith((".mxd", ".aprx")):
             messagebox.showwarning("專案路徑格式不對",
                                    "ArcGIS 專案必須是 .mxd 或 .aprx 檔案：\n" + path)
@@ -168,28 +252,14 @@ def run_selected_workflow(self) -> None:  # noqa: D401
                                    + "\n請切換執行模式為「離線示範」才能不使用 ArcGIS。")
             return
     else:
-        # 離線示範：mock 不會真的用到這個路徑，給暫存示範路徑避免空字串炸掉。
         import tempfile
         path = os.path.join(tempfile.gettempdir(), "arcgis_wf_demo", "demo.mxd")
     wf = get_workflow(self, wf_id)
     if wf is None:
-        from tkinter import messagebox
         messagebox.showerror("找不到工作流", "工作流「" + wf_id + "」不存在。")
         return
     self._wf_running = True  # type: ignore[attr-defined]
-    if self._btn_run:
-        self._btn_run.configure(state="disabled", text="執行中\u2026請稍候")
-        self._btn_demo.configure(state="disabled")
-        self._btn_clear.configure(state="disabled")
-    self._log_box.configure(state="normal")
-    self._log_box.delete("1.0", "end")
-    self._log_box.configure(state="disabled")
-    # 捲到「執行狀態」log，否則進度顯示在卡片下方被壓住，使用者看不到跑了什麼
-    # （2026-09-28：使用者回報「不知道執行了什麼」）。
-    log_frame = getattr(self, "_log_frame", None)
-    if log_frame is not None and hasattr(self, "_scroll_to"):
-        self._scroll_to(log_frame)
-    # UI 更新交給 _run_workflow_bg（主執行緒建佇列＋輪詢器），worker 執行緒不碰 Tk。
+    self._btn_wf_run.configure(state="disabled", text="執行中…請稍候")
     self._run_workflow_bg(wf, path, real=real)
 
 
@@ -208,3 +278,8 @@ def delete_user_workflow(self, wf_id: str) -> None:  # noqa: D401
         load_workflow_cards(self)
         if hasattr(self, "_status_var"):
             self._status_var.set("已刪除工作流：" + wf_id)
+
+
+__all__ = ["build_handbook_tab", "load_workflow_cards", "select_workflow",
+           "run_selected_workflow", "get_workflow", "delete_user_workflow",
+           "HEAD_BG", "RULE", "FONT_MONO"]
