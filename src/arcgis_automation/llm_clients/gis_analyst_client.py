@@ -22,6 +22,11 @@ from pathlib import Path
 from typing import Any
 from urllib import error, request
 
+from arcgis_automation.cloud_context_policy import (
+    CloudContextPolicy,
+    PathRedactor,
+    policy_for_endpoint,
+)
 from arcgis_automation.errors import ImageReadError, LLMPlanningError
 
 _GIS_ANALYST_ANALYZE_PROMPT = (
@@ -106,11 +111,14 @@ class GISAnalystClient:
     - translate_revision：加入續改時的圖層存在性檢查與配色建議
     """
 
-    def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 60.0) -> None:
+    def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 60.0,
+                 policy: CloudContextPolicy | None = None) -> None:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._model = model
         self._timeout = timeout
+        # §39：與 OpenAICompatibleClient 同一套脫敏政策（見 cloud_context_policy）。
+        self._policy = policy if policy is not None else policy_for_endpoint(base_url)
 
     def analyze_requirement(
         self, text_input: str | None, reference_image_path: str | None
@@ -130,20 +138,15 @@ class GISAnalystClient:
         return self.chat_json(_GIS_ANALYST_ANALYZE_PROMPT, content)
 
     def translate_revision(self, instruction: str, current_state: dict[str, Any]) -> dict[str, Any]:
-        user_text = (
-            f"目前專案狀態：\n{json.dumps(current_state, ensure_ascii=False)}\n\n"
-            f"續改指令：{instruction}"
-        )
-        return self.chat_json(_GIS_ANALYST_TRANSLATE_PROMPT, user_text)
+        user_payload = {"目前專案狀態": current_state, "續改指令": instruction}
+        return self.chat_json(_GIS_ANALYST_TRANSLATE_PROMPT, user_payload)
 
     def plan_operations(
         self, requirement_spec: dict[str, Any], current_state: dict[str, Any]
     ) -> list[dict[str, Any]]:
-        user_text = (
-            f"需求 spec：\n{json.dumps(requirement_spec, ensure_ascii=False)}\n\n"
-            f"目前專案狀態：\n{json.dumps(current_state, ensure_ascii=False)}"
-        )
-        result = self.chat_json(_GIS_ANALYST_PLAN_PROMPT, user_text)
+        # 傳結構、不傳先 json.dumps 好的字串：脫敏必須早於序列化（見 chat_json）。
+        user_payload = {"需求 spec": requirement_spec, "目前專案狀態": current_state}
+        result = self.chat_json(_GIS_ANALYST_PLAN_PROMPT, user_payload)
         operations = result.get("operations")
         if not isinstance(operations, list) or not all(isinstance(op, dict) for op in operations):
             raise GISResponseParseError(
@@ -152,17 +155,26 @@ class GISAnalystClient:
         return operations
 
     def chat_json(
-        self, system_prompt: str, user_content: str | list[dict[str, Any]]
+        self, system_prompt: str, user_content: str | list[dict[str, Any]] | dict[str, Any]
     ) -> dict[str, Any]:
+        # §39：redactor 每次請求一份，token 對應表不共用（共用會讓並行請求互相
+        # 把對方的 token 還原成錯誤路徑）。
+        redactor = PathRedactor(self._policy)
+        content = redactor.redact(user_content)
+        if isinstance(content, dict):
+            # 先脫敏再序列化。反過來（先 json.dumps 再脫敏）會把 Windows 路徑的
+            # `\\` 轉義一起收進 token，還原得到 `C:\\Users\\…`——一個 exists()
+            # 永遠為 False 卻不報錯的字串。
+            content = json.dumps(content, ensure_ascii=False)
         payload = {
             "model": self._model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
+                {"role": "user", "content": content},
             ],
         }
         raw_content = self._post_chat_completions(payload)
-        return _parse_json_content(raw_content)
+        return redactor.restore(_parse_json_content(raw_content))
 
     def _post_chat_completions(self, payload: dict[str, Any]) -> str:
         body = json.dumps(payload).encode("utf-8")

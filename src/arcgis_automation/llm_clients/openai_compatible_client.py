@@ -16,6 +16,11 @@ from pathlib import Path
 from typing import Any
 from urllib import error, request
 
+from arcgis_automation.cloud_context_policy import (
+    CloudContextPolicy,
+    PathRedactor,
+    policy_for_endpoint,
+)
 from arcgis_automation.errors import ImageReadError, LLMPlanningError
 
 _ANALYZE_SYSTEM_PROMPT = (
@@ -157,11 +162,15 @@ class OpenAICompatibleClient:
     一個 HTTP client 不值得為它破例。
     """
 
-    def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 60.0) -> None:
+    def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 60.0,
+                 policy: CloudContextPolicy | None = None) -> None:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._model = model
         self._timeout = timeout
+        # §39：送雲端前把絕對路徑換成可逆 token。端點是迴環位址時自動改用
+        # LOCAL_ONLY（資料沒離開這台機器，遮了只會讓模型變笨）。
+        self._policy = policy if policy is not None else policy_for_endpoint(base_url)
 
     def analyze_requirement(
         self, text_input: str | None, reference_image_path: str | None
@@ -182,20 +191,15 @@ class OpenAICompatibleClient:
         return self.chat_json(_ANALYZE_SYSTEM_PROMPT, content)
 
     def translate_revision(self, instruction: str, current_state: dict[str, Any]) -> dict[str, Any]:
-        user_text = (
-            f"目前專案狀態：\n{json.dumps(current_state, ensure_ascii=False)}\n\n"
-            f"續改指令：{instruction}"
-        )
-        return self.chat_json(_TRANSLATE_SYSTEM_PROMPT, user_text)
+        user_payload = {"目前專案狀態": current_state, "續改指令": instruction}
+        return self.chat_json(_TRANSLATE_SYSTEM_PROMPT, user_payload)
 
     def plan_operations(
         self, requirement_spec: dict[str, Any], current_state: dict[str, Any]
     ) -> list[dict[str, Any]]:
-        user_text = (
-            f"需求 spec：\n{json.dumps(requirement_spec, ensure_ascii=False)}\n\n"
-            f"目前專案狀態：\n{json.dumps(current_state, ensure_ascii=False)}"
-        )
-        result = self.chat_json(_PLAN_SYSTEM_PROMPT, user_text)
+        # 傳結構、不傳先 json.dumps 好的字串：脫敏必須早於序列化（見 chat_json）。
+        user_payload = {"需求 spec": requirement_spec, "目前專案狀態": current_state}
+        result = self.chat_json(_PLAN_SYSTEM_PROMPT, user_payload)
         operations = result.get("operations")
         if not isinstance(operations, list) or not all(isinstance(op, dict) for op in operations):
             raise LLMResponseParseError(
@@ -204,17 +208,24 @@ class OpenAICompatibleClient:
         return operations
 
     def chat_json(
-        self, system_prompt: str, user_content: str | list[dict[str, Any]]
+        self, system_prompt: str, user_content: str | list[dict[str, Any]] | dict[str, Any]
     ) -> dict[str, Any]:
+        # §39：redactor 每次請求一份。絕對路徑換成 `@pN:檔名`，回應再換回來
+        # ——LLM 看得到檔名（挑檔案需要），看不到磁碟與使用者名。
+        redactor = PathRedactor(self._policy)
+        content = redactor.redact(user_content)
+        if isinstance(content, dict):
+            # 先脫敏再序列化；反過來會把 `\\` 轉義收進 token，還原後打不開。
+            content = json.dumps(content, ensure_ascii=False)
         payload = {
             "model": self._model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
+                {"role": "user", "content": content},
             ],
         }
         raw_content = self._post_chat_completions(payload)
-        return _parse_json_content(raw_content)
+        return redactor.restore(_parse_json_content(raw_content))
 
     def _post_chat_completions(self, payload: dict[str, Any]) -> str:
         body = json.dumps(payload).encode("utf-8")
