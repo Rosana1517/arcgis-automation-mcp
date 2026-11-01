@@ -161,10 +161,30 @@ class LLMConfigMissingError(Exception):
     """啟動 RequirementIntake 需要的 LLM 環境變數沒設定。"""
 
 
+def resolve_run_engine(visible: bool = False) -> tuple[DetectedEnvironment | None, str]:
+    """決定這次執行要用哪個引擎，回傳 `(env, adapter_used)`。
+
+    可見模式（QGIS Desktop 視窗）**完全不偵測 ArcGIS**。這不是省時間的微優化：
+    `detect_environment()` 找不到 ArcGIS 時會拋 `AdapterNotFoundError`，而
+    `run_workflow` 原本在開視窗**之前**就呼叫它——實測結果是「勾了可見模式、
+    按執行」只得到「找不到任何可用的 ArcGIS Pro 或 ArcMap 安裝」，QGIS 視窗
+    從頭到尾沒出現。可見模式要的是 QGIS，不該被 ArcGIS 的存在與否綁住。
+
+    回傳 `env=None` 同時讓 `build_mcp_tools` 只登記 QGIS adapter（它本來就
+    容錯：抓不到 ArcGIS 會續行）。
+    """
+    if visible:
+        return None, ADAPTER_QGIS
+    env = engine_router.detect_environment()
+    return env, env.adapter_used
+
+
 def build_mcp_tools(
     store: JobsStore | None = None,
     preview_dir: Path | None = None,
-    detect_environment: Callable[[], DetectedEnvironment] = engine_router.detect_environment,
+    # 允許回 None：可見模式不偵測 ArcGIS（見 resolve_run_engine），而這個函式
+    # 本來就容錯——抓不到 ArcGIS 只是少登記一個 adapter，不是錯誤。
+    detect_environment: Callable[[], DetectedEnvironment | None] = engine_router.detect_environment,
     detect_qgis: Callable[[], str | None] = _detect_qgis,
     visible_session: Any = None,
 ) -> MCPTools:

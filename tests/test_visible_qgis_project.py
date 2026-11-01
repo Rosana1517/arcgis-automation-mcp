@@ -112,10 +112,18 @@ def test_dirty_project_reports_the_file_that_was_not_saved():
     assert "存回專案" in notice  # 要指出是「沒勾選」，不是「壞掉了」
 
 
-def test_dirty_project_without_file_still_warns():
-    """空白專案也可能 dirty（加了圖層）；不能因為沒有檔名就靜默。"""
+def test_dirty_blank_project_explains_what_is_lost():
+    """空白專案也可能 dirty（加了圖層）；不能因為沒有檔名就靜默。
+
+    原本用「該專案」當 fallback，句子會變成「沒有存回 該專案」——中文不該
+    有那個空格；而且對空白專案講「你的變更」，會讓一步都沒動的使用者去找
+    一個不存在的操作（畫面上那些圖層是自動化加的）。
+    """
     notice = shutdown_notice({"project": {"dirty": True, "file": ""}})
-    assert "該專案" in notice and "沒有存回" in notice
+    assert "空白專案" in notice and "沒有存檔" in notice
+    assert "圖層" in notice       # 指出消失的是什麼
+    assert "存回專案" in notice   # 指出下次怎麼留住
+    assert "該專案" not in notice  # fallback 的怪句子不能回來
 
 
 def test_saved_project_names_the_backup_file():

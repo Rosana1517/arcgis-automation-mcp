@@ -196,7 +196,7 @@ def run_workflow(
     if not real:
         return execute_workflow(workflow, _demo_mcp(), project_path,
                                 progress_callback=progress_callback)
-    env = composition_root.engine_router.detect_environment()
+    env, adapter = composition_root.resolve_run_engine(visible)
     store = jobs_store.open_or_restore(log=lambda *_a, **_k: None)
     # 可見模式：project_path 是**要給 QGIS 開的專案**（.qgs／.qgz），不是 ArcGIS
     # 的 .mxd。留空＝空白專案，job 記錄要如實寫成空白，不能假裝有專案。
@@ -205,7 +205,7 @@ def run_workflow(
         job_project = "<可見模式：QGIS 空白專案>"
     # **先建 job 再開視窗**：開視窗要 14–21 秒且可能失敗，失敗時 job 已經存在，
     # 才有地方留下「為什麼沒開起來」——最需要追查的情境不能沒有紀錄。
-    job_id = store.create_job(job_project, env.adapter_used, {})
+    job_id = store.create_job(job_project, adapter, {})
     # 只有「真的要求了可見模式」才留記錄——沒要求就沒有需要事後解釋的東西，
     # 每輪都寫一筆 requested=False 只是噪音（且會打破既有 run 的 audit 契約）。
     session = None

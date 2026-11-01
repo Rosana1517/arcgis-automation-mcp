@@ -89,7 +89,9 @@ def shutdown_notice(state: dict) -> str:
     只有真的發生事才講——每次都跳警告等於訓練使用者忽略警告。
     """
     project = (state or {}).get("project") or {}
-    path = project.get("file") or "該專案"
+    # 不要用「該專案」當 fallback：它會讓句子變成「沒有存回 該專案」（中文
+    # 不該有那個空格），而且空白專案的處境跟「有檔但沒存」完全是兩件事。
+    path = project.get("file") or ""
     if project.get("saved"):
         note = "已把變更存回 %s（原檔備份：%s）。" % (
             path, os.path.basename(project.get("backup") or ""))
@@ -106,6 +108,11 @@ def shutdown_notice(state: dict) -> str:
         return "存回 %s 失敗（備份仍在：%s）。" % (
             path, os.path.basename(project.get("backup") or ""))
     if project.get("dirty"):
+        if not path:
+            # 空白專案：使用者可能一步都沒動，看到圖層出現只是自動化做的。
+            # 講「你的變更」會讓他找一個根本不存在的操作。
+            return ("QGIS 已關閉；空白專案沒有存檔，視窗裡出現的東西（含自動化"
+                    "加的圖層）都已經消失。要留下成果請指定 .qgs 並勾「存回專案」。")
         return ("QGIS 已關閉；你在視窗裡做的變更沒有存回 %s（沒有勾選「存回專案」，"
                 "自動化不改寫原專案檔）。" % path)
     return ""
