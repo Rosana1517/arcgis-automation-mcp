@@ -15,7 +15,10 @@ import os
 import pytest
 
 from arcgis_automation.visible_qgis_env import VisibleQgisError
-from arcgis_automation.visible_qgis_project import discard_notice, resolve_project_path
+from arcgis_automation.visible_qgis_project import (
+    resolve_project_path,
+    shutdown_notice,
+)
 
 
 # ── resolve_project_path ───────────────────────────────────────────────────
@@ -92,23 +95,67 @@ def test_real_qgz_archive_is_accepted(tmp_path):
     assert resolve_project_path(str(archive)).endswith("ok.qgz")
 
 
-# ── discard_notice ─────────────────────────────────────────────────────────
+# ── shutdown_notice ────────────────────────────────────────────────────────
 
 
 def test_clean_project_says_nothing():
     """沒改東西就不要講話——否則使用者會學會忽略這類警告。"""
-    assert discard_notice({}) == ""
-    assert discard_notice({"project": {"dirty": False, "file": "P:/a.qgs"}}) == ""
-    assert discard_notice({"project": {}}) == ""
+    assert shutdown_notice({}) == ""
+    assert shutdown_notice({"project": {"dirty": False, "file": "P:/a.qgs"}}) == ""
+    assert shutdown_notice({"project": {}}) == ""
 
 
 def test_dirty_project_reports_the_file_that_was_not_saved():
-    notice = discard_notice({"project": {"dirty": True, "file": "P:/a.qgs"}})
+    notice = shutdown_notice({"project": {"dirty": True, "file": "P:/a.qgs"}})
     assert "P:/a.qgs" in notice
     assert "沒有存回" in notice
+    assert "存回專案" in notice  # 要指出是「沒勾選」，不是「壞掉了」
 
 
 def test_dirty_project_without_file_still_warns():
     """空白專案也可能 dirty（加了圖層）；不能因為沒有檔名就靜默。"""
-    notice = discard_notice({"project": {"dirty": True, "file": ""}})
+    notice = shutdown_notice({"project": {"dirty": True, "file": ""}})
     assert "該專案" in notice and "沒有存回" in notice
+
+
+def test_saved_project_names_the_backup_file():
+    """存回去了就要講備份在哪——那是使用者唯一的退路。"""
+    notice = shutdown_notice({"project": {
+        "dirty": True, "file": "P:/a.qgs", "saved": True,
+        "backup": "P:/a.backup-20261101-133600.qgs",
+        "file_version": "3.44.15-Solothurn", "app_version": "3.44.15-Solothurn"}})
+    assert "已把變更存回" in notice
+    assert "a.backup-20261101-133600.qgs" in notice
+    assert "舊版" not in notice  # 同版本不該嚇人
+
+
+def test_version_upgrade_is_reported():
+    """存檔會把專案升到當前 QGIS 格式，舊版之後可能打不開——這件事要說。"""
+    notice = shutdown_notice({"project": {
+        "dirty": True, "file": "P:/a.qgs", "saved": True, "backup": "P:/a.bak.qgs",
+        "file_version": "3.28.3-Firenze", "app_version": "3.44.15-Solothurn"}})
+    assert "3.28.3-Firenze" in notice and "3.44.15-Solothurn" in notice
+    assert "舊版" in notice and "備份" in notice
+
+
+def test_patch_level_difference_is_not_a_version_warning():
+    """3.44.5 → 3.44.15 是同一個格式，不該跳版本警告。"""
+    notice = shutdown_notice({"project": {
+        "dirty": True, "file": "P:/a.qgs", "saved": True, "backup": "P:/a.bak.qgs",
+        "file_version": "3.44.5", "app_version": "3.44.15-Solothurn"}})
+    assert "舊版" not in notice
+
+
+def test_backup_failure_blocks_the_write():
+    """備份失敗就不寫——沒有退路的寫入等於不可逆，寧可這次不存。"""
+    notice = shutdown_notice({"project": {
+        "dirty": True, "file": "P:/a.qgs", "saved": False,
+        "save_reason": "backup_failed", "error": "拒絕存取"}})
+    assert "備份原檔失敗" in notice and "拒絕存取" in notice
+
+
+def test_write_failure_still_points_at_the_backup():
+    notice = shutdown_notice({"project": {
+        "dirty": True, "file": "P:/a.qgs", "saved": False,
+        "save_reason": "write_failed", "backup": "P:/a.bak.qgs"}})
+    assert "失敗" in notice and "a.bak.qgs" in notice

@@ -71,7 +71,8 @@ def _switch_tab(self, tab_name: str) -> None:  # noqa: D401
 
 
 def run_workflow_in_background(self, wf, project_path: str, real: bool = False,
-                               visible: bool = False) -> None:  # noqa: D401
+                               visible: bool = False,
+                               save_project: bool = False) -> None:  # noqa: D401
     """背景執行緒：透過服務層執行工作流（真跑或示範），把進度事件丟進
     self._wf_queue。編排職責（組環境→開 store→組 adapter→跑 DAG）已收進
     arcgis_automation.workflow.service——GUI 不再兼任 Orchestrator
@@ -96,17 +97,19 @@ def run_workflow_in_background(self, wf, project_path: str, real: bool = False,
         result = workflow_service.run_workflow(wf, project_path, real=real,
                                                visible=visible,
                                                progress_callback=_progress,
-                                               status_callback=_status)
+                                               status_callback=_status,
+                                               save_project=save_project)
         q.put(("done", result.all_succeeded, result.success_count, result.failure_count))
     except Exception as exc:  # noqa: BLE001
         q.put(("error", str(exc)))
 
 
-def _visible_project_note(project_path: str) -> str:  # noqa: D401
+def _visible_project_note(project_path: str, save_project: bool = False) -> str:  # noqa: D401
     """執行前就講清楚「開哪個專案、變更會不會留下」——事後再解釋已經來不及。"""
     if project_path.lower().endswith((".qgs", ".qgz")):
-        return ("會在該視窗載入你的專案：%s。執行期間的變更（樣式、新增圖層）"
-                "不會存回原檔。" % project_path)
+        tail = ("執行後會把變更存回這個檔，原檔會先備份一份。" if save_project
+                else "執行期間的變更不會存回原檔。")
+        return "會在該視窗載入你的專案：%s。%s" % (project_path, tail)
     if project_path:
         # 背景模式的 .mxd／.aprx 留在同一欄是最常見的誤用；先講，不要等 20 秒。
         return ("「%s」不是 QGIS 專案（.qgs／.qgz）；可見模式需要 QGIS 專案，"
@@ -116,7 +119,7 @@ def _visible_project_note(project_path: str) -> str:  # noqa: D401
 
 
 def _run_workflow_bg(self, wf, project_path: str, real: bool = False,
-                     visible: bool = False) -> None:  # noqa: D401
+                     visible: bool = False, save_project: bool = False) -> None:  # noqa: D401
     """主執行緒：預填節點執行表、建立事件佇列、啟動 worker 與輪詢器。"""
     import queue as _queue
     import threading
@@ -140,7 +143,7 @@ def _run_workflow_bg(self, wf, project_path: str, real: bool = False,
         self.exec_log("可見模式：會開啟 QGIS Desktop 視窗，圖層與處理結果會即時"
                       "顯示在 QGIS 自己的介面上。", "step")
         # 先講清楚，避免使用者在那個視窗裡改了半天樣式，關窗後全部消失。
-        self.exec_log(_visible_project_note(project_path), "muted")
+        self.exec_log(_visible_project_note(project_path, save_project), "muted")
     elif visible:
         self.exec_log("可見模式只在「真實 ArcGIS」模式生效；離線示範不會開啟引擎視窗。")
     elif real:
@@ -150,7 +153,8 @@ def _run_workflow_bg(self, wf, project_path: str, real: bool = False,
                       "需要真實環境的節點會標為「略過」，不是錯誤。")
     self._wf_queue = _queue.Queue()  # type: ignore[attr-defined]
     threading.Thread(target=run_workflow_in_background,
-                     args=(self, wf, project_path, real, show_window),
+                     args=(self, wf, project_path, real, show_window,
+                           bool(save_project and show_window)),
                      daemon=True).start()
     self._poll_wf_queue()
 

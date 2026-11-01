@@ -85,11 +85,14 @@ def browse_output_dir(output_var, parent_window=None) -> None:
 
 
 def visible_mode_check(parent):
-    """「顯示引擎視窗（可見模式）」勾選框，回傳 (BooleanVar, Checkbutton)。
+    """「顯示引擎視窗」＋「執行後存回專案」，回傳 (BooleanVar, Checkbutton, save_var)。
 
     可用性由服務層 `visible_engine_status()` 的**靜態**檢查決定（不啟動
     QGIS，否則勾選框會卡 20 秒）。引擎不可用時停用勾選框並在右側顯示原因
     ——用常駐小字而不是彈窗，因為彈窗會在每次進頁面時擋住操作。
+
+    「存回專案」預設關閉：寫回使用者的 .qgs 會用當前 QGIS 版本重寫整份專案，
+    舊版可能就打不開。開啟時仍會先備份原檔（見 `visible_qgis_project`）。
     """
     from tkinter import ttk
 
@@ -97,19 +100,33 @@ def visible_mode_check(parent):
     from gui_theme import FONT_CJK, MUTED, SURFACE
 
     var = tk.BooleanVar(value=False)
+    save_var = tk.BooleanVar(value=False)
     status = workflow_service.visible_engine_status()
     available = bool(status.get("available"))
     check = ttk.Checkbutton(parent, text="顯示引擎視窗（可見模式）", variable=var,
                             state="normal" if available else "disabled")
     check.pack(side="left")
-    # 可見模式開哪個專案由「專案檔」欄決定：.qgs／.qgz 就載入它，留空則開
-    # 空白專案。無論哪一種都**不寫回原檔**（見 visible_qgis_project 的說明），
-    # 所以在勾選當下就講清楚，不能等他改完才發現全沒了。
-    hint = ("（不指定專案＝空白專案；選 .qgs 會載入，但變更不會存回）" if available
-            else status.get("reason", ""))
-    tk.Label(parent, text=hint, font=(FONT_CJK, 8), fg=MUTED, bg=SURFACE,
-             anchor="w").pack(side="left", padx=(8, 0))
-    return var, check
+    save_check = ttk.Checkbutton(parent, text="執行後存回專案", variable=save_var,
+                                 state="disabled")
+    save_check.pack(side="left", padx=(12, 0))
+    hint_var = tk.StringVar()
+    tk.Label(parent, textvariable=hint_var, font=(FONT_CJK, 8), fg=MUTED,
+             bg=SURFACE, anchor="w").pack(side="left", padx=(8, 0))
+
+    def _refresh(*_args):
+        on = available and bool(var.get())
+        save_check.configure(state="normal" if on else "disabled")
+        if not available:
+            hint_var.set(status.get("reason", ""))
+        elif save_var.get() and on:
+            hint_var.set("（載入你選的 .qgs，執行後存回；原檔會先備份）")
+        else:
+            hint_var.set("（不指定專案＝空白專案；變更不會存回）")
+
+    var.trace_add("write", _refresh)
+    save_var.trace_add("write", _refresh)
+    _refresh()
+    return var, check, save_var
 
 
 __all__ = ["_StructuredLog", "browse_project", "browse_image",

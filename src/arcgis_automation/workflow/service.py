@@ -119,7 +119,8 @@ def _tick_wait(on_status: StatusCallback, stop: threading.Event) -> None:
 
 
 def _open_visible_session(on_status: StatusCallback | None = None,
-                          project_path: str = "") -> Any:
+                          project_path: str = "",
+                          save_project: bool = False) -> Any:
     """啟動 QGIS 視窗並回傳 session；失敗拋 VisibleQgisError（訊息可直接顯示）。
 
     握手實測 14–21 秒。這段期間 GUI 收不到任何事件，使用者會看到第一列卡在
@@ -132,11 +133,14 @@ def _open_visible_session(on_status: StatusCallback | None = None,
     if not status["available"]:
         raise VisibleQgisError(status["reason"])
     project = resolve_project_path(project_path)
-    session = QgisVisibleSession(status["qgis_root"], project_path=project)
+    session = QgisVisibleSession(status["qgis_root"], project_path=project,
+                                 save_project=bool(save_project and project))
     _notify(on_status, "正在啟動 QGIS Desktop 視窗…首次啟動約需 15–25 秒，請稍候。")
     if project:
-        _notify(on_status, "會在該視窗載入你的專案：%s（執行期間的變更不會存回"
-                           "原檔）。" % os.path.basename(project))
+        _notify(on_status, "會在該視窗載入你的專案：%s（%s）。"
+                % (os.path.basename(project),
+                   "執行後會存回並先備份原檔" if save_project
+                   else "執行期間的變更不會存回"))
     stop = threading.Event()
     if on_status is not None:
         threading.Thread(target=_tick_wait, args=(on_status, stop),
@@ -150,11 +154,11 @@ def _open_visible_session(on_status: StatusCallback | None = None,
 
 
 def _close_visible_session(session: Any, on_status: StatusCallback | None) -> None:
-    """關窗並回報「有沒有變更被丟棄」——不寫回原檔是刻意的，但不能靜默。"""
-    from arcgis_automation.visible_qgis_project import discard_notice
+    """關窗並回報存檔結果——寫不寫、備份在哪、有沒有變更被丟棄，都不能靜默。"""
+    from arcgis_automation.visible_qgis_project import shutdown_notice
 
     try:
-        notice = discard_notice(session.close() or {})
+        notice = shutdown_notice(session.close() or {})
     except Exception:  # noqa: BLE001 — 關不掉視窗不該蓋掉執行結果
         return
     if notice:
@@ -169,6 +173,7 @@ def run_workflow(
     visible: bool = False,
     progress_callback: ProgressCallback | None = None,
     status_callback: StatusCallback | None = None,
+    save_project: bool = False,
 ) -> WorkflowExecutionResult:
     """執行整條工作流——GUI 的唯一執行入口。
 
@@ -209,7 +214,8 @@ def run_workflow(
             "kind": "visible_mode_requested", "requested": True,
             "engine": "qgis", "project": job_project})
         try:
-            session = _open_visible_session(status_callback, project_path)
+            session = _open_visible_session(status_callback, project_path,
+                                            save_project)
         except Exception as exc:
             store.record_agent_audit(job_id, {
                 "kind": "visible_mode_failed", "requested": True,

@@ -63,7 +63,7 @@ def build_handbook_tab(self) -> None:  # noqa: D401
     # 可見模式：QGIS Desktop 視窗會真的出現在畫面上（可用性判斷在服務層）
     vis_row = tk.Frame(cfg_body, bg=SURFACE)
     vis_row.pack(fill="x", pady=(4, 0))
-    self._wf_visible_var, self._wf_visible_chk = visible_mode_check(vis_row)
+    self._wf_visible_var, self._wf_visible_chk, self._wf_save_var = visible_mode_check(vis_row)
 
     proj_row = tk.Frame(cfg_body, bg=SURFACE)
     proj_row.pack(fill="x", pady=(6, 0))
@@ -249,11 +249,11 @@ def run_selected_workflow(self) -> None:  # noqa: D401
     real = getattr(self, "_wf_mode_var", None) is None or self._wf_mode_var.get() == "real"
     visible_var = getattr(self, "_wf_visible_var", None)
     visible = bool(visible_var is not None and visible_var.get())
-    if real and visible:
-        # 可見模式走 QGIS：專案欄填 .qgs／.qgz 就載入它，留空則開空白專案。
-        # 格式與存在性由服務層驗（錯誤會進執行日誌），這裡不重複一套判斷。
-        pass
-    elif real:
+    save_var = getattr(self, "_wf_save_var", None)
+    save = bool(save_var is not None and save_var.get())
+    # 可見模式走 QGIS：專案欄填 .qgs／.qgz 就載入它，留空則開空白專案。
+    # 格式與存在性由服務層驗（錯誤會進執行日誌），這裡不重複一套判斷。
+    if real and not visible:
         if not path.lower().endswith((".mxd", ".aprx")):
             messagebox.showwarning("專案路徑格式不對",
                                    "ArcGIS 專案必須是 .mxd 或 .aprx 檔案：\n" + path)
@@ -263,7 +263,7 @@ def run_selected_workflow(self) -> None:  # noqa: D401
                                    "找不到這個專案檔，請確認路徑：\n" + path
                                    + "\n請切換執行模式為「離線示範」才能不使用 ArcGIS。")
             return
-    else:
+    elif not real:
         import tempfile
         path = os.path.join(tempfile.gettempdir(), "arcgis_wf_demo", "demo.mxd")
     wf = get_workflow(self, wf_id)
@@ -272,7 +272,7 @@ def run_selected_workflow(self) -> None:  # noqa: D401
         return
     self._wf_running = True  # type: ignore[attr-defined]
     self._btn_wf_run.configure(state="disabled", text="執行中…請稍候")
-    self._run_workflow_bg(wf, path, real=real, visible=visible)
+    self._run_workflow_bg(wf, path, real=real, visible=visible, save_project=save)
 
 
 def get_workflow(self, wf_id: str):  # noqa: D401

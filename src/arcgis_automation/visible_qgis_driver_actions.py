@@ -14,22 +14,77 @@ def _project_layer_names():
     return [layer.name() for layer in QgsProject.instance().mapLayers().values()]
 
 
-def _project_state():
-    """專案現況：檔案路徑、是否 dirty、圖層數。
+def _version_text(version):
+    """`QgsProjectVersion` → `"3.44.15-Solothurn"`。
 
-    `dirty` 是「關窗時有沒有東西被丟掉」的唯一依據。我們**刻意不寫回原檔**：
-    QGIS 存檔會用當前版本把整份專案重寫一遍，之後用舊版 QGIS 可能就打不開
-    ——自動化工具不該替使用者做這種不可逆的格式升級。代價是「有變更被丟棄」
-    必須誠實回報，不能靜默。
+    **`str()` 沒用**（回 `<QgsProjectVersion object at 0x...>`），要 `.text()`；
+    而且這個物件不是 JSON 可序列化的——直接塞進 result 會讓 `_write` 拋
+    TypeError，把整個 tick 鏈打死（實測踩過）。
     """
     try:
-        from qgis.core import QgsProject
-        project = QgsProject.instance()
-        return {"file": project.fileName() or "",
-                "dirty": bool(project.isDirty()),
-                "layers": len(project.mapLayers())}
-    except Exception as exc:  # noqa: BLE001
-        return {"file": "", "dirty": False, "layers": 0, "error": str(exc)}
+        return version.text() or ""
+    except AttributeError:
+        return str(version or "")
+
+
+def _project_state():
+    """專案現況：檔案路徑、是否 dirty、圖層數、寫出這個檔的 QGIS 版本。
+
+    `dirty` 是「關窗時有沒有東西被丟掉」的唯一依據。預設**不寫回原檔**：
+    QGIS 存檔會用當前版本把整份專案重寫一遍，之後用舊版可能就打不開。
+    使用者明確要求存回時才寫，而且一定先備份（見 `_save_project_if_requested`）。
+
+    **核心欄位不包 try**：包了就會把「讀不到」變成「空白專案」，握手於是
+    回報「專案沒載入」——錯誤訊息指向錯的方向（實測踩過：3.44.15 沒有
+    `fileVersion()`，整個 state 被吞成空 dict）。只有版本欄位是選配。
+    """
+    from qgis.core import QgsProject
+    project = QgsProject.instance()
+    state = {"file": project.fileName() or "",
+             "dirty": bool(project.isDirty()),
+             "layers": len(project.mapLayers())}
+    try:
+        # 3.44.15 沒有 `fileVersion()`（實測 AttributeError），正確成員是
+        # `lastSaveVersion()`，而且回的是 QgsProjectVersion 物件，不是字串。
+        state["file_version"] = _version_text(project.lastSaveVersion())
+    except Exception as exc:  # noqa: BLE001 — 版本只是附加資訊，不該擋存檔
+        state["file_version_error"] = str(exc)
+    return state
+
+
+def _backup_path(path):
+    """備份到**同一個目錄**：備份要能直接開得起來，相對路徑才不會斷。"""
+    stem, ext = os.path.splitext(path)
+    return "%s.backup-%s%s" % (stem, time.strftime("%Y%m%d-%H%M%S"), ext)
+
+
+def _save_project_if_requested():
+    """把變更存回原專案。**先備份，備份失敗就不寫。**
+
+    版本風險是這裡唯一不可逆的東西：QGIS 會用當前版本重寫整份專案，之後用
+    舊版可能打不開。備份（同目錄，相對路徑仍有效）把它變成可回復的，所以
+    不必因為版本不同就拒絕——但要如實回報版本變了，讓使用者自己決定。
+    """
+    from qgis.core import Qgis, QgsProject
+    project = QgsProject.instance()
+    path = project.fileName()
+    if not path:
+        return {"saved": False, "save_reason": "no_file"}
+    if not project.isDirty():
+        return {"saved": False, "save_reason": "clean"}
+    # 版本必須在 write() **之前**讀：寫完之後 lastSaveVersion() 就是當前版本了，
+    # 那樣「原檔是哪一版寫的」這個資訊會永遠消失。
+    written_by = _project_state().get("file_version", "")
+    backup = _backup_path(path)
+    try:
+        import shutil
+        shutil.copy2(path, backup)
+    except OSError as exc:
+        return {"saved": False, "save_reason": "backup_failed", "error": str(exc)}
+    ok = bool(project.write())
+    return {"saved": ok, "backup": backup,
+            "save_reason": "" if ok else "write_failed",
+            "file_version": written_by, "app_version": Qgis.QGIS_VERSION}
 
 
 def _zoom_if_outside(layer):

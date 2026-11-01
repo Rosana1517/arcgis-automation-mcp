@@ -193,9 +193,10 @@ def test_visible_path_forwards_status_callback(monkeypatch):
     mcp.for_job.return_value = "mcp-7"
     seen: dict = {}
 
-    def fake_open(on_status=None, project_path=""):
+    def fake_open(on_status=None, project_path="", save_project=False):
         seen["status"] = on_status
         seen["project"] = project_path
+        seen["save"] = save_project
         session = mock.Mock()
         session.close.return_value = {}
         return session
@@ -209,10 +210,11 @@ def test_visible_path_forwards_status_callback(monkeypatch):
 
     sentinel = object()
     service.run_workflow(_wf(), "P:/demo.qgs", real=True, visible=True,
-                         status_callback=sentinel)
+                         status_callback=sentinel, save_project=True)
     assert seen["status"] is sentinel
-    # 專案路徑要原樣交給開窗那一步——否則「載入使用者專案」只是個說法。
+    # 專案路徑與存回旗標都要原樣交給開窗那一步——否則「載入／存回專案」只是說法。
     assert seen["project"] == "P:/demo.qgs"
+    assert seen["save"] is True
 
 
 def test_visible_path_labels_blank_project_in_job(monkeypatch):
@@ -229,14 +231,15 @@ def test_visible_path_labels_blank_project_in_job(monkeypatch):
     monkeypatch.setattr(service.composition_root, "build_mcp_tools", lambda **kw: mcp)
     monkeypatch.setattr(service, "execute_workflow", lambda *a, **k: "RESULT")
     monkeypatch.setattr(service, "_open_visible_session",
-                        lambda on_status=None, project_path="": mock.Mock())
+                        lambda on_status=None, project_path="", save_project=False:
+                        mock.Mock())
 
     service.run_workflow(_wf(), "", real=True, visible=True)
     assert store.create_job.call_args[0][0] == "<可見模式：QGIS 空白專案>"
 
 
 def test_close_visible_session_reports_discarded_changes():
-    """關窗時若有未保存變更，必須回報——我們刻意不寫回原檔，不能連講都不講。"""
+    """關窗時若有未保存變更，必須回報——沒勾「存回專案」就不能連講都不講。"""
     messages = []
     session = mock.Mock()
     session.close.return_value = {"project": {"dirty": True, "file": "P:/a.qgs"}}
@@ -244,6 +247,20 @@ def test_close_visible_session_reports_discarded_changes():
     service._close_visible_session(session, messages.append)
     assert len(messages) == 1
     assert "P:/a.qgs" in messages[0] and "沒有存回" in messages[0]
+
+
+def test_close_visible_session_reports_saved_with_backup():
+    """存回去了也要回報——使用者需要知道備份在哪裡。"""
+    messages = []
+    session = mock.Mock()
+    session.close.return_value = {"project": {
+        "dirty": True, "file": "P:/a.qgs", "saved": True,
+        "backup": "P:/a.backup-1.qgs",
+        "file_version": "3.44.15-Solothurn", "app_version": "3.44.15-Solothurn"}}
+
+    service._close_visible_session(session, messages.append)
+    assert "已把變更存回" in messages[0]
+    assert "a.backup-1.qgs" in messages[0]
 
 
 def test_close_visible_session_survives_close_failure():

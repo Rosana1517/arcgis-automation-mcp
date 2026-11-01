@@ -10,13 +10,12 @@ build」的成果錯配；參數也共用 `QgisAdapter._run` 這唯一執行點�
 還沒展開）以及「為什麼演算法一定要背景跑」「為什麼 `context`/`feedback` 必須
 存活到回呼」——那些都屬於 driver 那一側，寫在 `visible_qgis_driver.py` 的說明裡。
 
-## 專案：可以開使用者的 `.qgs`，但**絕不寫回**
+## 專案：可以開使用者的 `.qgs`；寫回要明確要求，而且先備份
 
 實測（2026-11-01）`--code` 在專案**載入之後**才執行（t=0 時 `fileName()` 已有
-值、圖層已就位），沒有「圖層被即將載入的專案蓋掉」的競態；載入失敗寧可報錯，
-也不給一個看起來正常的空白視窗。不寫回原檔是刻意的：QGIS 存檔會用當前版本
-重寫整份專案，之後用舊版可能就打不開——自動化工具不該做這種不可逆的格式
-升級。代價是「有變更被丟棄」必須誠實回報（`close()` 回傳的 `project.dirty`）。
+值），沒有「圖層被即將載入的專案蓋掉」的競態；載入失敗寧可報錯，也不給一個
+看起來正常的空白視窗。預設不寫回：QGIS 存檔會用當前版本重寫整份專案，之後
+用舊版可能打不開。`save_project=True` 才寫，且一定先備份讓它可回復。
 
 **關窗前必須 `setDirty(False)`**：專案一 dirty（加過圖層就算），`closeEvent`
 會彈「是否儲存？」modal，進程不結束 → host 等 timeout 後 `taskkill /F`
@@ -29,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -84,11 +84,12 @@ class QgisVisibleSession:
     supports_hard_kill = True
 
     def __init__(self, qgis_root: str, ready_timeout: float = READY_TIMEOUT_SECONDS,
-                 project_path: str = ""):
+                 project_path: str = "", save_project: bool = False):
         self.qgis_root = qgis_root
         self.ready_timeout = ready_timeout
-        # 空字串＝空白專案（預設）。指定了就開該專案，但**絕不寫回**。
+        # 空字串＝空白專案（預設）。指定了就開該專案；save_project 才寫回原檔。
         self.project_path = project_path
+        self.save_project = bool(save_project)
         self.session_dir = tempfile.mkdtemp(prefix="qgis_visible_")
         self._proc: subprocess.Popen | None = None
         self._seq = 0
@@ -101,6 +102,7 @@ class QgisVisibleSession:
         env["QGIS_VISIBLE_POLL_MS"] = "400"
         env["QGIS_VISIBLE_ACTIONS"] = DRIVER_ACTIONS_PATH
         env["QGIS_VISIBLE_PROJECT"] = self.project_path
+        env["QGIS_VISIBLE_SAVE"] = "1" if self.save_project else ""
         # 標題帶入可辨識字串：使用者一眼知道這是我們開的視窗，
         # 自動化腳本也能用標題找到它（不必只靠 PID）。
         env["QGIS_VISIBLE_LABEL"] = "QGIS 可見模式 — %s" % os.path.basename(
@@ -130,9 +132,8 @@ class QgisVisibleSession:
             % (self.ready_timeout, ready_timeout_hint(self.project_path)))
 
     def _require_project_loaded(self, info: dict) -> None:
-        """指定了專案卻沒載入 → 寧可失敗也不要「看起來成功」：否則使用者拿到
-        的是一個空白 QGIS 視窗，所有圖層都加在空白專案上，而他以為在看自己的
-        地圖。"""
+        """指定了專案卻沒載入 → 寧可失敗也不要「看起來成功」：否則使用者拿到的
+        是一個空白 QGIS 視窗，所有圖層都加在空白專案上，而他以為在看自己的地圖。"""
         if not self.project_path or info.get("project_loaded"):
             return
         raise VisibleQgisError(
@@ -140,11 +141,10 @@ class QgisVisibleSession:
             "版本寫出，或專案內的資料來源已失效）" % self.project_path)
 
     def close(self, timeout: float = 10.0) -> dict[str, Any]:
-        """關閉 QGIS，回傳 shutdown 結果（含專案狀態）。
+        """關閉 QGIS，回傳 shutdown 結果（含專案狀態與存檔結果）。
 
-        Qt 不理 terminate()，所以先請 driver 關窗，逾時才用 taskkill /F /T
-        整個進程樹。回傳值讓呼叫端能回報「有沒有變更被丟棄」——我們刻意
-        不寫回原檔，這件事不能靜默。
+        Qt 不理 terminate()，所以先請 driver 關窗，逾時才用 taskkill /F /T。
+        回傳值讓呼叫端能回報「存了沒有／有沒有變更被丟棄」——這兩件事都不能靜默。
         """
         if self._proc is None:
             return {}
@@ -156,7 +156,9 @@ class QgisVisibleSession:
     def _shutdown_process(self, proc: subprocess.Popen, timeout: float) -> dict[str, Any]:
         result: dict[str, Any] = {}
         try:
-            result = self.call("shutdown", timeout=3.0)
+            # 8 秒而非 3 秒：要求存回時 driver 要先備份再寫檔，大專案會超過 3 秒。
+            # 逾時就收不到存檔結果，呼叫端會誤報成「沒有存回」。
+            result = self.call("shutdown", timeout=8.0)
         except Exception:  # noqa: BLE001 — 關閉階段的失敗不該掩蓋原始錯誤
             pass
         if self._wait_dead(proc, timeout):
@@ -183,15 +185,7 @@ class QgisVisibleSession:
 
     def _cleanup_session_dir(self) -> None:
         """清掉協定用的暫存目錄；殘留只會累積，沒有保留價值。"""
-        try:
-            for name in os.listdir(self.session_dir):
-                try:
-                    os.remove(os.path.join(self.session_dir, name))
-                except OSError:
-                    pass
-            os.rmdir(self.session_dir)
-        except OSError:
-            pass
+        shutil.rmtree(self.session_dir, ignore_errors=True)
 
     def __enter__(self) -> "QgisVisibleSession":
         self.start()

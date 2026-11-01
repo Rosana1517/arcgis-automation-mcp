@@ -66,8 +66,9 @@ except (TypeError, ValueError):
 SESSION = os.environ.get("QGIS_VISIBLE_SESSION", "")
 LABEL = os.environ.get("QGIS_VISIBLE_LABEL", "")
 ACTIONS_PATH = os.environ.get("QGIS_VISIBLE_ACTIONS", "")
-# 要 QGIS 開的專案檔（空字串＝維持空白專案）。**不寫回原檔**，見 _project_state。
+# 要 QGIS 開的專案檔（空字串＝維持空白專案）。是否寫回原檔由 host 明確指定。
 PROJECT = os.environ.get("QGIS_VISIBLE_PROJECT", "")
+SAVE_PROJECT = os.environ.get("QGIS_VISIBLE_SAVE", "") == "1"
 
 _ASYNC = object()  # _dispatch 回傳此哨兵＝「已排進背景，先不要寫 result」
 
@@ -131,8 +132,11 @@ def _dispatch(cmd):
     action = cmd.get("action")
     if action == "shutdown":
         # 帶回專案狀態：host 要靠 dirty 判斷「使用者在視窗裡改的東西被丟掉了」，
-        # 這件事不能只有我們知道（我們刻意不寫回原檔）。
-        return {"ok": True, "shutdown": True, "project": _project_state()}
+        # 這件事不能只有我們知道。存回是明確要求才做的事，且一定先備份。
+        state = _project_state()
+        if SAVE_PROJECT:
+            state.update(_save_project_if_requested())
+        return {"ok": True, "shutdown": True, "project": state}
     handler = _ACTIONS.get(action)
     if handler is None:
         return {"ok": False, "error": "未知的 action：%r" % (action,)}
@@ -146,7 +150,10 @@ def _same_path(left, right):
 
 def _announce_ready():
     """握手訊號：有指定專案時，這裡才代表「QGIS 起來了**而且**專案進來了」。"""
-    info = _project_state()
+    try:
+        info = _project_state()
+    except Exception:  # noqa: BLE001 — 絕不讓例外從 QTimer 的回呼冒出去
+        info = {"file": ""}
     loaded = bool(info["file"]) and _same_path(info["file"], PROJECT)
     timed_out = time.monotonic() >= _state["ready_deadline"]
     if not loaded and not timed_out:
@@ -226,12 +233,32 @@ def _tick():
         if result is _ASYNC:
             _schedule()
             return
-        _write("result.json", {"seq": _state["seq"], "result": result})
+        _write_result(result)
         if result.get("shutdown"):
             _state["stop"] = True
             _close_window()
             return
     _schedule()
+
+
+def _write_result(result):
+    """結果一定要寫得出去；寫不出去就寫「寫不出去」，但**絕不能斷了 tick 鏈**。
+
+    實測踩過：result 裡混進不可 JSON 序列化的 Qt 物件（`QgsProjectVersion`）→
+    `json.dump` 拋 TypeError → 例外從 QTimer 回呼冒出去 → 之後不再排程 → 心跳
+    停止、host 判「失聰」，真正的原因一個字都沒回報。指令失敗可以，司機不能死。
+    """
+    try:
+        _write("result.json", {"seq": _state["seq"], "result": result})
+        return
+    except Exception as exc:  # noqa: BLE001
+        reason = repr(exc)
+    try:
+        _write("result.json", {"seq": _state["seq"],
+                               "result": {"ok": False,
+                                          "error": "結果無法序列化：%s" % reason}})
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _schedule():
