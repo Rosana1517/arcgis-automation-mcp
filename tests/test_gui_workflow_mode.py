@@ -67,6 +67,90 @@ def test_visible_run_warns_before_arcgis_project_is_rejected(monkeypatch):
     assert "空白專案" not in joined  # 不能一邊說會載入、一邊說空白
 
 
+def test_handbook_forwards_save_flag_to_background_run(monkeypatch):
+    """分頁要把「存回」旗標讀出來交給背景執行。
+
+    `gui_workflow_tabs` 在補這條之前**沒有任何測試載入過**——所以
+    `visible_mode_check` 從 2-tuple 改成 3-tuple 時，舊解包只會在 GUI 啟動
+    那一刻炸（EXE 煙霧只驗 CLI，抓不到）。這裡用假 self 直接跑分頁函式，
+    不需要 Tk。
+
+    契約：旗標照實傳（`save_project` 反映勾選，不管可見模式開沒開）；
+    要不要真的寫檔由服務層決定——`service._open_visible_session` 只走可見
+    路徑，且再收窄成 `bool(save_project and project)`（空白專案沒有檔可存）。
+    """
+    import gui_workflow_tabs as tabs
+
+    seen = {}
+
+    class _Var:
+        def __init__(self, value):
+            self._value = value
+
+        def get(self):
+            return self._value
+
+    class _Self:
+        _selected_workflow_id = "wf-1"
+        _wf_project_path_var = _Var("P:/maps/我的專案.qgs")
+        _wf_mode_var = _Var("real")
+        _wf_visible_var = _Var(True)
+        _wf_save_var = _Var(True)
+
+        class _Button:
+            def configure(self, **_kwargs):
+                pass
+
+        _btn_wf_run = _Button()
+
+        def _run_workflow_bg(self, _wf, _path, **kwargs):
+            seen.update(kwargs)
+
+    monkeypatch.setattr(tabs, "get_workflow", lambda _self, _wf_id: object())
+    tabs.run_selected_workflow(_Self())
+    assert seen["visible"] is True
+    assert seen["save_project"] is True
+
+
+def test_handbook_rejects_arcgis_project_in_background_mode(monkeypatch):
+    """背景模式餵 .qgs 要當場擋下，不能一路傳到執行層才報錯。
+
+    可見模式與背景模式共用同一個「專案檔」欄位，最常見的誤用就是切回背景
+    模式時欄位還留著 .qgs。這條同時證明被擋下時**不會**啟動執行。
+    """
+    import gui_workflow_tabs as tabs
+
+    calls = []
+
+    class _Var:
+        def __init__(self, value):
+            self._value = value
+
+        def get(self):
+            return self._value
+
+    class _Self:
+        _selected_workflow_id = "wf-1"
+        _wf_project_path_var = _Var("P:/maps/我的專案.qgs")
+        _wf_mode_var = _Var("real")
+        _wf_visible_var = _Var(False)
+        _wf_save_var = _Var(True)
+
+        class _Button:
+            def configure(self, **_kwargs):
+                pass
+
+        _btn_wf_run = _Button()
+
+        def _run_workflow_bg(self, *_args, **_kwargs):
+            calls.append(_args)
+
+    monkeypatch.setattr(tabs.messagebox, "showwarning",
+                        lambda title, message="", **_kw: None)
+    tabs.run_selected_workflow(_Self())
+    assert calls == []
+
+
 def _run_logs(monkeypatch, project_path, save=False):
     """跑一次 `_run_workflow_bg` 的前置段，收集它寫出的日誌行。"""
     import gui_workflow
