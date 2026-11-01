@@ -93,9 +93,13 @@ def visible_mode_check(parent):
     check = ttk.Checkbutton(parent, text="顯示引擎視窗（可見模式）", variable=var,
                             state="normal" if available else "disabled")
     check.pack(side="left")
-    if not available:
-        tk.Label(parent, text=status.get("reason", ""), font=(FONT_CJK, 8),
-                 fg=MUTED, bg=SURFACE, anchor="w").pack(side="left", padx=(8, 0))
+    # 可見模式刻意跑**空白專案**（不傳 --project）：關窗前要 setDirty(False)
+    # 才不會被「是否儲存」modal 擋住，而套在真實 .qgs 上就等於靜默丟棄使用者的
+    # 編輯。所以在勾選當下就講清楚，不能等他改完才發現全沒了。
+    hint = ("（空白專案；此視窗內的變更不會被保存）" if available
+            else status.get("reason", ""))
+    tk.Label(parent, text=hint, font=(FONT_CJK, 8), fg=MUTED, bg=SURFACE,
+             anchor="w").pack(side="left", padx=(8, 0))
     return var, check
 
 

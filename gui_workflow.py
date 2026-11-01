@@ -126,6 +126,9 @@ def _run_workflow_bg(self, wf, project_path: str, real: bool = False,
     if show_window:
         self.exec_log("可見模式：會開啟 QGIS Desktop 視窗，圖層與處理結果會即時"
                       "顯示在 QGIS 自己的介面上。", "step")
+        # 先講清楚，避免使用者在那個視窗裡改了半天樣式，關窗後全部消失。
+        self.exec_log("該視窗是空白專案（不會載入你選的專案檔）；你在裡面改的"
+                      "樣式、加的圖層都不會被保存。", "muted")
     elif visible:
         self.exec_log("可見模式只在「真實 ArcGIS」模式生效；離線示範不會開啟引擎視窗。")
     elif real:
