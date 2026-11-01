@@ -38,9 +38,18 @@ class _StructuredLog:
 
 
 def browse_project(path_var, parent_window=None) -> None:
+    """選專案檔：ArcGIS 的 .mxd／.aprx，或 QGIS 的 .qgs／.qgz。
+
+    同一個欄位服務兩種引擎：背景模式要 ArcGIS 專案，可見模式要 QGIS 專案。
+    與其多一個欄位讓使用者猜「這次該填哪個」，不如讓他選檔案、由模式決定
+    怎麼用——填錯的那一方會在執行前拿到明確的錯誤訊息。
+    """
     path = filedialog.askopenfilename(
-        parent=parent_window, title="選擇 ArcGIS 地圖檔案",
-        filetypes=[("ArcGIS 地圖檔", "*.mxd *.aprx"), ("所有檔案", "*.*")])
+        parent=parent_window, title="選擇專案檔（ArcGIS .mxd／.aprx，QGIS .qgs／.qgz）",
+        filetypes=[("所有專案檔", "*.mxd *.aprx *.qgs *.qgz"),
+                   ("ArcGIS 地圖檔", "*.mxd *.aprx"),
+                   ("QGIS 專案", "*.qgs *.qgz"),
+                   ("所有檔案", "*.*")])
     if path:
         path_var.set(os.path.normpath(path))
 
@@ -93,10 +102,10 @@ def visible_mode_check(parent):
     check = ttk.Checkbutton(parent, text="顯示引擎視窗（可見模式）", variable=var,
                             state="normal" if available else "disabled")
     check.pack(side="left")
-    # 可見模式刻意跑**空白專案**（不傳 --project）：關窗前要 setDirty(False)
-    # 才不會被「是否儲存」modal 擋住，而套在真實 .qgs 上就等於靜默丟棄使用者的
-    # 編輯。所以在勾選當下就講清楚，不能等他改完才發現全沒了。
-    hint = ("（空白專案；此視窗內的變更不會被保存）" if available
+    # 可見模式開哪個專案由「專案檔」欄決定：.qgs／.qgz 就載入它，留空則開
+    # 空白專案。無論哪一種都**不寫回原檔**（見 visible_qgis_project 的說明），
+    # 所以在勾選當下就講清楚，不能等他改完才發現全沒了。
+    hint = ("（不指定專案＝空白專案；選 .qgs 會載入，但變更不會存回）" if available
             else status.get("reason", ""))
     tk.Label(parent, text=hint, font=(FONT_CJK, 8), fg=MUTED, bg=SURFACE,
              anchor="w").pack(side="left", padx=(8, 0))

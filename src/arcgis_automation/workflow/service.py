@@ -1,17 +1,15 @@
 # -*- coding: utf-8 -*-
 """工作流服務層：把「組環境→開 store→組 adapter→跑 DAG」收離 GUI。
 
-2026-10-30 主理人拍板（審查 FINDING-001）：GUI_BACKEND_CONTRACTS §3-6
-「GUI 兼任 Orchestrator」的整治採**方案 B（行程內服務層）**——編排職責
-（偵測環境、開 jobs store、組 mcp_tools、建 job、執行 DAG）從
-gui_workflow.py 的背景執行緒搬進本模組，tkinter GUI 只呼叫本模組的
-單一入口。部署模型不變：GUI 仍可單獨啟動，不依賴橋接行程。
+2026-10-30 拍板（審查 FINDING-001）：GUI_BACKEND_CONTRACTS §3-6「GUI 兼任
+Orchestrator」的整治採**方案 B（行程內服務層）**——編排職責（偵測環境、開
+jobs store、組 mcp_tools、建 job、執行 DAG）從 gui_workflow.py 的背景執行緒
+搬進本模組，tkinter GUI 只呼叫本模組的單一入口。部署模型不變：GUI 仍可單獨
+啟動，不依賴橋接行程。
 
-本模組同時收編三個 GUI 側的直連行為，讓紅線掃描器
-（tests/test_gui_redlines.py）登記的對應欠帳同步關閉：
-
-- WorkflowStore 的 save／load／delete／list_all —— R4：GUI 不直碰 store；
-- 離線示範專案的副檔名偵測 —— R5：GUI 不自行呼叫 detect_environment()。
+本模組同時收編 GUI 側的直連行為，讓紅線掃描器（tests/test_gui_redlines.py）
+登記的欠帳同步關閉：WorkflowStore 的 save／load／delete／list_all（R4：GUI
+不直碰 store）、離線示範專案的副檔名偵測（R5：GUI 不自行 detect_environment）。
 
 GUI 不得 import executor／store／jobs_store（紅線 R4/R6），但可以 import
 本模組——邊界由掃描器的禁用清單機械保證。
@@ -120,19 +118,25 @@ def _tick_wait(on_status: StatusCallback, stop: threading.Event) -> None:
                 % (time.monotonic() - started))
 
 
-def _open_visible_session(on_status: StatusCallback | None = None) -> Any:
+def _open_visible_session(on_status: StatusCallback | None = None,
+                          project_path: str = "") -> Any:
     """啟動 QGIS 視窗並回傳 session；失敗拋 VisibleQgisError（訊息可直接顯示）。
 
     握手實測 14–21 秒。這段期間 GUI 收不到任何事件，使用者會看到第一列卡在
     「執行中」而沒有任何訊息——先報預期時間、再定期補心跳，才不會被當成當掉。
     """
     from arcgis_automation.visible_qgis import QgisVisibleSession, VisibleQgisError
+    from arcgis_automation.visible_qgis_project import resolve_project_path
 
     status = visible_engine_status()
     if not status["available"]:
         raise VisibleQgisError(status["reason"])
-    session = QgisVisibleSession(status["qgis_root"])
+    project = resolve_project_path(project_path)
+    session = QgisVisibleSession(status["qgis_root"], project_path=project)
     _notify(on_status, "正在啟動 QGIS Desktop 視窗…首次啟動約需 15–25 秒，請稍候。")
+    if project:
+        _notify(on_status, "會在該視窗載入你的專案：%s（執行期間的變更不會存回"
+                           "原檔）。" % os.path.basename(project))
     stop = threading.Event()
     if on_status is not None:
         threading.Thread(target=_tick_wait, args=(on_status, stop),
@@ -143,6 +147,18 @@ def _open_visible_session(on_status: StatusCallback | None = None) -> Any:
         stop.set()
     _notify(on_status, "QGIS 視窗已就緒，開始執行工作流。")
     return session
+
+
+def _close_visible_session(session: Any, on_status: StatusCallback | None) -> None:
+    """關窗並回報「有沒有變更被丟棄」——不寫回原檔是刻意的，但不能靜默。"""
+    from arcgis_automation.visible_qgis_project import discard_notice
+
+    try:
+        notice = discard_notice(session.close() or {})
+    except Exception:  # noqa: BLE001 — 關不掉視窗不該蓋掉執行結果
+        return
+    if notice:
+        _notify(on_status, notice)
 
 
 def run_workflow(
@@ -177,11 +193,10 @@ def run_workflow(
                                 progress_callback=progress_callback)
     env = composition_root.engine_router.detect_environment()
     store = jobs_store.open_or_restore(log=lambda *_a, **_k: None)
-    # 可見模式跑的是 QGIS 的**空白專案**（不傳 --project），project_path 只當
-    # 「這次執行是為哪個專案做的」標籤。若該路徑不存在就不要假裝它是專案檔，
-    # 免得 job 記錄出現一句肯定的錯誤陳述。
+    # 可見模式：project_path 是**要給 QGIS 開的專案**（.qgs／.qgz），不是 ArcGIS
+    # 的 .mxd。留空＝空白專案，job 記錄要如實寫成空白，不能假裝有專案。
     job_project = project_path or ""
-    if visible and not os.path.exists(job_project):
+    if visible and not job_project:
         job_project = "<可見模式：QGIS 空白專案>"
     # **先建 job 再開視窗**：開視窗要 14–21 秒且可能失敗，失敗時 job 已經存在，
     # 才有地方留下「為什麼沒開起來」——最需要追查的情境不能沒有紀錄。
@@ -194,7 +209,7 @@ def run_workflow(
             "kind": "visible_mode_requested", "requested": True,
             "engine": "qgis", "project": job_project})
         try:
-            session = _open_visible_session(status_callback)
+            session = _open_visible_session(status_callback, project_path)
         except Exception as exc:
             store.record_agent_audit(job_id, {
                 "kind": "visible_mode_failed", "requested": True,
@@ -220,10 +235,7 @@ def run_workflow(
                                 audit_callback=_record_audit)
     finally:
         if session is not None:
-            try:
-                session.close()
-            except Exception:  # noqa: BLE001 — 關不掉視窗不該蓋掉執行結果
-                pass
+            _close_visible_session(session, status_callback)
 
 
 def _demo_mcp() -> Any:

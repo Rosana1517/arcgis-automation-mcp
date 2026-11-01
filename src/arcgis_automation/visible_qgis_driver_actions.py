@@ -14,6 +14,24 @@ def _project_layer_names():
     return [layer.name() for layer in QgsProject.instance().mapLayers().values()]
 
 
+def _project_state():
+    """專案現況：檔案路徑、是否 dirty、圖層數。
+
+    `dirty` 是「關窗時有沒有東西被丟掉」的唯一依據。我們**刻意不寫回原檔**：
+    QGIS 存檔會用當前版本把整份專案重寫一遍，之後用舊版 QGIS 可能就打不開
+    ——自動化工具不該替使用者做這種不可逆的格式升級。代價是「有變更被丟棄」
+    必須誠實回報，不能靜默。
+    """
+    try:
+        from qgis.core import QgsProject
+        project = QgsProject.instance()
+        return {"file": project.fileName() or "",
+                "dirty": bool(project.isDirty()),
+                "layers": len(project.mapLayers())}
+    except Exception as exc:  # noqa: BLE001
+        return {"file": "", "dirty": False, "layers": 0, "error": str(exc)}
+
+
 def _zoom_if_outside(layer):
     """新圖層不在當前視野才縮放。
 
@@ -35,6 +53,7 @@ def _action_ping(_payload):
     return {"ok": True, "qgis_version": Qgis.QGIS_VERSION,
             "canvas_size": [canvas.width(), canvas.height()],
             "async_algorithm": True, "supports_cancel": True,
+            "project": _project_state(),
             "project_layers": _project_layer_names()}
 
 

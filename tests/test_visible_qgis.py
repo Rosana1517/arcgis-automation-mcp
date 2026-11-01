@@ -124,6 +124,36 @@ def test_call_reports_process_death(tmp_path):
     assert "3221225477" in str(excinfo.value)
 
 
+# ── 專案載入的握手判定 ─────────────────────────────────────────────────────
+
+
+def test_blank_project_never_requires_loading():
+    """沒指定專案時，`project_loaded` 根本不該被看——空白專案本來就沒有檔案。"""
+    QgisVisibleSession(qgis_root=r"C:\QGIS")._require_project_loaded(
+        {"project_loaded": False, "project_file": ""})
+
+
+def test_requested_project_that_did_not_load_fails_loudly():
+    """最危險的形態是「QGIS 開起來了但專案沒進來」：視窗看起來正常，
+    所有圖層卻加在空白專案上，而使用者以為在看自己的地圖。"""
+    session = QgisVisibleSession(qgis_root=r"C:\QGIS", project_path=r"P:\a.qgs")
+    with pytest.raises(VisibleQgisError) as excinfo:
+        session._require_project_loaded({"project_loaded": False})
+    assert "載入不了專案" in str(excinfo.value)
+    assert r"P:\a.qgs" in str(excinfo.value)
+
+
+def test_requested_project_loaded_passes():
+    session = QgisVisibleSession(qgis_root=r"C:\QGIS", project_path=r"P:\a.qgs")
+    session._require_project_loaded({"project_loaded": True,
+                                     "project_file": r"P:\a.qgs"})
+
+
+def test_close_returns_empty_dict_when_never_started():
+    """close() 現在回傳 shutdown 結果；沒啟動過要回空字典，不是 None。"""
+    assert QgisVisibleSession(qgis_root=r"C:\QGIS").close() == {}
+
+
 # ── QgisAdapter 路由 ───────────────────────────────────────────────────────
 
 

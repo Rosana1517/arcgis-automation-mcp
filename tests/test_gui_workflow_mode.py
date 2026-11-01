@@ -18,18 +18,42 @@ def test_handbook_demo_is_explicitly_labeled():
 
 
 def test_visible_mode_check_explains_blank_project():
-    """勾選當下就要說明「空白專案、變更不保存」——不能等使用者改完才發現。"""
+    """勾選當下就要說明「專案怎麼來、變更會不會留下」——不能等改完才發現。"""
     source = (ROOT / "gui_widgets.py").read_text(encoding="utf-8")
-    assert "空白專案；此視窗內的變更不會被保存" in source
+    assert "不指定專案＝空白專案；選 .qgs 會載入，但變更不會存回" in source
 
 
 def test_visible_run_logs_blank_project_caveat(monkeypatch):
-    """執行開始時再講一次：可見模式不會載入使用者選的專案檔。
+    """執行開始時再講一次：沒指定 .qgs 就是空白專案、變更不保存。
 
-    可見模式刻意跑空白專案（關窗前要 setDirty(False) 才不會被 modal 擋），
-    代價是視窗內的編輯不會保存。這句提示若消失，使用者會改了半天樣式後
-    全部丟失——屬於「靜默資料遺失」，必須有測試釘住。
+    可見模式關窗前要 setDirty(False) 才不會被 modal 擋，代價是視窗內的編輯
+    不會保存。這句提示若消失，使用者會改了半天樣式後全部丟失——屬於
+    「靜默資料遺失」，必須有測試釘住。
     """
+    logs = _run_logs(monkeypatch, "")
+    joined = "\n".join(logs)
+    assert "空白專案" in joined
+    assert "不會被保存" in joined
+
+
+def test_visible_run_names_the_project_it_will_load(monkeypatch):
+    """指定了 .qgs 就要講出是哪一個檔，並說明變更不會存回原檔。"""
+    logs = _run_logs(monkeypatch, "P:/maps/我的專案.qgs")
+    joined = "\n".join(logs)
+    assert "P:/maps/我的專案.qgs" in joined
+    assert "不會存回原檔" in joined
+
+
+def test_visible_run_warns_before_arcgis_project_is_rejected(monkeypatch):
+    """同一欄留著 .mxd 是最常見的誤用；要在開窗之前就講，不要等 20 秒後才報錯。"""
+    logs = _run_logs(monkeypatch, "P:/maps/地圖.mxd")
+    joined = "\n".join(logs)
+    assert "不是 QGIS 專案" in joined
+    assert "空白專案" not in joined  # 不能一邊說會載入、一邊說空白
+
+
+def _run_logs(monkeypatch, project_path):
+    """跑一次 `_run_workflow_bg` 的前置段，收集它寫出的日誌行。"""
     import gui_workflow
     from arcgis_automation.workflow import service
     from arcgis_automation.workflow.models import Workflow
@@ -55,8 +79,5 @@ def test_visible_run_logs_blank_project_caveat(monkeypatch):
 
     gui_workflow._run_workflow_bg(
         _Stub(), Workflow(id="wf-1", name="測試"),
-        "P:/demo.mxd", real=True, visible=True)
-
-    joined = "\n".join(logs)
-    assert "空白專案" in joined
-    assert "不會被保存" in joined
+        project_path, real=True, visible=True)
+    return logs

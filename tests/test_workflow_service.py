@@ -18,6 +18,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest import mock
 
+import pytest
+
 from arcgis_automation.workflow import service
 from arcgis_automation.workflow.models import Workflow
 
@@ -191,9 +193,12 @@ def test_visible_path_forwards_status_callback(monkeypatch):
     mcp.for_job.return_value = "mcp-7"
     seen: dict = {}
 
-    def fake_open(on_status=None):
+    def fake_open(on_status=None, project_path=""):
         seen["status"] = on_status
-        return mock.Mock()
+        seen["project"] = project_path
+        session = mock.Mock()
+        session.close.return_value = {}
+        return session
 
     monkeypatch.setattr(service.composition_root.engine_router,
                         "detect_environment", lambda: env)
@@ -203,6 +208,46 @@ def test_visible_path_forwards_status_callback(monkeypatch):
     monkeypatch.setattr(service, "_open_visible_session", fake_open)
 
     sentinel = object()
-    service.run_workflow(_wf(), "P:/demo.mxd", real=True, visible=True,
+    service.run_workflow(_wf(), "P:/demo.qgs", real=True, visible=True,
                          status_callback=sentinel)
     assert seen["status"] is sentinel
+    # 專案路徑要原樣交給開窗那一步——否則「載入使用者專案」只是個說法。
+    assert seen["project"] == "P:/demo.qgs"
+
+
+def test_visible_path_labels_blank_project_in_job(monkeypatch):
+    """沒指定專案時，job 記錄要如實寫成空白專案，不能留一個空字串假裝有專案。"""
+    env = SimpleNamespace(adapter_used="qgis")
+    store = mock.Mock()
+    store.create_job.return_value = "job-8"
+    mcp = mock.Mock()
+    mcp.for_job.return_value = "mcp-8"
+
+    monkeypatch.setattr(service.composition_root.engine_router,
+                        "detect_environment", lambda: env)
+    monkeypatch.setattr(service.jobs_store, "open_or_restore", lambda **kw: store)
+    monkeypatch.setattr(service.composition_root, "build_mcp_tools", lambda **kw: mcp)
+    monkeypatch.setattr(service, "execute_workflow", lambda *a, **k: "RESULT")
+    monkeypatch.setattr(service, "_open_visible_session",
+                        lambda on_status=None, project_path="": mock.Mock())
+
+    service.run_workflow(_wf(), "", real=True, visible=True)
+    assert store.create_job.call_args[0][0] == "<可見模式：QGIS 空白專案>"
+
+
+def test_close_visible_session_reports_discarded_changes():
+    """關窗時若有未保存變更，必須回報——我們刻意不寫回原檔，不能連講都不講。"""
+    messages = []
+    session = mock.Mock()
+    session.close.return_value = {"project": {"dirty": True, "file": "P:/a.qgs"}}
+
+    service._close_visible_session(session, messages.append)
+    assert len(messages) == 1
+    assert "P:/a.qgs" in messages[0] and "沒有存回" in messages[0]
+
+
+def test_close_visible_session_survives_close_failure():
+    """關不掉視窗不該讓執行結果消失，也不該把例外往上丟。"""
+    session = mock.Mock()
+    session.close.side_effect = RuntimeError("taskkill 失敗")
+    service._close_visible_session(session, lambda _m: pytest.fail("不該有訊息"))

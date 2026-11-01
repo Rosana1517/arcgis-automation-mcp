@@ -12,6 +12,34 @@
 `visible_qgis_driver_actions.py`，以 `exec(..., globals())` 注入同一個
 命名空間——拆檔純粹是為了守住單檔 300 行的專案規則。
 
+## `--code` 的三個實測陷阱（3.44.15 驗證；4.2.3 不支援，是 build-specific）
+
+1. **不注入 `__file__`** → 路徑一律靠環境變數傳。
+2. **`sys.argv == ['']`** → 不能從參數取東西。
+3. **執行時主視窗還沒展開**（canvas 只有 100x30）→ 實質工作要用
+   `QTimer.singleShot` 延遲到事件循環跑起來。
+
+## 為什麼演算法一定要背景跑（實測，非推論）
+
+主執行緒 `time.sleep(12)` 時 `IsHungAppWindow` 立刻轉 `True`、
+`SendMessageTimeoutW(WM_NULL, SMTO_ABORTIFHUNG)` 連續 14 次逾時：
+**主執行緒阻塞超過 5 秒，Windows 就標「沒有回應」**。改用
+`QgsProcessingAlgRunnerTask`（不是手搓 `QgsTask.fromFunction`）——它是官方
+「演算法當任務跑」API，`executed(bool, dict)` 在**主執行緒**發射，正好對上
+「背景算、主執行緒載入」。陷阱：`processing.run(alg, params, task=task)` 的
+`task` 會被 `**kwargs` 併進參數表（unknown parameter: task）。
+
+## 為什麼 `context` / `feedback` 要存進 `_state["busy"]`
+
+它們是 C++ 物件的 Python 包裝。只放區域變數 → 函式返回引用計數歸零 →
+C++ 物件銷毀 → 背景執行緒讀已釋放記憶體 → **`0xC0000005`**（實測踩過）。
+
+## ready 的語意：指定專案時＝「QGIS 起來了**而且**專案進來了」
+
+實測 `--code` 在 `--project` 載入之後才執行，所以第一個 tick 通常就成立。
+保留輪詢是為了另一種情況：專案損毀／版本不符時 QGIS 照樣起得來、只是沒有
+專案——那時要能回報「開了但沒載入」，而不是讓 host 把圖層加進空白專案。
+
 協定（檔案輪詢，不用 socket／stdout——exe 是 GUI 子系統，收不到 stdout）：
 - host → `cmd.json`：`{"seq": N, "action": ...}`
 - driver → `result.json`：`{"seq": N, "result": {...}}`
@@ -20,10 +48,9 @@
 - driver → `progress.json`：演算法執行期間的百分比
 - driver → `ready.json`：握手完成（區分「QGIS 起來了」與「driver 活了」）
 
-設計理由（為何要非同步、為何用 `QgsProcessingAlgRunnerTask`、為何 context
-必須保持存活、為何關窗前要 `setDirty(False)`）全部寫在
-`arcgis_automation/visible_qgis.py` 的模組說明裡——那份文件在 host 端，
-不會被 exec，比較好讀也比較好維護。
+關窗流程（為何關窗前要 `setDirty(False)`、為何專案不寫回原檔）寫在 host 端
+`arcgis_automation/visible_qgis.py` 的模組說明裡——那份文件不會被 exec，
+比較好讀也比較好維護。
 """
 import json
 import os
@@ -39,11 +66,17 @@ except (TypeError, ValueError):
 SESSION = os.environ.get("QGIS_VISIBLE_SESSION", "")
 LABEL = os.environ.get("QGIS_VISIBLE_LABEL", "")
 ACTIONS_PATH = os.environ.get("QGIS_VISIBLE_ACTIONS", "")
+# 要 QGIS 開的專案檔（空字串＝維持空白專案）。**不寫回原檔**，見 _project_state。
+PROJECT = os.environ.get("QGIS_VISIBLE_PROJECT", "")
 
 _ASYNC = object()  # _dispatch 回傳此哨兵＝「已排進背景，先不要寫 result」
 
 _state = {"seq": 0, "stop": False, "busy": None, "progress": -1.0,
-          "titled": False, "last_finished": None}
+          "titled": False, "last_finished": None,
+          # ready 的語意：有指定專案時＝「專案也載入了」。實測 --code 在專案
+          # 載入之後才執行，所以這裡通常第一個 tick 就成立；保留輪詢是為了
+          # 專案損毀／版本不符時能給出「開了但沒載入」而不是靜默空白專案。
+          "ready": not PROJECT, "ready_deadline": time.monotonic() + 20.0}
 
 
 def _write(name, payload):
@@ -97,11 +130,32 @@ def _close_window():
 def _dispatch(cmd):
     action = cmd.get("action")
     if action == "shutdown":
-        return {"ok": True, "shutdown": True}
+        # 帶回專案狀態：host 要靠 dirty 判斷「使用者在視窗裡改的東西被丟掉了」，
+        # 這件事不能只有我們知道（我們刻意不寫回原檔）。
+        return {"ok": True, "shutdown": True, "project": _project_state()}
     handler = _ACTIONS.get(action)
     if handler is None:
         return {"ok": False, "error": "未知的 action：%r" % (action,)}
     return handler(cmd)
+
+
+def _same_path(left, right):
+    return (os.path.normcase(os.path.normpath(left or ""))
+            == os.path.normcase(os.path.normpath(right or "")))
+
+
+def _announce_ready():
+    """握手訊號：有指定專案時，這裡才代表「QGIS 起來了**而且**專案進來了」。"""
+    info = _project_state()
+    loaded = bool(info["file"]) and _same_path(info["file"], PROJECT)
+    timed_out = time.monotonic() >= _state["ready_deadline"]
+    if not loaded and not timed_out:
+        return False
+    _state["ready"] = True
+    _write("ready.json", {"pid": os.getpid(), "poll_ms": POLL_MS,
+                          "project_requested": PROJECT,
+                          "project_loaded": loaded, "project_file": info["file"]})
+    return True
 
 
 def _beat():
@@ -124,8 +178,12 @@ def _title_once():
 
     副作用：`setTitle` 本身會把專案標成 dirty，所以它**不能**當成避免
     modal 的手段——`_close_window()` 的 `setDirty(False)` 仍然必要。
+
+    **開了使用者的專案時一律不改標題**：`setTitle` 會弄髒專案，關窗時就
+    分不清「使用者真的改了東西」還是「只是被我們改了標題」，而那個判斷
+    正是關窗報告「有未保存變更」的唯一依據。
     """
-    if _state["titled"] or not LABEL:
+    if _state["titled"] or not LABEL or PROJECT:
         return
     try:
         from qgis.core import QgsProject
@@ -137,6 +195,9 @@ def _title_once():
 
 def _tick():
     if _state["stop"]:
+        return
+    if not _state["ready"] and not _announce_ready():
+        _schedule()  # 專案還沒進來：先不要接指令，否則會加到即將被取代的專案上
         return
     _title_once()
     _beat()
@@ -188,7 +249,12 @@ def _schedule():
 # 這是區分「QGIS 起來了」與「driver 活了」的唯一可靠訊號。
 try:
     _load_actions()
-    _write("ready.json", {"pid": os.getpid(), "poll_ms": POLL_MS})
+    if _state["ready"]:
+        _write("ready.json", {"pid": os.getpid(), "poll_ms": POLL_MS,
+                              "project_requested": "", "project_loaded": True,
+                              "project_file": ""})
+    else:
+        _announce_ready()  # 專案已載入就直接寫；否則等 _tick 輪詢
     _schedule()
 except Exception as _exc:  # noqa: BLE001
     try:

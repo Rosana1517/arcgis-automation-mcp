@@ -67,7 +67,8 @@ def build_handbook_tab(self) -> None:  # noqa: D401
 
     proj_row = tk.Frame(cfg_body, bg=SURFACE)
     proj_row.pack(fill="x", pady=(6, 0))
-    tk.Label(proj_row, text="ArcGIS 專案", font=(FONT_CJK, 9), fg=MUTED,
+    # 標籤刻意不寫「ArcGIS 專案」：同一個欄位在可見模式要的是 QGIS 的 .qgs。
+    tk.Label(proj_row, text="專案檔", font=(FONT_CJK, 9), fg=MUTED,
              bg=SURFACE, width=10, anchor="w").pack(side="left")
     self._wf_project_path_var = tk.StringVar()  # type: ignore[attr-defined]
     slot = tk.Frame(proj_row, bg=SURFACE, highlightthickness=1,
@@ -249,11 +250,9 @@ def run_selected_workflow(self) -> None:  # noqa: D401
     visible_var = getattr(self, "_wf_visible_var", None)
     visible = bool(visible_var is not None and visible_var.get())
     if real and visible:
-        # 可見模式走 QGIS：不需要 ArcGIS 專案檔，空路徑就給一個暫存專案位置
-        if not path:
-            import tempfile
-            path = os.path.join(tempfile.gettempdir(), "arcgis_wf_visible", "demo.qgs")
-            os.makedirs(os.path.dirname(path), exist_ok=True)
+        # 可見模式走 QGIS：專案欄填 .qgs／.qgz 就載入它，留空則開空白專案。
+        # 格式與存在性由服務層驗（錯誤會進執行日誌），這裡不重複一套判斷。
+        pass
     elif real:
         if not path.lower().endswith((".mxd", ".aprx")):
             messagebox.showwarning("專案路徑格式不對",

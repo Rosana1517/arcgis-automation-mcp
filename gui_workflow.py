@@ -102,6 +102,19 @@ def run_workflow_in_background(self, wf, project_path: str, real: bool = False,
         q.put(("error", str(exc)))
 
 
+def _visible_project_note(project_path: str) -> str:  # noqa: D401
+    """執行前就講清楚「開哪個專案、變更會不會留下」——事後再解釋已經來不及。"""
+    if project_path.lower().endswith((".qgs", ".qgz")):
+        return ("會在該視窗載入你的專案：%s。執行期間的變更（樣式、新增圖層）"
+                "不會存回原檔。" % project_path)
+    if project_path:
+        # 背景模式的 .mxd／.aprx 留在同一欄是最常見的誤用；先講，不要等 20 秒。
+        return ("「%s」不是 QGIS 專案（.qgs／.qgz）；可見模式需要 QGIS 專案，"
+                "這次執行會直接報錯。" % project_path)
+    return ("該視窗是空白專案（沒有指定 .qgs／.qgz）；你在裡面改的樣式、"
+            "加的圖層都不會被保存。")
+
+
 def _run_workflow_bg(self, wf, project_path: str, real: bool = False,
                      visible: bool = False) -> None:  # noqa: D401
     """主執行緒：預填節點執行表、建立事件佇列、啟動 worker 與輪詢器。"""
@@ -127,8 +140,7 @@ def _run_workflow_bg(self, wf, project_path: str, real: bool = False,
         self.exec_log("可見模式：會開啟 QGIS Desktop 視窗，圖層與處理結果會即時"
                       "顯示在 QGIS 自己的介面上。", "step")
         # 先講清楚，避免使用者在那個視窗裡改了半天樣式，關窗後全部消失。
-        self.exec_log("該視窗是空白專案（不會載入你選的專案檔）；你在裡面改的"
-                      "樣式、加的圖層都不會被保存。", "muted")
+        self.exec_log(_visible_project_note(project_path), "muted")
     elif visible:
         self.exec_log("可見模式只在「真實 ArcGIS」模式生效；離線示範不會開啟引擎視窗。")
     elif real:
