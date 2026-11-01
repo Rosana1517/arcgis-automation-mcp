@@ -21,6 +21,14 @@ PYZ 的模組）。**Py2.7 worker 端的壞軌它抓不到**——那次 `worksp
 實體檔時才炸。worker 端由另外兩道把關：`tests/test_build_exe_data_coverage.py`
 （AST 閉包 vs `--add-data` 清單的靜態比對）與真機全鏈驗收。
 
+**按路徑載入的檔案另有第四道**（2026-11-01 補）：QGIS 可見模式的
+`visible_qgis_driver.py`／`visible_qgis_driver_actions.py` 不經 `import`，
+PyInstaller 的靜態分析看不到，只能靠 `--add-data` 進 CArchive。
+`test_build_exe_data_coverage` 驗的是「建置腳本有列」，驗不到「產出的 EXE
+裡真的有」——中間還隔著 PyInstaller 有沒有吃到、EXE 是不是在檔案存在前就
+建好的。所以這裡直接開成品 EXE 的 CArchive 清單比對（見
+`test_path_loaded_files_are_inside_the_artifact`）。
+
 **已知取捨**：`dist/` 與 `*.exe` 都在 `.gitignore`，所以乾淨 clone 上這支測試
 會恒定 2 failed／其餘 skip，直到有人跑過 `build_exe.ps1`。這是刻意的：
 EXE 是交付物，「沒建過就該紅」正是 release gate 的意義；要在無 EXE 的環境
@@ -32,6 +40,7 @@ EXE 是交付物，「沒建過就該紅」正是 release gate 的意義；要�
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 from pathlib import Path
 
@@ -189,6 +198,49 @@ def test_cli_exe_launches_successfully():
     assert b"usage:" in proc.stdout.lower(), (
         f"{CLI_EXE_NAME} --help 輸出找不到 usage 標頭，可能不是預期的 argparse 介面："
         f"{proc.stdout.decode('utf-8', 'replace')[:500]}"
+    )
+
+
+def _path_loaded_files() -> list[str]:
+    """不經 import、只能靠 `--add-data` 進 bundle 的檔案（取基底名）。
+
+    唯一真相是 `visible_qgis.DRIVER_PATH`／`DRIVER_ACTIONS_PATH`——QGIS 用
+    `--code <路徑>` 載入前者，前者再 `exec` 載入後者，兩者都不在 import 圖裡。
+    從常數推導而不是在這裡另列清單，才不會出現「改了常數、這裡忘了跟」。
+    """
+    from arcgis_automation import visible_qgis
+
+    return [
+        os.path.basename(visible_qgis.DRIVER_PATH),
+        os.path.basename(visible_qgis.DRIVER_ACTIONS_PATH),
+    ]
+
+
+@pytest.mark.parametrize("exe_name", EXE_NAMES)
+def test_path_loaded_files_are_inside_the_artifact(exe_name: str):
+    """成品 EXE 的 CArchive 裡必須真的有按路徑載入的檔案。
+
+    `test_build_exe_data_coverage` 驗的是「`build_exe.ps1` 有列 `--add-data`」，
+    驗不到「EXE 裡真的有」：中間還隔著 PyInstaller 有沒有吃到、以及 EXE 是不是
+    在這些檔案存在之前就建好的。缺了它們，GUI 能開、CLI `--help` 也能過，
+    只有使用者按下「可見模式」時才炸——正是 2026-08-29／10-21 兩次打包事故
+    的形狀。
+    """
+    exe = DIST_DIR / exe_name
+    if not exe.is_file():
+        pytest.skip(f"{exe_name} 不存在（由 test_exe_exists 負責失敗）")
+    try:
+        from PyInstaller.archive.readers import CArchiveReader
+    except ImportError:  # pragma: no cover - 只有 Py3.9 裝了 PyInstaller
+        pytest.skip("本環境沒有 PyInstaller，無法讀取 CArchive（請用 Py3.9 跑）")
+
+    packed = {os.path.basename(name.replace("\\", "/")) for name in CArchiveReader(str(exe)).toc}
+    missing = [name for name in _path_loaded_files() if name not in packed]
+    assert not missing, (
+        f"{exe_name} 的 CArchive 缺少按路徑載入的檔案：{missing}。"
+        f"這些檔案不經 import，PyInstaller 靜態分析看不到，必須在 build_exe.ps1 "
+        f"以 --add-data 打包；請重建 EXE（powershell -ExecutionPolicy Bypass "
+        f"-File build_exe.ps1）。"
     )
 
 
