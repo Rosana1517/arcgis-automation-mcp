@@ -87,10 +87,16 @@ def run_workflow_in_background(self, wf, project_path: str, real: bool = False,
         idx[0] += 1
         q.put(("node", idx[0], total, label, result.get("success", False), result))
 
+    def _status(message):
+        # 開 QGIS 視窗的握手實測 14–21 秒，這段是唯一的使用者回饋；
+        # 走佇列回主執行緒，絕不在此執行緒碰 Tk 元件。
+        q.put(("status", message))
+
     try:
         result = workflow_service.run_workflow(wf, project_path, real=real,
                                                visible=visible,
-                                               progress_callback=_progress)
+                                               progress_callback=_progress,
+                                               status_callback=_status)
         q.put(("done", result.all_succeeded, result.success_count, result.failure_count))
     except Exception as exc:  # noqa: BLE001
         q.put(("error", str(exc)))
@@ -180,6 +186,9 @@ def _poll_wf_queue(self) -> None:  # noqa: D401
                 # 的期間持續顯示，而不是一閃而過。
                 self.exec_enter(idx + 1)
                 _set_progress(self, i, total)
+            elif ev[0] == "status":
+                # 引擎啟動／就緒的即時提示（不是節點事件，不動節點表）。
+                self.exec_log(ev[1], "muted")
             elif ev[0] == "done":
                 _, all_ok, sc, fc = ev
                 self.exec_finish(all_ok)

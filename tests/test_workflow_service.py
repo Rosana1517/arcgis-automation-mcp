@@ -149,3 +149,60 @@ def test_demo_project_extension_falls_back_to_mxd(monkeypatch):
     monkeypatch.setattr(service.composition_root.engine_router,
                         "detect_environment", _boom)
     assert service.demo_project_extension() == ".mxd"
+
+
+# ── 可見模式：握手期間的即時提示（14–21 秒沒有提示＝看起來像當掉）──────────
+
+
+def test_notify_is_noop_without_callback_and_swallows_errors():
+    """提示是「順便告訴使用者」：沒有回呼就跳過，回呼拋錯不得中斷啟動。"""
+    service._notify(None, "x")  # 不拋
+
+    def _boom(_message):
+        raise RuntimeError("UI 掛了")
+
+    service._notify(_boom, "x")  # 必須被吞掉，否則開窗會因為提示失敗而失敗
+
+
+def test_tick_wait_emits_until_stop():
+    """握手心跳：stop 設起來就停，不會無限噴訊息。"""
+    messages = []
+
+    class _Stop:
+        def __init__(self):
+            self.calls = 0
+
+        def wait(self, _timeout):
+            self.calls += 1
+            return self.calls > 1  # 第一次 False（發一則），第二次 True（收工）
+
+    service._tick_wait(messages.append, _Stop())
+    assert len(messages) == 1
+    assert "仍在啟動" in messages[0]
+
+
+def test_visible_path_forwards_status_callback(monkeypatch):
+    """run_workflow(visible=True) 必須把 status_callback 交給開窗那一步；
+    漏了它，GUI 在握手期間就收不到任何提示。"""
+    env = SimpleNamespace(adapter_used="qgis")
+    store = mock.Mock()
+    store.create_job.return_value = "job-7"
+    mcp = mock.Mock()
+    mcp.for_job.return_value = "mcp-7"
+    seen: dict = {}
+
+    def fake_open(on_status=None):
+        seen["status"] = on_status
+        return mock.Mock()
+
+    monkeypatch.setattr(service.composition_root.engine_router,
+                        "detect_environment", lambda: env)
+    monkeypatch.setattr(service.jobs_store, "open_or_restore", lambda **kw: store)
+    monkeypatch.setattr(service.composition_root, "build_mcp_tools", lambda **kw: mcp)
+    monkeypatch.setattr(service, "execute_workflow", lambda *a, **k: "RESULT")
+    monkeypatch.setattr(service, "_open_visible_session", fake_open)
+
+    sentinel = object()
+    service.run_workflow(_wf(), "P:/demo.mxd", real=True, visible=True,
+                         status_callback=sentinel)
+    assert seen["status"] is sentinel

@@ -19,7 +19,9 @@ GUI 不得 import executor／store／jobs_store（紅線 R4/R6），但可以 im
 from __future__ import annotations
 
 import os
-from typing import Any
+import threading
+import time
+from typing import Any, Callable
 
 from arcgis_automation import composition_root, jobs_store
 from arcgis_automation.workflow.executor import (
@@ -97,15 +99,49 @@ def visible_engine_status() -> dict:
     return {"available": True, "qgis_root": root, "exe": exe, "reason": ""}
 
 
-def _open_visible_session() -> Any:
-    """啟動 QGIS 視窗並回傳 session；失敗拋 VisibleQgisError（訊息可直接顯示）。"""
+StatusCallback = Callable[[str], None]
+
+
+def _notify(callback: StatusCallback | None, message: str) -> None:
+    """狀態提示是「順便告訴使用者」——回呼拋錯不得讓啟動失敗。"""
+    if callback is None:
+        return
+    try:
+        callback(message)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _tick_wait(on_status: StatusCallback, stop: threading.Event) -> None:
+    """握手期間每 5 秒補一次「還在等」，避免使用者以為程式卡住。"""
+    started = time.monotonic()
+    while not stop.wait(5.0):
+        _notify(on_status, "QGIS 仍在啟動…已等待 %.0f 秒"
+                % (time.monotonic() - started))
+
+
+def _open_visible_session(on_status: StatusCallback | None = None) -> Any:
+    """啟動 QGIS 視窗並回傳 session；失敗拋 VisibleQgisError（訊息可直接顯示）。
+
+    握手實測 14–21 秒。這段期間 GUI 收不到任何事件，使用者會看到第一列卡在
+    「執行中」而沒有任何訊息——先報預期時間、再定期補心跳，才不會被當成當掉。
+    """
     from arcgis_automation.visible_qgis import QgisVisibleSession, VisibleQgisError
 
     status = visible_engine_status()
     if not status["available"]:
         raise VisibleQgisError(status["reason"])
     session = QgisVisibleSession(status["qgis_root"])
-    session.start()
+    _notify(on_status, "正在啟動 QGIS Desktop 視窗…首次啟動約需 15–25 秒，請稍候。")
+    stop = threading.Event()
+    if on_status is not None:
+        threading.Thread(target=_tick_wait, args=(on_status, stop),
+                         daemon=True).start()
+    try:
+        session.start()
+    finally:
+        stop.set()
+    _notify(on_status, "QGIS 視窗已就緒，開始執行工作流。")
     return session
 
 
@@ -116,6 +152,7 @@ def run_workflow(
     real: bool = True,
     visible: bool = False,
     progress_callback: ProgressCallback | None = None,
+    status_callback: StatusCallback | None = None,
 ) -> WorkflowExecutionResult:
     """執行整條工作流——GUI 的唯一執行入口。
 
@@ -157,7 +194,7 @@ def run_workflow(
             "kind": "visible_mode_requested", "requested": True,
             "engine": "qgis", "project": job_project})
         try:
-            session = _open_visible_session()
+            session = _open_visible_session(status_callback)
         except Exception as exc:
             store.record_agent_audit(job_id, {
                 "kind": "visible_mode_failed", "requested": True,
