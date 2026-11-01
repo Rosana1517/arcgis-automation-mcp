@@ -44,6 +44,11 @@ _SIMPLE_ACTIONS = {
 }
 _SUPPORTED_ACTIONS = frozenset(
     set(_SIMPLE_ACTIONS) | {"buffer", "reproject", "spatial_join"})
+# 「把圖層掛進專案」只有可見模式做得到：qgis_process CLI 根本沒有專案概念，
+# 它的產出是資料檔、不是圖層。ArcGIS 的 legacy adapter 一直支援 add_layer，
+# QGIS 這邊漏了——後果是可見模式看不到圖層一層層出現（節點直接報「不支援
+# action」），而那正是可見模式唯一的賣點。
+_VISIBLE_PROJECT_ACTIONS = frozenset({"add_layer"})
 
 _LAYERNAME_RE = re.compile(r"<layername>(.*?)</layername>", re.IGNORECASE | re.DOTALL)
 
@@ -72,9 +77,18 @@ class QgisAdapter:
         self._visible = visible
 
     # ── GISAdapter ────────────────────────────────────────────────────────
+    def _supported_actions(self) -> frozenset:
+        """這個實例真的能做的動作——背景模式與可見模式不一樣。
+
+        `read_state` 也用它回報能力：對外宣稱支援卻做不到，比不支援更糟。
+        """
+        if self._visible is not None:
+            return _SUPPORTED_ACTIONS | _VISIBLE_PROJECT_ACTIONS
+        return _SUPPORTED_ACTIONS
+
     def read_state(self, project_path: str) -> dict[str, Any]:
         return {
-            "supported_actions": sorted(_SUPPORTED_ACTIONS),
+            "supported_actions": sorted(self._supported_actions()),
             "layers": self._list_layers(project_path),
             "data_frames": [],
         }
@@ -88,7 +102,9 @@ class QgisAdapter:
         MCP server 路徑（qgis_route.py）從不設該欄位，過去因此讓 propose 直接寫
         正式輸出，接著 confirm 被「拒絕覆寫」（SPEC S2）擋死，流程自相矛盾。
         """
-        self._require_supported(change_spec)
+        action = self._require_supported(change_spec)
+        if action in _VISIBLE_PROJECT_ACTIONS:
+            return self._add_layer(change_spec)
         inputs, output = self._resolve_paths(change_spec)
         preview_output = self._preview_output_for(output)
         summary = self._execute(change_spec, inputs, preview_output)
@@ -99,8 +115,32 @@ class QgisAdapter:
             "preview_output_path": preview_output,
         }
 
+    def _add_layer(self, change_spec: dict[str, Any]) -> dict[str, Any]:
+        """把圖層掛進**可見模式的專案**——不產出資料檔，所以沒有 output_path。
+
+        `propose` 在這裡就是「真的做」：可見模式下預覽與結果是同一個東西，
+        圖層出現在面板上就是預覽。工作流節點本來也不得自行 `confirm_commit`
+        （`WorkflowMCPTools` 會直接拋 `WorkflowCommitBlockedError`）。
+        """
+        path = change_spec.get("data_path") or change_spec.get("path")
+        if not path:
+            raise ValueError("action 'add_layer' 缺少 data_path")
+        if not os.path.isfile(path):
+            raise ValueError("add_layer 的 data_path 不存在：%s" % path)
+        result = self._visible.add_layer(path, change_spec.get("layer") or "")
+        return {
+            "success": True,
+            "diff_summary": "add_layer %s -> %s（專案現有 %d 層）" % (
+                path, result.get("layer"), len(result.get("project_layers") or [])),
+            "unsupported_options": [],
+            "preview_output_path": "",
+        }
+
     def confirm_commit(self, project_path: str, change_spec: dict[str, Any]) -> dict[str, Any]:
-        self._require_supported(change_spec)
+        action = self._require_supported(change_spec)
+        if action in _VISIBLE_PROJECT_ACTIONS:
+            # 圖層在 propose 時就已經進專案了；再加一次會變成兩層同名圖層。
+            return {"success": True, "diff_summary": "add_layer 已在預覽階段完成"}
         inputs, output = self._resolve_paths(change_spec)
         if os.path.exists(output):
             raise QgisBackendError("輸出已存在，提交拒絕覆寫（SPEC S2）：%s" % output)
@@ -110,10 +150,11 @@ class QgisAdapter:
     # ── 內部 ──────────────────────────────────────────────────────────────
     def _require_supported(self, change_spec: dict[str, Any]) -> str:
         action = change_spec.get("action")
-        if action not in _SUPPORTED_ACTIONS:
+        supported = self._supported_actions()
+        if action not in supported:
             raise UnsupportedActionError(
-                "QGIS 不支援 action '%s'（支援：%s）" % (action, sorted(_SUPPORTED_ACTIONS)))
-        return action
+                "QGIS 不支援 action '%s'（支援：%s）" % (action, sorted(supported)))
+        return str(action)
 
     def _input_fields(self, action: str) -> tuple:
         if action == "buffer":

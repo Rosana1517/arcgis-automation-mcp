@@ -206,3 +206,57 @@ def test_spatial_join_dispatch_with_defaults(tmp_path):
     assert "native:joinattributesbylocation" in argv
     assert "JOIN=" + str(tmp_path / "j.shp") in argv
     assert "PREDICATE=0" in argv and "METHOD=1" in argv
+
+
+# ── 可見模式：add_layer（把圖層掛進專案）────────────────────────────────────
+# 背景模式（qgis_process CLI）沒有專案概念，它的產出是資料檔；「圖層出現在
+# 面板上」只有可見模式做得到。ArcGIS legacy adapter 一直支援 add_layer，
+# QGIS 這邊原本漏了——後果是可見模式的節點直接報「不支援 action」，
+# 而「看到圖層一層層出現」正是可見模式唯一的賣點（2026-11-01 真機抓到）。
+
+def _visible_adapter():
+    session = mock.Mock()
+    session.add_layer.return_value = {
+        "ok": True, "layer": "probe", "project_layers": ["base", "probe"]}
+    return QgisAdapter(visible=session), session
+
+
+def test_background_adapter_does_not_claim_add_layer():
+    """不能對外宣稱支援做不到的事——read_state 的能力清單就是這個來源。"""
+    assert "add_layer" not in QgisAdapter()._supported_actions()
+
+
+def test_visible_adapter_claims_add_layer():
+    adapter, _ = _visible_adapter()
+    assert "add_layer" in adapter._supported_actions()
+
+
+def test_visible_add_layer_puts_the_layer_into_the_project(tmp_path):
+    adapter, session = _visible_adapter()
+    shp = tmp_path / "a.shp"
+    shp.write_bytes(b"x")
+    result = adapter.propose_change(
+        "", {"action": "add_layer", "data_path": str(shp), "layer": "probe"}, "")
+    session.add_layer.assert_called_once_with(str(shp), "probe")
+    assert result["success"] is True
+    assert "probe" in result["diff_summary"]
+
+
+def test_background_add_layer_is_rejected():
+    """背景模式要明確報不支援，不能靜默什麼都不做。"""
+    with pytest.raises(UnsupportedActionError):
+        QgisAdapter().propose_change(
+            "", {"action": "add_layer", "data_path": "x.shp"}, "")
+
+
+def test_add_layer_without_data_path_fails_loudly():
+    adapter, _ = _visible_adapter()
+    with pytest.raises(ValueError, match="data_path"):
+        adapter.propose_change("", {"action": "add_layer", "layer": "probe"}, "")
+
+
+def test_add_layer_rejects_missing_file(tmp_path):
+    adapter, _ = _visible_adapter()
+    with pytest.raises(ValueError, match="不存在"):
+        adapter.propose_change(
+            "", {"action": "add_layer", "data_path": str(tmp_path / "no.shp")}, "")
