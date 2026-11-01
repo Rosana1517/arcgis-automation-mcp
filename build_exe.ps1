@@ -144,13 +144,17 @@ $hiddenImports = @(
   "--hidden-import", "arcgis_automation.visible_qgis_env"
 )
 
-python -m PyInstaller --onefile --windowed --name $GuiName --distpath $DistPath --workpath $WorkPath --specpath $SpecPath --paths . --paths src `
+# --clean：PyInstaller 的增量快取只看**自己那包**的 import 圖。只改 GUI 檔
+# （例如 gui_workflow.py）時，CLI 那包的圖沒變 → 它判定「沒事可做」直接跳過，
+# EXE 時間戳不更新 → test_dist_exe_smoke 判「EXE 落後於來源」。這不是假警報，
+# 而是「跑過建置腳本卻拿到舊 EXE」的真風險，所以每次強制全量重建。
+python -m PyInstaller --clean --onefile --windowed --name $GuiName --distpath $DistPath --workpath $WorkPath --specpath $SpecPath --paths . --paths src `
   @allArcGisData @hiddenImports real_flow_gui.py
 if ($LASTEXITCODE -ne 0) {
   throw "GUI PyInstaller 建置失敗，exit code=$LASTEXITCODE"
 }
 
-python -m PyInstaller --onefile --name arcgis_automation_smoke_test_cli --distpath $DistPath --workpath $WorkPath --specpath $SpecPath --paths . --paths src `
+python -m PyInstaller --clean --onefile --name arcgis_automation_smoke_test_cli --distpath $DistPath --workpath $WorkPath --specpath $SpecPath --paths . --paths src `
   @allArcGisData @hiddenImports real_flow_cli.py
 if ($LASTEXITCODE -ne 0) {
   throw "CLI PyInstaller 建置失敗，exit code=$LASTEXITCODE"
