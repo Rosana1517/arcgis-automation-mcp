@@ -26,7 +26,7 @@ from gui_style import action_button, attach_scroll, card, make_tree
 from gui_theme import (
     ACCENT, BG, FG, FONT_CJK, FONT_MONO, HEAD_BG, MUTED, RULE, SURFACE,
 )
-from gui_widgets import browse_project
+from gui_widgets import browse_project, visible_mode_check
 
 _CAT_LABEL = {"llm": "AI 規劃", "data_input": "資料匯入", "geoprocessing": "地理處理",
               "editing": "編輯操作", "display": "圖層顯示", "layout": "版面輸出",
@@ -59,6 +59,11 @@ def build_handbook_tab(self) -> None:  # noqa: D401
                        selectcolor="#FFFFFF", anchor="w", cursor="hand2",
                        highlightthickness=0, bd=0
                        ).pack(side="left", padx=(0, 14))
+
+    # 可見模式：QGIS Desktop 視窗會真的出現在畫面上（可用性判斷在服務層）
+    vis_row = tk.Frame(cfg_body, bg=SURFACE)
+    vis_row.pack(fill="x", pady=(4, 0))
+    self._wf_visible_var, self._wf_visible_chk = visible_mode_check(vis_row)
 
     proj_row = tk.Frame(cfg_body, bg=SURFACE)
     proj_row.pack(fill="x", pady=(6, 0))
@@ -241,7 +246,15 @@ def run_selected_workflow(self) -> None:  # noqa: D401
     path_var = getattr(self, "_wf_project_path_var", None)
     path = path_var.get().strip() if path_var is not None else ""
     real = getattr(self, "_wf_mode_var", None) is None or self._wf_mode_var.get() == "real"
-    if real:
+    visible_var = getattr(self, "_wf_visible_var", None)
+    visible = bool(visible_var is not None and visible_var.get())
+    if real and visible:
+        # 可見模式走 QGIS：不需要 ArcGIS 專案檔，空路徑就給一個暫存專案位置
+        if not path:
+            import tempfile
+            path = os.path.join(tempfile.gettempdir(), "arcgis_wf_visible", "demo.qgs")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+    elif real:
         if not path.lower().endswith((".mxd", ".aprx")):
             messagebox.showwarning("專案路徑格式不對",
                                    "ArcGIS 專案必須是 .mxd 或 .aprx 檔案：\n" + path)
@@ -260,7 +273,7 @@ def run_selected_workflow(self) -> None:  # noqa: D401
         return
     self._wf_running = True  # type: ignore[attr-defined]
     self._btn_wf_run.configure(state="disabled", text="執行中…請稍候")
-    self._run_workflow_bg(wf, path, real=real)
+    self._run_workflow_bg(wf, path, real=real, visible=visible)
 
 
 def get_workflow(self, wf_id: str):  # noqa: D401

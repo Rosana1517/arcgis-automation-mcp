@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from arcgis_automation import engine_router
 from arcgis_automation.adapters.arcpy_legacy_bridge_adapter import ArcMapLegacyBridgeAdapter
@@ -166,6 +166,7 @@ def build_mcp_tools(
     preview_dir: Path | None = None,
     detect_environment: Callable[[], DetectedEnvironment] = engine_router.detect_environment,
     detect_qgis: Callable[[], str | None] = _detect_qgis,
+    visible_session: Any = None,
 ) -> MCPTools:
     """組裝根：登記這台機器上「所有可用」的引擎 Adapter（雙棲）。
 
@@ -194,7 +195,10 @@ def build_mcp_tools(
             )
 
     if detect_qgis() is not None:
-        adapters[ADAPTER_QGIS] = QgisAdapter()
+        # visible_session 非 None ＝ 使用者要求「看得到 QGIS 視窗在跑」：
+        # 同一個 QgisAdapter，只把執行核心從 qgis_process CLI 換成進程內
+        # processing。參數一字不改，所以兩條路的成果必然相同。
+        adapters[ADAPTER_QGIS] = QgisAdapter(visible=visible_session)
 
     if not adapters:
         raise AdapterNotFoundError("此機器找不到任何可用的 ArcGIS 或 QGIS 引擎。")

@@ -75,5 +75,29 @@ def browse_output_dir(output_var, parent_window=None) -> None:
         output_var.set(os.path.normpath(path))
 
 
+def visible_mode_check(parent):
+    """「顯示引擎視窗（可見模式）」勾選框，回傳 (BooleanVar, Checkbutton)。
+
+    可用性由服務層 `visible_engine_status()` 的**靜態**檢查決定（不啟動
+    QGIS，否則勾選框會卡 20 秒）。引擎不可用時停用勾選框並在右側顯示原因
+    ——用常駐小字而不是彈窗，因為彈窗會在每次進頁面時擋住操作。
+    """
+    from tkinter import ttk
+
+    from arcgis_automation.workflow import service as workflow_service
+    from gui_theme import FONT_CJK, MUTED, SURFACE
+
+    var = tk.BooleanVar(value=False)
+    status = workflow_service.visible_engine_status()
+    available = bool(status.get("available"))
+    check = ttk.Checkbutton(parent, text="顯示引擎視窗（可見模式）", variable=var,
+                            state="normal" if available else "disabled")
+    check.pack(side="left")
+    if not available:
+        tk.Label(parent, text=status.get("reason", ""), font=(FONT_CJK, 8),
+                 fg=MUTED, bg=SURFACE, anchor="w").pack(side="left", padx=(8, 0))
+    return var, check
+
+
 __all__ = ["_StructuredLog", "browse_project", "browse_image",
-           "browse_data_source", "browse_output_dir", "tk"]
+           "browse_data_source", "browse_output_dir", "visible_mode_check", "tk"]

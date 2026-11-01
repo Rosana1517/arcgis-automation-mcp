@@ -87,7 +87,15 @@ $allArcGisData = @(
   "--add-data", "src/arcgis_automation/llm_clients/__init__.py;arcgis_automation/llm_clients",
   "--add-data", "src/arcgis_automation/llm_clients/agent_registry.py;arcgis_automation/llm_clients",
   "--add-data", "src/arcgis_automation/llm_clients/openai_compatible_client.py;arcgis_automation/llm_clients",
-  "--add-data", "src/arcgis_automation/llm_clients/gis_analyst_client.py;arcgis_automation/llm_clients"
+  "--add-data", "src/arcgis_automation/llm_clients/gis_analyst_client.py;arcgis_automation/llm_clients",
+  # 2026-11-01：可見模式（QGIS 視窗）。driver 由 QGIS 以 `--code <路徑>` 載入、
+  # actions 再由 driver 用 exec 載入——兩者都**不會被 import**，PyInstaller 靜態
+  # 分析看不到，必須 --add-data 才會解壓到 _MEIPASS。漏了的話原始碼執行一切正常，
+  # 但 EXE 一按「可見模式」就找不到檔案（dist_exe_smoke 只驗 CLI，抓不到）。
+  "--add-data", "src/arcgis_automation/visible_qgis.py;arcgis_automation",
+  "--add-data", "src/arcgis_automation/visible_qgis_env.py;arcgis_automation",
+  "--add-data", "src/arcgis_automation/visible_qgis_driver.py;arcgis_automation",
+  "--add-data", "src/arcgis_automation/visible_qgis_driver_actions.py;arcgis_automation"
 )
 
 # ⚠️ 2026-09-03 在真實 ArcMap 10.3 上實測發現 arcpy.mapping.MapDocument("NEW")
@@ -130,7 +138,10 @@ $hiddenImports = @(
   "--hidden-import", "arcgis_automation.adapters.protocol",
   "--hidden-import", "arcgis_automation.adapters.arcpy_pro_adapter",
   "--hidden-import", "arcgis_automation.adapters.arcpy_pro_data_sources",
-  "--hidden-import", "arcgis_automation.adapters.arcpy_legacy_bridge_adapter"
+  "--hidden-import", "arcgis_automation.adapters.arcpy_legacy_bridge_adapter",
+  # 可見模式：service.py 在函式內延遲 import，顯式列出以免模組圖走訪漏掉。
+  "--hidden-import", "arcgis_automation.visible_qgis",
+  "--hidden-import", "arcgis_automation.visible_qgis_env"
 )
 
 python -m PyInstaller --onefile --windowed --name $GuiName --distpath $DistPath --workpath $WorkPath --specpath $SpecPath --paths . --paths src `

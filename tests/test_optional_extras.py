@@ -25,8 +25,11 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 PRODUCT_ROOTS = (REPO / "src", REPO / "arcmap_mcp_server", REPO / "gui-redesign")
 
-# ArcGIS 安裝提供、不經 pip 的模組。裝進 site-packages 會蓋掉 Esri 自己的版本。
-ESRI_PROVIDED = {"arcpy", "arcgisscripting"}
+# 引擎安裝提供、不經 pip 的模組。裝進 site-packages 會蓋掉引擎自己的版本。
+# `qgis`（PyQGIS）與 `arcpy` 同類：它只存在於 QGIS 自帶的 Python 環境，
+# PyPI 上的 `qgis` 不是 PyQGIS，寫成依賴反而會蓋掉正確版本——所以它既不該
+# 進 core 也不該進 extra，只能靠 QGIS 安裝提供。
+ENGINE_PROVIDED = {"arcpy", "arcgisscripting", "qgis"}
 
 # 「import 名稱」與「套件名稱」不同的情況（套件名才是 pyproject 要寫的那個）。
 # 新增選用依賴時若撞到同樣狀況，補在這裡——漏補會被
@@ -126,7 +129,7 @@ def _first_party_names() -> set[str]:
 
 
 def _third_party_imports() -> dict[str, list[str]]:
-    skip = _stdlib_names() | _first_party_names() | ESRI_PROVIDED
+    skip = _stdlib_names() | _first_party_names() | ENGINE_PROVIDED
     return {name: where for name, where in _imported_names().items() if name not in skip}
 
 
@@ -157,11 +160,11 @@ def test_optional_packages_are_not_core_dependencies():
     assert not leaked, "以下套件同時是核心依賴與選用依賴，請擇一：%s" % leaked
 
 
-def test_arcpy_is_never_a_pip_dependency():
-    """ArcPy 由 ArcGIS 安裝提供；把它寫進 pip 依賴會蓋掉 Esri 的 site-packages。"""
+def test_engine_provided_is_never_a_pip_dependency():
+    """ArcPy／PyQGIS 由引擎安裝提供；寫進 pip 依賴會蓋掉引擎的 site-packages。"""
     declared = _declared()
-    offenders = sorted(ESRI_PROVIDED & set(declared))
-    assert not offenders, "ArcPy 家族不得出現在 pip 依賴：%s" % offenders
+    offenders = sorted(ENGINE_PROVIDED & set(declared))
+    assert not offenders, "引擎提供的模組不得出現在 pip 依賴：%s" % offenders
 
 
 @pytest.mark.parametrize("extra,package", [

@@ -144,3 +144,24 @@ def test_closure_has_no_undeclared_external_dependency():
         f"worker 閉包 import 了第三方模組 {unexpected}；這些在 ArcGIS 自帶 "
         f"Py2.7 環境不存在，打包與部署假設需要重寫。"
     )
+
+
+# 可見模式的 driver 不經 import：QGIS 以 `--code <路徑>` 載入 driver，
+# driver 再用 exec 載入 actions。PyInstaller 的模組圖只看得到 import，
+# 所以這兩個檔案**必須**靠 --add-data 解壓到 _MEIPASS，否則 EXE 的可見模式
+# 一啟動就找不到檔案——而原始碼執行時完全正常，dist_exe_smoke 只驗 CLI 也
+# 抓不到，只有「使用者真的按了可見模式」才會炸。
+VISIBLE_MODE_DATA_FILES = (
+    "src/arcgis_automation/visible_qgis_driver.py",
+    "src/arcgis_automation/visible_qgis_driver_actions.py",
+)
+
+
+def test_visible_mode_driver_files_are_packaged():
+    """按路徑載入的 driver／actions 必須在 --add-data 清單裡。"""
+    listed = _add_data_sources()
+    missing = [p for p in VISIBLE_MODE_DATA_FILES if p not in listed]
+    assert not missing, (
+        f"build_exe.ps1 的 --add-data 漏了可見模式檔案 {missing}；"
+        f"EXE 按「顯示引擎視窗」時 QGIS 會找不到 --code 的腳本。"
+    )

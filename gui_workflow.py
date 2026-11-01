@@ -70,7 +70,8 @@ def _switch_tab(self, tab_name: str) -> None:  # noqa: D401
         self._load_workflow_cards()
 
 
-def run_workflow_in_background(self, wf, project_path: str, real: bool = False) -> None:  # noqa: D401
+def run_workflow_in_background(self, wf, project_path: str, real: bool = False,
+                               visible: bool = False) -> None:  # noqa: D401
     """背景執行緒：透過服務層執行工作流（真跑或示範），把進度事件丟進
     self._wf_queue。編排職責（組環境→開 store→組 adapter→跑 DAG）已收進
     arcgis_automation.workflow.service——GUI 不再兼任 Orchestrator
@@ -88,13 +89,15 @@ def run_workflow_in_background(self, wf, project_path: str, real: bool = False) 
 
     try:
         result = workflow_service.run_workflow(wf, project_path, real=real,
+                                               visible=visible,
                                                progress_callback=_progress)
         q.put(("done", result.all_succeeded, result.success_count, result.failure_count))
     except Exception as exc:  # noqa: BLE001
         q.put(("error", str(exc)))
 
 
-def _run_workflow_bg(self, wf, project_path: str, real: bool = False) -> None:  # noqa: D401
+def _run_workflow_bg(self, wf, project_path: str, real: bool = False,
+                     visible: bool = False) -> None:  # noqa: D401
     """主執行緒：預填節點執行表、建立事件佇列、啟動 worker 與輪詢器。"""
     import queue as _queue
     import threading
@@ -103,21 +106,30 @@ def _run_workflow_bg(self, wf, project_path: str, real: bool = False) -> None:  
 
     self._wf_real = real  # type: ignore[attr-defined]
     self._wf_running = True  # type: ignore[attr-defined]
+    # 服務層的 visible 只在 real=True 時生效（real=False 走全 mock、不會開視窗），
+    # 所以「要不要開視窗」以兩者同時成立為準，避免標題寫可見模式卻沒視窗。
+    show_window = bool(visible and real)
     plan = workflow_service.ordered_node_plan(wf)
-    mode = "正式執行" if real else "離線示範"
+    mode = ("可見模式（QGIS 視窗）" if show_window
+            else ("正式執行" if real else "離線示範"))
     self.exec_begin_plan(plan, "%s：%s" % (mode, wf.name))
     self.exec_log("開始執行「%s」— %d 個節點（%s）"
                   % (wf.name, len(plan), mode), "step")
     if plan:
         self.exec_enter(0)  # 第一個節點立刻轉「執行中」
-    if real:
+    if show_window:
+        self.exec_log("可見模式：會開啟 QGIS Desktop 視窗，圖層與處理結果會即時"
+                      "顯示在 QGIS 自己的介面上。", "step")
+    elif visible:
+        self.exec_log("可見模式只在「真實 ArcGIS」模式生效；離線示範不會開啟引擎視窗。")
+    elif real:
         self.exec_log("正式執行會操作真實 ArcGIS 專案；缺少 ArcGIS 或種子 .mxd 會直接報錯。")
     else:
         self.exec_log("離線示範不碰 ArcGIS、不呼叫 LLM、不消耗 API；"
                       "需要真實環境的節點會標為「略過」，不是錯誤。")
     self._wf_queue = _queue.Queue()  # type: ignore[attr-defined]
     threading.Thread(target=run_workflow_in_background,
-                     args=(self, wf, project_path, real),
+                     args=(self, wf, project_path, real, show_window),
                      daemon=True).start()
     self._poll_wf_queue()
 

@@ -93,7 +93,7 @@ def test_auto_reraises_when_neither_engine_available():
         select_engine(detect_environment=_arcpy_missing(), detect_qgis_fn=_QGIS_NO)
 
 
-# ── detect_qgis（注入 glob/isdir，不碰真實 FS）────────────────────────────
+# ── detect_qgis（注入 glob/isdir/isfile，不碰真實 FS）──────────────────────
 def test_detect_qgis_finds_first_existing_install_dir():
     globs = [r"C:\Program Files\QGIS *"]
     fake_glob_dirs = {r"C:\Program Files\QGIS *": [r"C:\Program Files\QGIS 3.20.1"]}
@@ -109,10 +109,61 @@ def test_detect_qgis_finds_first_existing_install_dir():
         # env={} 隔離：全套件跑時，arcmap_mcp_server/tests 先 import server.py，
         # 會由 qgis_root.txt 把 ARCGIS_QGIS_ROOT 寫進行程環境；不隔離就會
         # 回傳真機的 D:\安裝位置，而不是本測試造的假 glob 結果。
-        got = sel.detect_qgis(globs=globs, isdir=lambda p: True, env={})
+        got = sel.detect_qgis(globs=globs, isdir=lambda p: True,
+                              isfile=lambda p: True, env={})
     finally:
         sel._glob.glob = orig
     assert got == r"C:\Program Files\QGIS 3.20.1"
+
+
+def test_detect_qgis_skips_shell_directory_without_executables():
+    """空殼目錄必須跳過。
+
+    2026-10-31 本機實例：`C:\\Program Files\\QGIS 3.20.1` 只剩 2.6MB、連一個
+    exe 都沒有，但 `sorted()` 字典序讓它排在 `QGIS 3.44.15` 前面，於是把真正
+    可用的安裝蓋掉，下游 resolve_qgis_process() 才報「找不到 qgis_process」。
+    """
+    import arcgis_automation.engine_selection as sel
+
+    shell = r"C:\Program Files\QGIS 3.20.1"
+    good = r"C:\Program Files\QGIS 3.44.15"
+    orig = sel._glob.glob
+    sel._glob.glob = lambda _pattern: [shell, good]
+    try:
+        got = sel.detect_qgis(
+            globs=[r"C:\Program Files\QGIS *"],
+            isdir=lambda p: True,
+            # 只有 3.44.15 底下有可執行檔
+            isfile=lambda p: p.startswith(good),
+            env={})
+    finally:
+        sel._glob.glob = orig
+    assert got == good, "空殼目錄被當成安裝，會蓋掉真正可用的版本"
+
+
+def test_detect_qgis_returns_none_when_all_dirs_are_shells():
+    import arcgis_automation.engine_selection as sel
+
+    orig = sel._glob.glob
+    sel._glob.glob = lambda _pattern: [r"C:\Program Files\QGIS 3.20.1"]
+    try:
+        got = sel.detect_qgis(globs=[r"C:\Program Files\QGIS *"],
+                              isdir=lambda p: True,
+                              isfile=lambda p: False, env={})
+    finally:
+        sel._glob.glob = orig
+    assert got is None
+
+
+def test_detect_qgis_env_root_skips_executable_check():
+    """顯式指定優先於隱式推斷：ARCGIS_QGIS_ROOT 指到哪就用哪，不再驗 exe。"""
+    got = engine_selection.detect_qgis(
+        globs=[r"C:\never\QGIS *"],
+        isdir=lambda p: p == "D:\\安裝位置",
+        isfile=lambda p: False,
+        env={"ARCGIS_QGIS_ROOT": "D:\\安裝位置"},
+    )
+    assert got == "D:\\安裝位置"
 
 
 def test_detect_qgis_returns_none_when_nothing_matches():

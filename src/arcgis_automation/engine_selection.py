@@ -46,6 +46,26 @@ _QGIS_INSTALL_GLOBS = [
     r"D:\OSGeo4W*",
 ]
 
+# 安裝根目錄下「足以證明這是可用安裝」的相對路徑。單一真相：qgis_geoprocessing
+# 的 _QGIS_PROCESS_RELPATHS 是本清單的子集，兩者不得各寫一份。
+# 含 qgis_process-qgis-ltr.bat：QGIS 3.44 LTR 的 CLI 就是這個名字，漏了它
+# 會讓 resolve_qgis_process() 在正常安裝上誤報「找不到」。
+QGIS_EXECUTABLE_RELPATHS = (
+    os.path.join("bin", "qgis_process-qgis-ltr.bat"),
+    os.path.join("bin", "qgis_process-qgis.bat"),
+    os.path.join("bin", "qgis_process.bat"),
+    os.path.join("bin", "qgis_process.exe"),
+    os.path.join("bin", "qgis-ltr-bin.exe"),
+    os.path.join("bin", "qgis-bin.exe"),
+    os.path.join("bin", "qgis.exe"),
+)
+
+
+def _has_qgis_executable(root: str, isfile: Callable[[str], bool]) -> bool:
+    """目錄裡至少有一個 QGIS 可執行檔才算安裝（glob 會命中空殼目錄）。"""
+    return any(isfile(os.path.join(root, rel))
+               for rel in QGIS_EXECUTABLE_RELPATHS)
+
 
 class EngineSelectionError(Exception):
     """無法依指定／專案／偵測決定引擎（值不合法、或指定/推得的引擎未安裝）。"""
@@ -55,11 +75,20 @@ def detect_qgis(
     globs: Iterable[str] | None = None,
     isdir: Callable[[str], bool] = os.path.isdir,
     env: dict | None = None,
+    isfile: Callable[[str], bool] = os.path.isfile,
 ) -> Optional[str]:
     """回傳偵測到的 QGIS 安裝根目錄；找不到回 None。
 
     優先序：環境變數 ARCGIS_QGIS_ROOT（指向任意安裝根，含非標準路徑）＞ 內建
-    glob 清單。globs / isdir / env 可注入以利測試（不碰真實檔案系統）。
+    glob 清單。globs / isdir / env / isfile 可注入以利測試（不碰真實檔案系統）。
+
+    **glob 命中的目錄必須再驗可執行檔**，不能只看 isdir。本機實例
+    （2026-10-31）：`C:\\Program Files\\QGIS 3.20.1` 只剩 2.6MB、連一個 exe
+    都沒有，但 `sorted()` 的字典序讓它排在 `QGIS 3.44.15` 前面，於是把真正
+    可用的安裝整個蓋掉，下游 `resolve_qgis_process()` 才報「找不到」。
+
+    環境變數指定的 root 不做此驗證——顯式指定優先於隱式推斷，使用者說用
+    哪個就用哪個（錯了由下游的明確錯誤訊息指出）。
     """
     source = os.environ if env is None else env
     root = (source.get(QGIS_ROOT_ENV_VAR, "") or "").strip()
@@ -68,7 +97,7 @@ def detect_qgis(
     patterns = list(globs) if globs is not None else _QGIS_INSTALL_GLOBS
     for pattern in patterns:
         for path in sorted(_glob.glob(pattern)):
-            if isdir(path):
+            if isdir(path) and _has_qgis_executable(path, isfile):
                 return path
     return None
 

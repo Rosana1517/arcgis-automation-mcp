@@ -62,10 +62,14 @@ class QgisAdapter:
         qgis_root: str | None = None,
         resolve_exe: Callable[..., str] = resolve_qgis_process,
         run_algo: Callable[[List[str]], dict] = run_algorithm,
+        visible: Any = None,
     ) -> None:
         self._qgis_root = qgis_root
         self._resolve_exe = resolve_exe
         self._run_algo = run_algo
+        # visible 給定時走「QGIS 視窗內執行」：參數完全相同，只換執行核心，
+        # 所以可見模式與背景模式的成果必然一致（不存在兩套參數各寫一次）。
+        self._visible = visible
 
     # ── GISAdapter ────────────────────────────────────────────────────────
     def read_state(self, project_path: str) -> dict[str, Any]:
@@ -150,23 +154,33 @@ class QgisAdapter:
     def _exe(self) -> str:
         return self._resolve_exe(self._qgis_root) if self._qgis_root else self._resolve_exe()
 
+    def _run(self, algorithm: str, params: dict[str, Any]) -> None:
+        """唯一的演算法執行點：參數只寫一次，兩種核心共用。
+
+        可見模式完全不碰 `qgis_process`——同一次執行只有一個引擎版本，
+        不會出現「GUI 與 CLI 是不同 build」的成果差異。
+        """
+        if self._visible is not None:
+            self._visible.run_algorithm(algorithm, params)
+            return
+        self._run_algo(build_run_argv(self._exe(), algorithm, params))
+
     def _execute(self, change_spec: dict[str, Any], inputs: dict[str, str], output: str) -> str:
         action = change_spec["action"]
-        exe = self._exe()
         if action == "buffer":
-            return self._run_buffer(exe, change_spec, inputs, output)
+            return self._run_buffer(change_spec, inputs, output)
         if action == "reproject":
             target = change_spec.get("target_crs")
             if not target:
                 raise ValueError("action 'reproject' 缺少 target_crs")
-            self._run_algo(build_run_argv(exe, "native:reprojectlayer", {
-                "INPUT": inputs["input_features"], "TARGET_CRS": target, "OUTPUT": output}))
+            self._run("native:reprojectlayer", {
+                "INPUT": inputs["input_features"], "TARGET_CRS": target, "OUTPUT": output})
             return "reproject %s -> %s (%s)" % (inputs["input_features"], output, target)
         if action == "spatial_join":
-            self._run_algo(build_run_argv(exe, "native:joinattributesbylocation", {
+            self._run("native:joinattributesbylocation", {
                 "INPUT": inputs["input_features"], "JOIN": inputs["join_features"],
                 "PREDICATE": change_spec.get("predicate", 0),
-                "METHOD": change_spec.get("method", 1), "OUTPUT": output}))
+                "METHOD": change_spec.get("method", 1), "OUTPUT": output})
             return "spatial_join %s + %s -> %s" % (
                 inputs["input_features"], inputs["join_features"], output)
         algo, inmap = _SIMPLE_ACTIONS[action]
@@ -174,10 +188,10 @@ class QgisAdapter:
         if action == "dissolve" and change_spec.get("dissolve_field"):
             params["FIELD"] = change_spec["dissolve_field"]
         params["OUTPUT"] = output
-        self._run_algo(build_run_argv(exe, algo, params))
+        self._run(algo, params)
         return "%s %s -> %s" % (action, " & ".join(inputs.values()), output)
 
-    def _run_buffer(self, exe: str, change_spec: dict[str, Any],
+    def _run_buffer(self, change_spec: dict[str, Any],
                     inputs: dict[str, str], output: str) -> str:
         distance = canonicalize_distance(change_spec.get("distance", "100 Meters"))
         units = distance["value"] * (1000 if distance["unit"] == "Kilometers" else 1)
@@ -189,12 +203,12 @@ class QgisAdapter:
                               or os.environ.get(_PROJECTED_CRS_ENV_VAR)
                               or DEFAULT_PROJECTED_CRS)
             tmp = os.path.join(tempfile.mkdtemp(prefix="qgis-reproj-"), "reproj.shp")
-            self._run_algo(build_run_argv(exe, "native:reprojectlayer", {
-                "INPUT": src, "TARGET_CRS": reprojected_to, "OUTPUT": tmp}))
+            self._run("native:reprojectlayer", {
+                "INPUT": src, "TARGET_CRS": reprojected_to, "OUTPUT": tmp})
             src = tmp
-        self._run_algo(build_run_argv(exe, "native:buffer", {
+        self._run("native:buffer", {
             "INPUT": src, "DISTANCE": units, "SEGMENTS": 8, "DISSOLVE": "false",
-            "END_CAP_STYLE": 0, "JOIN_STYLE": 0, "MITER_LIMIT": 2, "OUTPUT": output}))
+            "END_CAP_STYLE": 0, "JOIN_STYLE": 0, "MITER_LIMIT": 2, "OUTPUT": output})
         note = " (reprojected to %s)" % reprojected_to if reprojected_to else ""
         return "buffer %s -> %s (distance=%s %s)%s" % (
             inputs["input_layer"], output, distance["value"], distance["unit"], note)

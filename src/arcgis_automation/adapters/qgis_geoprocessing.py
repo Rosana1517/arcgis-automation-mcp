@@ -15,14 +15,15 @@ import os
 import subprocess
 from typing import Callable, List, Optional
 
-from arcgis_automation.engine_selection import detect_qgis
+from arcgis_automation.engine_selection import QGIS_EXECUTABLE_RELPATHS, detect_qgis
 
 # qgis_process 在 standalone / OSGeo4W 安裝下的候選相對路徑。
-_QGIS_PROCESS_RELPATHS = (
-    os.path.join("bin", "qgis_process-qgis.bat"),
-    os.path.join("bin", "qgis_process.bat"),
-    os.path.join("bin", "qgis_process.exe"),
-)
+# 從 engine_selection 的單一真相篩出 CLI 那幾個——漏掉
+# `qgis_process-qgis-ltr.bat` 會讓 QGIS 3.44 LTR（正常安裝）被誤報「找不到」，
+# 那是 2026-10-31 在本機實際踩到的情況。
+_QGIS_PROCESS_RELPATHS = tuple(
+    rel for rel in QGIS_EXECUTABLE_RELPATHS
+    if os.path.basename(rel).startswith("qgis_process"))
 
 
 class QgisBackendError(Exception):
@@ -104,6 +105,32 @@ def build_intersection_argv(exe: str, input_path: str, overlay_path: str, output
     ]
 
 
+def _decode_output(value) -> str:
+    """把 qgis_process 的輸出轉成 str。
+
+    **不能用 `text=True`**：那會用 `locale.getpreferredencoding()` 嚴格解碼，
+    而 qgis_process 走的是 Windows console 碼頁。2026-10-31 實測（本機
+    cp950 系統、`preferredencoding` 為 UTF-8）：中文路徑一出現在訊息裡，
+    輸出就是 cp950 位元組（0xa6/0xb0…），UTF-8 嚴格解碼直接拋
+    `UnicodeDecodeError`；而它**不在** `run_algorithm` 的 except 清單裡，
+    會裸穿出去，呼叫端拿到的不是 `QgisBackendError` 而是無語意的
+    UnicodeDecodeError——錯誤訊息反而全部消失。
+
+    這裡是「顯示用文字」，所以最後一層才用 `replace`：
+    寧可看到半個問號，也要保留前面可讀的診斷內容。
+    """
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, (bytes, bytearray)):
+        return "" if value is None else str(value)
+    for encoding in ("utf-8", "mbcs", "cp950", "gbk"):
+        try:
+            return bytes(value).decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return bytes(value).decode("utf-8", "replace")
+
+
 def run_algorithm(
     argv: List[str],
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
@@ -113,24 +140,26 @@ def run_algorithm(
 
     qgis_process 成功時 returncode=0；非 0 視為失敗並保留 stderr 供診斷。
     stdin 用 DEVNULL：與 engine_router 探測同理，避免繼承 MCP 長連線 stdin 卡住。
+    刻意**不傳 `text=True`**——改抓位元組自行解碼，理由見 `_decode_output`。
     """
     try:
         completed = runner(
             argv,
             capture_output=True,
-            text=True,
             stdin=subprocess.DEVNULL,
             timeout=timeout_seconds,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise QgisBackendError("qgis_process 執行失敗：%s" % exc)
+    stdout = _decode_output(completed.stdout)
+    stderr = _decode_output(completed.stderr)
     if completed.returncode != 0:
         raise QgisBackendError(
             "qgis_process 回傳非零（%s）：%s"
-            % (completed.returncode, (completed.stderr or "").strip()[:500]))
+            % (completed.returncode, stderr.strip()[:500]))
     return {
         "success": True,
         "returncode": completed.returncode,
-        "stdout": completed.stdout or "",
-        "stderr": completed.stderr or "",
+        "stdout": stdout,
+        "stderr": stderr,
     }

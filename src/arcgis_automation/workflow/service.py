@@ -18,6 +18,7 @@ GUI 不得 import executor／store／jobs_store（紅線 R4/R6），但可以 im
 """
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from arcgis_automation import composition_root, jobs_store
@@ -37,6 +38,7 @@ __all__ = [
     "ordered_node_plan",
     "run_workflow",
     "save_user_workflow",
+    "visible_engine_status",
 ]
 
 
@@ -70,11 +72,49 @@ _CATEGORY_LABEL = {
 }
 
 
+def visible_engine_status() -> dict:
+    """回報「看得到引擎視窗」這個模式現在能不能用——給 GUI 勾選框顯示。
+
+    只做**靜態**檢查（不啟動 QGIS）：真正的能力判定是 `QgisVisibleSession.start()`
+    的握手，那一步要 14–21 秒，不能卡在勾選框上。這裡只擋掉「必然失敗」的情況，
+    讓使用者早點看到原因，而不是按了執行才等一分鐘拿一個錯誤。
+    """
+    from arcgis_automation.engine_selection import detect_qgis
+    from arcgis_automation.visible_qgis import VisibleQgisError, find_gui_exe
+
+    root = detect_qgis()
+    if not root:
+        return {"available": False, "qgis_root": None,
+                "reason": "找不到 QGIS 安裝（可見模式需要 QGIS Desktop）"}
+    try:
+        exe = find_gui_exe(root)
+    except VisibleQgisError as exc:
+        return {"available": False, "qgis_root": root, "reason": str(exc)}
+    if not os.path.isfile(os.path.join(root, "bin", "o4w_env.bat")):
+        return {"available": False, "qgis_root": root,
+                "reason": "缺少 bin\\o4w_env.bat：QGIS 的 Python 支援不會載入，"
+                          "--code 會靜默失效（GUI 正常但指令不執行）"}
+    return {"available": True, "qgis_root": root, "exe": exe, "reason": ""}
+
+
+def _open_visible_session() -> Any:
+    """啟動 QGIS 視窗並回傳 session；失敗拋 VisibleQgisError（訊息可直接顯示）。"""
+    from arcgis_automation.visible_qgis import QgisVisibleSession, VisibleQgisError
+
+    status = visible_engine_status()
+    if not status["available"]:
+        raise VisibleQgisError(status["reason"])
+    session = QgisVisibleSession(status["qgis_root"])
+    session.start()
+    return session
+
+
 def run_workflow(
     workflow: Workflow,
     project_path: str,
     *,
     real: bool = True,
+    visible: bool = False,
     progress_callback: ProgressCallback | None = None,
 ) -> WorkflowExecutionResult:
     """執行整條工作流——GUI 的唯一執行入口。
@@ -82,6 +122,14 @@ def run_workflow(
     real=True（正式執行）：偵測環境→開 job store→組 mcp_tools→建 job→
     跑 DAG，全程在本模組內完成；audit 事件回寫 store。需要 ArcGIS 授權
     與種子 .mxd，缺了會拋例外（由呼叫端轉成友善訊息）。
+
+    visible=True（可見模式）：先開一個 QGIS Desktop 視窗，QGIS 節點改在
+    那個視窗的進程內跑 `processing`，結果圖層即時掛進它的「圖層」面板與
+    畫布——使用者看得到一層層出現。參數與背景模式完全相同，只是換執行核心。
+    整條工作流共用同一個視窗，結束後關閉。
+    **目前只支援 QGIS**：ArcMap 的授權簽章在本機無效（114 個 FEATURE 共用
+    同一個 SIGN，lmgrd9.log 記 `inconsistent authentication code`），
+    ArcMap 根本起不來，所以沒有可看的視窗。
 
     real=False（離線示範）：依賴全換 mock，跑一遍流程碼但不碰 ArcGIS、
     不呼叫 LLM、不消耗 API token——讓沒有 ArcGIS 的新手也能看到
@@ -92,20 +140,53 @@ def run_workflow(
                                 progress_callback=progress_callback)
     env = composition_root.engine_router.detect_environment()
     store = jobs_store.open_or_restore(log=lambda *_a, **_k: None)
-    mcp = composition_root.build_mcp_tools(store=store,
-                                           detect_environment=lambda: env)
-    # executor 的節點以 job_id 取狀態，不是原始路徑——必須先替這個專案建 job，
-    # 再把 job_id 丟給 execute_workflow（否則每個節點都會報「job_id 不存在」，
-    # 2026-09-28 真跑實測抓到）。工作流節點是明確步驟、不走 LLM 規劃，
-    # spec 給空即可。
-    job_id = store.create_job(project_path, env.adapter_used, {})
+    # 可見模式跑的是 QGIS 的**空白專案**（不傳 --project），project_path 只當
+    # 「這次執行是為哪個專案做的」標籤。若該路徑不存在就不要假裝它是專案檔，
+    # 免得 job 記錄出現一句肯定的錯誤陳述。
+    job_project = project_path or ""
+    if visible and not os.path.exists(job_project):
+        job_project = "<可見模式：QGIS 空白專案>"
+    # **先建 job 再開視窗**：開視窗要 14–21 秒且可能失敗，失敗時 job 已經存在，
+    # 才有地方留下「為什麼沒開起來」——最需要追查的情境不能沒有紀錄。
+    job_id = store.create_job(job_project, env.adapter_used, {})
+    # 只有「真的要求了可見模式」才留記錄——沒要求就沒有需要事後解釋的東西，
+    # 每輪都寫一筆 requested=False 只是噪音（且會打破既有 run 的 audit 契約）。
+    session = None
+    if visible:
+        store.record_agent_audit(job_id, {
+            "kind": "visible_mode_requested", "requested": True,
+            "engine": "qgis", "project": job_project})
+        try:
+            session = _open_visible_session()
+        except Exception as exc:
+            store.record_agent_audit(job_id, {
+                "kind": "visible_mode_failed", "requested": True,
+                "effective": False, "reason": str(exc)})
+            raise
+        store.record_agent_audit(job_id, {
+            "kind": "visible_mode_effective", "requested": True,
+            "effective": True, "degraded_reason": None})
+    try:
+        mcp = composition_root.build_mcp_tools(store=store,
+                                               detect_environment=lambda: env,
+                                               visible_session=session)
+        # executor 的節點以 job_id 取狀態，不是原始路徑——必須先替這個專案建 job，
+        # 再把 job_id 丟給 execute_workflow（否則每個節點都會報「job_id 不存在」，
+        # 2026-09-28 真跑實測抓到）。工作流節點是明確步驟、不走 LLM 規劃，
+        # spec 給空即可。
 
-    def _record_audit(audit: dict) -> None:
-        store.record_agent_audit(job_id, audit)
+        def _record_audit(audit: dict) -> None:
+            store.record_agent_audit(job_id, audit)
 
-    return execute_workflow(workflow, mcp.for_job(job_id), project_path,
-                            progress_callback=progress_callback,
-                            audit_callback=_record_audit)
+        return execute_workflow(workflow, mcp.for_job(job_id), project_path,
+                                progress_callback=progress_callback,
+                                audit_callback=_record_audit)
+    finally:
+        if session is not None:
+            try:
+                session.close()
+            except Exception:  # noqa: BLE001 — 關不掉視窗不該蓋掉執行結果
+                pass
 
 
 def _demo_mcp() -> Any:

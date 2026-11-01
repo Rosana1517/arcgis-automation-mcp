@@ -36,6 +36,18 @@ exclude = [
     "src/arcgis_automation/legacy_bridge_worker.py",
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# 這兩支是「同一份 globals 的兩個片段」：QGIS 以 `--code` 載入 driver，
+# driver 再 `exec(..., globals())` 載入 actions（見兩檔的模組說明）。因此
+# actions 會引用 driver 定義的 _state / _write / _iface / _ASYNC，driver 會
+# 引用 actions 的 _ACTIONS / _action_cancel / _reap_stuck_task。
+# ruff 逐檔靜態分析看不到這種跨檔共用，跨檔名字一律被判 undefined，所以
+# F821 對這兩檔關閉（其餘規則照常）。代價是這兩檔內的拼字錯誤不會被 F821
+# 抓到——由 .tmp/actions_smoke.py 的真機煙霧（每個 action 都真的呼叫一次）
+# 補上這層防護。
+"src/arcgis_automation/visible_qgis_driver.py" = ["F821"]
+"src/arcgis_automation/visible_qgis_driver_actions.py" = ["F821"]
+
 [tool.mypy]
 files = ["src"]
 exclude = [
