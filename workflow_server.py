@@ -29,7 +29,8 @@ from arcgis_automation.application_service import (
 from arcgis_automation.contracts import CapabilityProfile, ToolRequest
 from arcgis_automation.tool_registry import ToolRegistry
 from arcgis_automation.workflow.models import Workflow, WorkflowNode
-from arcgis_automation.workflow.executor import execute_workflow, validate_workflow_dag
+from arcgis_automation.workflow.executor import validate_workflow_dag
+from arcgis_automation.workflow.run_guard import execute_workflow
 from arcgis_automation.workflow.presets import get_builtin_workflows
 from arcgis_automation.workflow.store import WorkflowStore
 

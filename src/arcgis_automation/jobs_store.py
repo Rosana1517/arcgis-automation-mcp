@@ -82,6 +82,7 @@ class JobsStore:
         # 若照常 executescript 會立刻在損毀檔案上拋 DatabaseError，還沒機會還原。
         if _init_schema:
             with self._transaction() as conn:
+                conn.execute("PRAGMA journal_mode = WAL")  # 多行程同時寫才不撞 locked
                 conn.executescript(_SCHEMA)
 
     @property
@@ -89,9 +90,15 @@ class JobsStore:
         return self._db_path.with_name(self._db_path.name + ".bak")
 
     def _backup_before_write(self) -> None:
-        """寫入前保留一份可復原備份。"""
-        if self._db_path.exists():
-            shutil.copy2(self._db_path, self._backup_path)
+        """寫入前保留一份可復原備份——SQLite backup API，不是 shutil.copy2。
+        copy2 在另一個行程交易進行中會抓到半寫入的主檔（pre-image 在 -journal 裡），
+        存成壞 .bak 後下次啟動反而拿它蓋回 live DB；backup 取的是交易一致快照。
+        """
+        if not self._db_path.exists():
+            return
+        with contextlib.closing(sqlite3.connect(self._db_path, timeout=15)) as source, \
+                contextlib.closing(sqlite3.connect(self._backup_path)) as target:
+            source.backup(target)
 
     def restore_from_backup(self) -> None:
         """驗證備份完整後還原 jobs.db。"""
@@ -125,8 +132,11 @@ class JobsStore:
         sqlite3.Connection 的 context manager 只負責 commit/rollback，不會關閉連線——
         每次呼叫都開新連線卻不關,長時間執行會累積未釋放的檔案控制代碼,在 Windows 上
         容易撞到檔案鎖定問題,所以外面再包一層 contextlib.closing 確保連線一定被關閉。
+
+        timeout=15：多寫者競爭時寧可等鎖也不要立刻失敗——一筆 job 沒寫進去，事後
+        就查不到那次執行。
         """
-        conn = sqlite3.connect(self._db_path)
+        conn = sqlite3.connect(self._db_path, timeout=15)
         with contextlib.closing(conn), conn:
             yield conn
 

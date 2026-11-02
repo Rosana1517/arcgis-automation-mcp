@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from arcgis_automation.errors import WorkspaceBusyError
 from arcgis_automation.gui_presets import TASKS
 from gui_handlers import _set_progress
 from gui_style import set_toggle_active
@@ -100,6 +101,10 @@ def run_workflow_in_background(self, wf, project_path: str, real: bool = False,
                                                status_callback=_status,
                                                save_project=save_project)
         q.put(("done", result.all_succeeded, result.success_count, result.failure_count))
+    except WorkspaceBusyError as exc:
+        # 同一個專案檔已經有另一個執行在寫（§24 per-project 互斥鎖）。這不是
+        # 錯誤設定，是正確的互斥行為——訊息原樣給使用者看，不要當成 [ERROR]。
+        q.put(("busy", str(exc)))
     except Exception as exc:  # noqa: BLE001
         q.put(("error", str(exc)))
 
@@ -226,6 +231,13 @@ def _poll_wf_queue(self) -> None:  # noqa: D401
             elif ev[0] == "error":
                 self.exec_log("[ERROR] " + ev[1], "fail")
                 self.exec_raw("[ERROR] " + ev[1], "error")
+                self.exec_finish(False)
+                finished = True
+            elif ev[0] == "busy":
+                # 專案被另一個執行佔用：不是失敗，是「這次不該開始」。訊息本身
+                # 已經寫清楚是誰在跑、開始於何時，不再加英文前綴蓋掉它。
+                self.exec_log("[無法開始] " + ev[1], "fail")
+                self.exec_raw("[無法開始] " + ev[1], "error")
                 self.exec_finish(False)
                 finished = True
     except _queue.Empty:

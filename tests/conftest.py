@@ -57,6 +57,19 @@ def _workspace_root_env(tmp_path_factory):
     os.environ.pop("ARCGIS_WORKSPACE_ROOT", None)
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _lock_dir_env(tmp_path_factory):
+    """SPEC v2.5 §24：把 per-project 鎖檔指到本次 session 的暫存目錄。
+
+    不設定的話 workspace_lock 會寫進真實的 `%LOCALAPPDATA%\\ArcGISAutomation\\
+    locks`——測試之間（甚至測試與使用者本機的 GUI）會互相污染：殘留的鎖檔讓
+    下一個測試莫名其妙拿到 WorkspaceBusyError，或反過來被真實行程的鎖影響。
+    """
+    os.environ["ARCGIS_LOCK_DIR"] = str(tmp_path_factory.mktemp("workspace_locks"))
+    yield
+    os.environ.pop("ARCGIS_LOCK_DIR", None)
+
+
 @pytest.fixture(scope="module")
 def live_server(tmp_path_factory):
     """起一台真的橋接服務，回傳 `(base_url, bridge)`；全模組共用一台。

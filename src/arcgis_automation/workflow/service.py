@@ -22,12 +22,9 @@ import time
 from typing import Any, Callable
 
 from arcgis_automation import composition_root, jobs_store
-from arcgis_automation.workflow.executor import (
-    ProgressCallback,
-    WorkflowExecutionResult,
-    execute_workflow,
-)
+from arcgis_automation.workflow.executor import ProgressCallback, WorkflowExecutionResult
 from arcgis_automation.workflow.models import Workflow
+from arcgis_automation.workflow.run_guard import execute_workflow
 from arcgis_automation.workflow.store import WorkflowStore
 
 __all__ = [
@@ -194,7 +191,9 @@ def run_workflow(
     「輸入→分析→規劃→執行」每一步。
     """
     if not real:
+        # 離線示範全 mock、不碰共享資源：不取鎖，否則「兩份示範不能同時跑」。
         return execute_workflow(workflow, _demo_mcp(), project_path,
+                                lock_project=False,
                                 progress_callback=progress_callback)
     env, adapter = composition_root.resolve_run_engine(visible)
     store = jobs_store.open_or_restore(log=lambda *_a, **_k: None)

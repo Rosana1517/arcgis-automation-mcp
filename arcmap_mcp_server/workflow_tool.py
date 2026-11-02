@@ -8,8 +8,11 @@ from arcgis_automation import jobs_store
 from arcgis_automation.composition_root import build_mcp_tools
 from arcgis_automation.engine_router import AdapterNotFoundError, detect_environment
 from arcgis_automation.engine_selection import select_engine
-from arcgis_automation.workflow.executor import execute_workflow
 from arcgis_automation.workflow.models import Workflow
+# 走 run_guard 而不是直接呼叫 executor：MCP 是 GUI／workflow server 之外的第三個
+# 執行入口，直接呼叫 executor 會繞過 §24 的 per-project 鎖，兩邊同時寫同一個專案
+# 一樣會撞 schema lock。run_guard 只多一層鎖，其餘參數與回傳值完全相同。
+from arcgis_automation.workflow.run_guard import execute_workflow
 
 
 def _cached_detect():

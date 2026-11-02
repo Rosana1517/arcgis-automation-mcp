@@ -129,6 +129,22 @@ class ImageReadError(ArcGISAutomationError):
         return "參考圖面檔案無法讀取，請確認檔案存在且未被其他程式鎖定，或改用手動上傳圖片。"
 
 
+class WorkspaceBusyError(ArcGISAutomationError):
+    """同一個專案檔已經有另一個執行在寫它（SPEC v2.5 §24 WorkspaceLock）。
+
+    這不是設定錯誤，也不是「重試就會好」的瞬態錯誤——是**正確的互斥行為**：
+    兩個執行同時寫同一個 .mxd／.aprx 會撞 ArcGIS schema lock 或直接把檔案寫壞。
+    訊息由 workspace_lock 組好（含專案檔名、開始時間、來源工作流），GUI 原樣
+    顯示 str(exc)，所以這裡不再加英文類名前綴。
+    """
+
+    def _severity(self):
+        return _SEV3
+
+    def _user_hint(self):
+        return "請等另一個執行結束後再執行同一個專案；不同專案可以同時執行。"
+
+
 def retry_transient(callable_fn, *args, **kwargs):
     """对 SEV3（LLM 瞬態錯誤）重試最多 3 次，每次等待前一次 2 倍。
 
