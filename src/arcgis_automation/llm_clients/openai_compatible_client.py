@@ -115,8 +115,8 @@ _PLAN_SYSTEM_PROMPT = (
     "add_field 用於在既有圖層上新增欄位，需要 layer（圖層名稱）跟 fields（陣列，每筆含 name/type，type 為 TEXT/DOUBLE/LONG/SHORT）；"
     "calculate_field 用於計算欄位值，需要 layer（圖層名稱）、field（欄位名）、expression（arcpy 表達式字串，如 !SHAPE.area!）、可選 expression_type（預設 PYTHON_9.3）；"
     "export_to_excel 用於把圖層匯出成 Excel，需要 layer（圖層名稱）、output_path（必須是 .xls 路徑——ArcMap 10.4.1 的 TableToExcel 不支援 .xlsx，會回 ERROR 000814）、可選 where_clause（SQL WHERE 條件）；"
-    "add_legend 目前兩個引擎都不支援（arpy.mapping 無 AddLegend API），"
-    '規劃此 action 時會回報 unsupported_options：["arpy_mapping_no_add_legend"]，'
+    "add_legend 目前兩個引擎都不支援（arcpy.mapping 無 AddLegend API），"
+    '規劃此 action 時會回報 unsupported_options：["arcpy_mapping_no_add_legend"]，'
     "使用者需手動在 ArcMap/ArcGIS Pro 裡插入圖例。"
     "步驟順序規則（依賴關係，違反會讓整條流程失敗）："
     "對某個圖層做 set_symbology 或 set_label 之前，那個圖層名稱必須已經存在於目前專案狀態的"
