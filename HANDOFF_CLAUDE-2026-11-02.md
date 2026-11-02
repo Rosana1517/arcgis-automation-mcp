@@ -48,7 +48,7 @@ cd "C:/Users/Tong/Desktop/Project 2/ArcGIS自動化操控"
 |---|---|
 | HEAD | `15c5055` fix(visible): 關窗結果不再靜默 |
 | 工作區 | 乾淨，無未提交變更 |
-| 測試 | **1574 passed, 3 skipped, 13 deselected**（75.79s） |
+| 測試 | **1574 passed, 3 skipped, 13 deselected**（75.79s）；全集 1577 條 |
 | 已知 warning | `test_green_is_not_compliance`——紅線測試全綠**只代表沒有新增違規**，不代表合規（基線仍有 6 條） |
 | stash | `stash@{0}` = §17 Pro 子行程橋接（429 中斷，見第 7 節） |
 
@@ -64,6 +64,11 @@ cd "C:/Users/Tong/Desktop/Project 2/ArcGIS自動化操控"
 ```
 
 > 注意：pytest 結束時有 `atexit` 的 `PermissionError: WinError 5 ... Temp\pytest-of-Tong\pytest-2700`。這是 tmp 目錄被 antivirus／索引服務咬住的收尾噪音，**不影響測試結果**（1574 passed 已印出）。若你要重跑，不必追這個。
+>
+> **skip 數會在 3 與 4 之間跳**：全集 1577 條，`passed + skipped` 恆等於 1577。差的那一條是
+> `test_gui_redesign_contracts.py:38` / `test_gui_task_list.py:40` 的 KF-009 機制 4——負載下 Tk 初始化
+> 瞬時失敗就 `pytest.skip`。**這是已知的環境噪音，不是回歸**；但如果你看到的是 `failed` 而不是 `skipped`，
+> 那就是真的壞了（`-rs` 可以看到跳過原因）。
 
 ---
 
