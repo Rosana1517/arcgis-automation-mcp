@@ -23,6 +23,7 @@ from typing import Any, Callable
 
 from arcgis_automation import composition_root, jobs_store
 from arcgis_automation.workflow.executor import ProgressCallback, WorkflowExecutionResult
+from arcgis_automation.runtime_lane import QueuePriority
 from arcgis_automation.workflow.models import Workflow
 from arcgis_automation.workflow.run_guard import execute_workflow
 from arcgis_automation.workflow.store import WorkflowStore
@@ -230,15 +231,14 @@ def run_workflow(
         mcp = composition_root.build_mcp_tools(store=store,
                                                detect_environment=lambda: env,
                                                visible_session=session)
-        # executor 的節點以 job_id 取狀態，不是原始路徑——必須先替這個專案建 job，
-        # 再把 job_id 丟給 execute_workflow（否則每個節點都會報「job_id 不存在」，
-        # 2026-09-28 真跑實測抓到）。工作流節點是明確步驟、不走 LLM 規劃，
-        # spec 給空即可。
-
+        # executor 節點以 job_id（非原始路徑）取狀態，故先建 job 再丟 job_id（2026-09-28
+        # 真跑抓到）。§24：runtime=adapter 同引擎排隊序列化；可見模式給最高優先序。
         def _record_audit(audit: dict) -> None:
             store.record_agent_audit(job_id, audit)
 
+        priority = QueuePriority.VISIBLE if visible else QueuePriority.NORMAL
         return execute_workflow(workflow, mcp.for_job(job_id), project_path,
+                                runtime=str(adapter or ""), priority=priority,
                                 progress_callback=progress_callback,
                                 audit_callback=_record_audit)
     finally:

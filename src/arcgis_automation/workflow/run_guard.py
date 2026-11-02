@@ -14,6 +14,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from arcgis_automation.runtime_lane import (
+    CancelToken,
+    QueuePriority,
+    maybe_runtime_lane,
+)
 from arcgis_automation.workflow import executor
 from arcgis_automation.workflow.executor import WorkflowExecutionResult
 from arcgis_automation.workspace_lock import workspace_lock
@@ -27,15 +32,19 @@ def execute_workflow(
     project_path: str,
     *,
     lock_project: bool = True,
+    runtime: str = "",
+    priority: QueuePriority = QueuePriority.NORMAL,
+    cancel_token: CancelToken | None = None,
     **kwargs: Any,
 ) -> WorkflowExecutionResult:
-    """先取 per-project 互斥鎖，再把其餘參數原樣轉給 `executor.execute_workflow`。
+    """§24 執行佇列的收斂點：先排 per-runtime 車道，再取 per-project 鎖，才執行。
 
-    鎖的粒度是**專案檔**（不是工作區資料夾）：同一資料夾的兩個不同 .mxd 可以
-    同時執行，同一個 .mxd 的第二個執行會立刻拿到 `WorkspaceBusyError`。
+    兩層各管一件事（見 `runtime_lane` / `workspace_lock`）：
+    - RuntimeLane（`runtime`）：同一引擎一次只跑一個作業，不同專案也排隊序列化
+      （SPEC §24 預設；並行需實機證據）。`runtime` 空字串＝不序列化。
+    - WorkspaceLock（`project_path`）：同一專案檔第二個執行立刻 `WorkspaceBusyError`。
 
-    `lock_project=False` 只給離線示範用——那條路徑所有依賴都是 mock，不會碰
-    任何共享資源，鎖了只會製造假限制。
+    `lock_project=False` 只給離線示範用——全 mock、不碰共享資源，兩層都豁免。
 
     `kwargs` 原樣轉發（`progress_callback` / `audit_callback` / `skip_disabled`），
     不逐一列出參數名：executor 之後加參數時這一層不會靜默吞掉它。
@@ -43,5 +52,11 @@ def execute_workflow(
     if not lock_project:
         return executor.execute_workflow(workflow, mcp_tools, project_path, **kwargs)
     purpose = str(getattr(workflow, "name", "") or "")
+    lane = maybe_runtime_lane(runtime, priority=priority,
+                              cancel_token=cancel_token, purpose=purpose)
+    # 順序要緊：WorkspaceLock 在**外**（同一專案第二次立刻 WorkspaceBusyError，
+    # 不被引擎車道吞成排隊）；RuntimeLane 在**內**（不同專案同引擎才排隊序列化）。
+    # WorkspaceLock 是 fail-fast（不等待），故不會與車道互等造成死結。
     with workspace_lock(project_path, purpose=purpose):
-        return executor.execute_workflow(workflow, mcp_tools, project_path, **kwargs)
+        with lane:
+            return executor.execute_workflow(workflow, mcp_tools, project_path, **kwargs)

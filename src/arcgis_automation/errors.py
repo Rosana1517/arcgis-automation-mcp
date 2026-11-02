@@ -145,6 +145,31 @@ class WorkspaceBusyError(ArcGISAutomationError):
         return "請等另一個執行結束後再執行同一個專案；不同專案可以同時執行。"
 
 
+class RuntimeLaneTimeout(ArcGISAutomationError):
+    """等不到 per-runtime 序列化車道（SPEC v2.5 §24 RuntimeLane）。
+
+    與 WorkspaceBusyError 不同：那是「同一專案不准並存」的立即錯誤，這是
+    「同一引擎一次只跑一個、你排隊等太久」的逾時——引擎層（arcpy／QGIS）一次
+    只應有一個 GP 作業在跑，除非有實機證據證明並行安全。
+    """
+
+    def _severity(self):
+        return _SEV3
+
+    def _user_hint(self):
+        return "同一個 GIS 引擎正在執行另一個作業；請等它完成，或稍後重試。"
+
+
+class RuntimeLaneCancelled(ArcGISAutomationError):
+    """排隊等待 RuntimeLane 期間被取消（SPEC v2.5 §24 Cancellation）。"""
+
+    def _severity(self):
+        return _SEV4
+
+    def _user_hint(self):
+        return "執行在排隊階段被取消，未進入引擎，無任何副作用。"
+
+
 def retry_transient(callable_fn, *args, **kwargs):
     """对 SEV3（LLM 瞬態錯誤）重試最多 3 次，每次等待前一次 2 倍。
 
