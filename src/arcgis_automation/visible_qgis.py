@@ -57,9 +57,9 @@ DRIVER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 DRIVER_ACTIONS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                    "visible_qgis_driver_actions.py")
 
-# 握手 timeout：冷啟動到 driver 就緒實測 14–21 秒，取約三倍餘裕。
-# 低於此值會把正常（但慢）的機器判成「不支援 --code」。
-READY_TIMEOUT_SECONDS = 60.0
+# 握手 timeout：冷啟動實測 52.5 秒（11/02 真機，含防毒掃描），暖啟動 13–16 秒。
+# 原本 60 秒只有 12% 餘裕——實測已抖到 51.2 秒，一次系統更新就會翻車。
+READY_TIMEOUT_SECONDS = 120.0
 
 # 心跳容忍值：driver 每 400ms 更新一次 heartbeat.json。主執行緒若被 modal
 # 擋住，心跳就會停——用它把「失聰」從 180 秒縮到 15 秒。
@@ -152,7 +152,7 @@ class QgisVisibleSession:
         回傳值讓呼叫端能回報「存了沒有／有沒有變更被丟棄」——這兩件事都不能靜默。
         """
         if self._proc is None:
-            return {}
+            return {"closed_by": "not_started"}
         try:
             return self._shutdown_process(self._proc, timeout)
         finally:
@@ -168,17 +168,17 @@ class QgisVisibleSession:
             pass
         if self._wait_dead(proc, timeout):
             self._proc = None
-            return result
+            return {**result, "closed_by": "graceful", "project": result.get("project")}
         rc = subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                             capture_output=True, check=False).returncode
         if self._wait_dead(proc, 5.0):
             self._proc = None
-            return result
+            return {**result, "closed_by": "taskkill", "taskkill_rc": rc,
+                    "project": result.get("project")}
         # 沒確認死亡就不清 handle：否則呼叫端會以為已經收乾淨，實際留下
         # 一個孤兒 QGIS 佔著授權與檔案鎖。
-        raise VisibleQgisError(
-            "QGIS 進程 %s 無法結束（taskkill returncode=%s）；請手動結束"
-            % (proc.pid, rc))
+        raise VisibleQgisError("QGIS 進程 %s 無法結束（taskkill returncode=%s）；請手動結束"
+                               % (proc.pid, rc))
 
     @staticmethod
     def _wait_dead(proc: subprocess.Popen, timeout: float) -> bool:
@@ -216,9 +216,10 @@ class QgisVisibleSession:
         progress_path = os.path.join(self.session_dir, "progress.json")
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if self._proc.poll() is not None:
-                raise VisibleQgisError("QGIS 在指令執行中結束（returncode=%s）"
-                                       % self._proc.returncode)
+            proc = self._proc  # 另一執行緒可能已 close() 把它設成 None
+            if proc is None or proc.poll() is not None:
+                raise VisibleQgisError("QGIS 在指令執行中結束（%s）"
+                                       % getattr(proc, "returncode", "session 已關閉"))
             if on_progress is not None:
                 self._emit_progress(progress_path, seq, on_progress)
             data = self._read_json(result_path)

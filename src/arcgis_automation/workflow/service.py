@@ -132,7 +132,7 @@ def _open_visible_session(on_status: StatusCallback | None = None,
     project = resolve_project_path(project_path)
     session = QgisVisibleSession(status["qgis_root"], project_path=project,
                                  save_project=bool(save_project and project))
-    _notify(on_status, "正在啟動 QGIS Desktop 視窗…首次啟動約需 15–25 秒，請稍候。")
+    _notify(on_status, "正在啟動 QGIS Desktop 視窗…首次啟動可能需要 1 分鐘以上，請稍候。")
     if project:
         _notify(on_status, "會在該視窗載入你的專案：%s（%s）。"
                 % (os.path.basename(project),
@@ -156,7 +156,8 @@ def _close_visible_session(session: Any, on_status: StatusCallback | None) -> No
 
     try:
         notice = shutdown_notice(session.close() or {})
-    except Exception:  # noqa: BLE001 — 關不掉視窗不該蓋掉執行結果
+    except Exception as exc:  # noqa: BLE001 — 不蓋掉執行結果，但也不能靜默（視窗可能還開著）
+        _notify(on_status, "QGIS 視窗關不掉（%s）；可能有變更沒存回，請手動確認。" % exc)
         return
     if notice:
         _notify(on_status, notice)

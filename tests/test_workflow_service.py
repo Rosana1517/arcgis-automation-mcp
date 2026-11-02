@@ -18,7 +18,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest import mock
 
-import pytest
 
 from arcgis_automation.workflow import service
 from arcgis_automation.workflow.models import Workflow
@@ -264,7 +263,13 @@ def test_close_visible_session_reports_saved_with_backup():
 
 
 def test_close_visible_session_survives_close_failure():
-    """關不掉視窗不該讓執行結果消失，也不該把例外往上丟。"""
+    """關不掉視窗不該讓執行結果消失，也不該把例外往上丟——但**不能靜默**。
+
+    走這條路代表視窗可能還開著、變更可能沒存回，使用者必須看到；靜默 swallow
+    等於讓一次資料遺失長得跟「什麼都沒發生」一模一樣。
+    """
     session = mock.Mock()
     session.close.side_effect = RuntimeError("taskkill 失敗")
-    service._close_visible_session(session, lambda _m: pytest.fail("不該有訊息"))
+    messages = []
+    service._close_visible_session(session, messages.append)
+    assert any("關不掉" in message for message in messages), messages

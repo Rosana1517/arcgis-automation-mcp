@@ -100,9 +100,21 @@ def test_real_qgz_archive_is_accepted(tmp_path):
 
 def test_clean_project_says_nothing():
     """沒改東西就不要講話——否則使用者會學會忽略這類警告。"""
-    assert shutdown_notice({}) == ""
-    assert shutdown_notice({"project": {"dirty": False, "file": "P:/a.qgs"}}) == ""
-    assert shutdown_notice({"project": {}}) == ""
+    assert shutdown_notice({"closed_by": "not_started"}) == ""
+    assert shutdown_notice({"closed_by": "graceful",
+                            "project": {"dirty": False, "file": "P:/a.qgs"}}) == ""
+    assert shutdown_notice({"closed_by": "graceful", "project": {}}) == ""
+
+
+def test_unknown_project_state_is_loud():
+    """「不知道存了沒有」必須吵，不能當成「沒事」。
+
+    這條釘住的是真機踩到的資料遺失：關窗逾時被 taskkill，driver 沒回報，
+    上層收到空字典 → 靜默 → 使用者以為一切正常，實際變更已經沒了。
+    """
+    for closed_by in ("taskkill", "graceful", ""):
+        notice = shutdown_notice({"closed_by": closed_by, "project": None})
+        assert "無法確認" in notice, (closed_by, notice)
 
 
 def test_dirty_project_reports_the_file_that_was_not_saved():

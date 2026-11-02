@@ -149,9 +149,13 @@ def test_requested_project_loaded_passes():
                                      "project_file": r"P:\a.qgs"})
 
 
-def test_close_returns_empty_dict_when_never_started():
-    """close() 現在回傳 shutdown 結果；沒啟動過要回空字典，不是 None。"""
-    assert QgisVisibleSession(qgis_root=r"C:\QGIS").close() == {}
+def test_close_reports_nothing_closed_when_never_started():
+    """close() 必須能分辨「沒開過」與「關了但沒收到存檔回報」。
+
+    回 `{}` 會讓上層無從判斷——那正是「視窗被 taskkill、存檔結果不明」被
+    靜默吞掉的原因（上層看到空字典，`shutdown_notice` 就回空字串）。
+    """
+    assert QgisVisibleSession(qgis_root=r"C:\QGIS").close() == {"closed_by": "not_started"}
 
 
 # ── QgisAdapter 路由 ───────────────────────────────────────────────────────

@@ -88,7 +88,19 @@ def shutdown_notice(state: dict) -> str:
     存回去了（含備份位置與版本變化）／備份失敗所以沒寫／寫失敗／沒寫但丟了變更。
     只有真的發生事才講——每次都跳警告等於訓練使用者忽略警告。
     """
-    project = (state or {}).get("project") or {}
+    state = state or {}
+    # 「預設要吵，靜音要顯式」：只有明確知道「根本沒開過視窗」才准安靜。
+    # 用 `or {}` 把 None 摺成「沒有專案」，會讓「強制關閉、存檔結果不明」變成
+    # 安靜的空白——使用者以為沒事，其實變更可能已經沒了。
+    closed_by = state.get("closed_by", "")
+    if closed_by == "not_started":
+        return ""
+    project = state.get("project")
+    if not isinstance(project, dict):
+        return ("QGIS 視窗已關閉，但沒有取得專案狀態（%s）："
+                "裡面未儲存的變更無法確認，可能已全部丟失。"
+                % (closed_by or "原因不明"))
+    project = project or {}
     # 不要用「該專案」當 fallback：它會讓句子變成「沒有存回 該專案」（中文
     # 不該有那個空格），而且空白專案的處境跟「有檔但沒存」完全是兩件事。
     path = project.get("file") or ""
