@@ -46,7 +46,7 @@ cd "C:/Users/Tong/Desktop/Project 2/ArcGIS自動化操控"
 
 | 項目 | 值 |
 |---|---|
-| HEAD | `15c5055` fix(visible): 關窗結果不再靜默 |
+| 程式碼基線 | `15c5055` fix(visible): 關窗結果不再靜默（本文件本身的 commit 在它之後，所以 `git log` 頂端會是 `docs(handoff)`——那不是程式碼改動） |
 | 工作區 | 乾淨，無未提交變更 |
 | 測試 | **1574 passed, 3 skipped, 13 deselected**（75.79s）；全集 1577 條 |
 | 已知 warning | `test_green_is_not_compliance`——紅線測試全綠**只代表沒有新增違規**，不代表合規（基線仍有 6 條） |
@@ -305,9 +305,16 @@ stash@{0}: On main: WIP §17 Pro 子行程橋接（429 中斷，待有 Pro 機�
 ```
 
 **不要跑**（這台機器沒有對應環境，會是假失敗或卡死）：
+
 * `-m gp`：需要 ArcGIS 授權，且歷史上掛死過一次（見 `deliverables/engineering-assurance/incident-gp-engine-hang-2026-10-26.md`）。
 * `-m dist_smoke`：需要先重建 EXE，`test_dist_exe_smoke.py` 的閉包**刻意含 `build_exe.ps1`**，改一行原始碼就會紅——那是設計，不是 bug。
 * `-m realmachine`：需要真 ArcGIS／QGIS。
+
+> **閘門有偶發紅**：本輪寫這份文件時，`pre-commit` 的 pytest 曾紅一次（exit 1），
+> 我沒捕捉到失敗的節點名就重跑了，之後連跑三次全綠。**這是我留下的證據缺口**——
+> 如果你在複驗時遇到閘門紅，請用 `-x --tb=short` 抓節點名再判斷，不要預設是環境噪音。
+> 已知的噪音只有兩個：KF-009 的 Tk 瞬時失敗（表現為 `skipped`，不是 `failed`）與
+> `atexit` 的 tmp 目錄 `PermissionError`（發生在所有測試結束之後）。
 
 ---
 
