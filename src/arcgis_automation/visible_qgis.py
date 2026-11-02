@@ -94,6 +94,11 @@ class QgisVisibleSession:
         self._proc: subprocess.Popen | None = None
         self._seq = 0
 
+    @property
+    def pid(self) -> int | None:
+        """driver 子行程 pid（審計用：session_dir 會被清掉，pid 不會）。"""
+        return self._proc.pid if self._proc is not None else None
+
     # ── 生命週期 ────────────────────────────────────────────────────────────
     def start(self) -> None:
         exe = find_gui_exe(self.qgis_root)

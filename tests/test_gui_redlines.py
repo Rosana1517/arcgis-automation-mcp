@@ -57,6 +57,10 @@ _FORBIDDEN_MODULES = {
     "arcgis_automation.execution_runtime": "R2",
     "arcgis_automation.execution_supervisor": "R2",
     "arcgis_automation.worker_transport": "R2",
+    # R6：GUI 不得自己開 QGIS 視窗／自己解析它的 session 目錄——那屬於編排，
+    # 只能經服務層。目前零違規，先立欄杆擋「以後順手加」。
+    "arcgis_automation.visible_qgis": "R6",
+    "arcgis_automation.visible_qgis_env": "R6",
 }
 
 # `from arcgis_automation import jobs_store` 這種形態（module 是套件根）
@@ -67,6 +71,8 @@ _FORBIDDEN_PACKAGE_NAMES = {
     "execution_runtime": "R2",
     "execution_supervisor": "R2",
     "worker_transport": "R2",
+    "visible_qgis": "R6",
+    "visible_qgis_env": "R6",
 }
 
 # 名稱級禁止（Name / Attribute / import alias / 定義名都算）

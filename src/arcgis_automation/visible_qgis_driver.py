@@ -64,6 +64,11 @@ except (TypeError, ValueError):
     POLL_MS = 400
 
 SESSION = os.environ.get("QGIS_VISIBLE_SESSION", "")
+if not SESSION:
+    # 本檔只能由 QGIS 的 `--code` 載入（那時 host 會設好 SESSION 並餵指令）。
+    # 少了這道檢查，直接 `import visible_qgis_driver` 會把 result.json 寫進**目前
+    # 工作目錄**、還回報「成功」——一個看起來完全正常的假產物，比報錯更難查。
+    raise SystemExit("QGIS_VISIBLE_SESSION 未設定：本檔只能由 QGIS --code 載入。")
 LABEL = os.environ.get("QGIS_VISIBLE_LABEL", "")
 ACTIONS_PATH = os.environ.get("QGIS_VISIBLE_ACTIONS", "")
 # 要 QGIS 開的專案檔（空字串＝維持空白專案）。是否寫回原檔由 host 明確指定。
@@ -194,7 +199,10 @@ def _title_once():
         return
     try:
         from qgis.core import QgsProject
+        was_dirty = QgsProject.instance().isDirty()
         QgsProject.instance().setTitle(LABEL)
+        if not was_dirty:  # 只撤銷我們造成的 dirty；無條件清掉會把使用者真改的洗掉
+            QgsProject.instance().setDirty(False)
         _state["titled"] = True
     except Exception:  # noqa: BLE001 — 標題只是輔助辨識，失敗不影響執行
         pass

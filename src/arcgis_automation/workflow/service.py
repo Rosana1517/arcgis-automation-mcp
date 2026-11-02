@@ -211,7 +211,7 @@ def run_workflow(
     if visible:
         store.record_agent_audit(job_id, {
             "kind": "visible_mode_requested", "requested": True,
-            "engine": "qgis", "project": job_project})
+            "effective": None, "engine": "qgis", "project": job_project})
         try:
             session = _open_visible_session(status_callback, project_path,
                                             save_project)
@@ -222,7 +222,9 @@ def run_workflow(
             raise
         store.record_agent_audit(job_id, {
             "kind": "visible_mode_effective", "requested": True,
-            "effective": True, "degraded_reason": None})
+            "effective": True, "degraded_reason": None,
+            "session_dir": getattr(session, "session_dir", None),
+            "pid": getattr(session, "pid", None)})
     try:
         mcp = composition_root.build_mcp_tools(store=store,
                                                detect_environment=lambda: env,
