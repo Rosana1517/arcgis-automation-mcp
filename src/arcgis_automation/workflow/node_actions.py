@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from arcgis_automation.tool_schemas import all_param_aliases
+
 Result = dict[str, Any]
 
 # 工作流節點 schema（node_types.py 的 params_schema，也是 GUI 動態表單的來源）
@@ -21,13 +23,8 @@ Result = dict[str, Any]
 # 節點名是 GUI 表單的來源，因此走工作流鏈的這兩個動作一律在 adapter 端
 # `KeyError: 'input_features'`（2026-10-16 真機實證，SPEC §5 S3 固定驗收
 # 工作流 add_layer → buffer → clip → export_layout 跑到 clip 就整鏈失敗）。
-# buffer 的 input_layer 兩邊一致，故只為 clip/intersection 建立別名表。
-# 在此單點正規化，兩種命名都通；呼叫端傳舊名也不會被改壞。
-_ACTION_PARAM_ALIASES = {
-    "clip": {"input_layer": "input_features", "clip_layer": "clip_features"},
-    "intersection": {"input_layer": "input_features",
-                     "intersect_layer": "join_features"},
-}
+# §41：別名的**單一真相**是 tool_schemas（不再在此自維護一份，避免漂移）。
+_ACTION_PARAM_ALIASES = all_param_aliases()
 
 
 def _normalize_action_params(action: str, change_spec: dict[str, Any]) -> None:
