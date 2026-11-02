@@ -47,7 +47,11 @@ from arcgis_automation.jobs_store import (
     ADAPTER_QGIS,
     JobsStore,
 )
-from arcgis_automation.llm_clients.agent_registry import LLMAgent, build_llm_client
+from arcgis_automation.llm_clients.agent_registry import (
+    LOCAL_ONLY_AGENTS,
+    build_llm_client,
+    resolve_llm_agent,
+)
 from arcgis_automation.mcp_tools import MCPTools
 from arcgis_automation.requirement_intake import RequirementIntake
 from arcgis_automation.run_store import RunStoreRepository
@@ -256,18 +260,16 @@ def build_requirement_intake(
         "LLM_API_KEY": os.environ.get("LLM_API_KEY"),
         "LLM_MODEL": os.environ.get("LLM_MODEL"),
     }
-    missing = [name for name, value in env.items() if not value]
+    # Local Only agent（Ollama）跑在本機：金鑰無意義、base_url 可用內建預設，
+    # 只有 LLM_MODEL 仍必填。雲端 agent 則三者皆必填（金鑰缺了就該明確報錯）。
+    agent = resolve_llm_agent()
+    required = ["LLM_MODEL"] if agent in LOCAL_ONLY_AGENTS else list(env)
+    missing = [name for name in required if not env[name]]
     if missing:
         raise LLMConfigMissingError(f"缺少環境變數：{', '.join(missing)}（見 .env.example）。")
 
-    llm = build_llm_client(
-        agent=LLMAgent(os.environ.get("LLM_AGENT", "").strip().lower())
-        if os.environ.get("LLM_AGENT", "").strip()
-        else None,
-        base_url=env["LLM_BASE_URL"],
-        api_key=env["LLM_API_KEY"],
-        model=env["LLM_MODEL"],
-    )
+    llm = build_llm_client(agent=agent, base_url=env["LLM_BASE_URL"] or "",
+                           api_key=env["LLM_API_KEY"] or "", model=env["LLM_MODEL"])
     return RequirementIntake(
         store,
         llm,

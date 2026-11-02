@@ -13,6 +13,7 @@ import os
 
 from arcgis_automation.llm_client import LLMClient
 from arcgis_automation.llm_clients.gis_analyst_client import GISAnalystClient
+from arcgis_automation.llm_clients.ollama_client import OllamaClient
 from arcgis_automation.llm_clients.openai_compatible_client import OpenAICompatibleClient
 
 
@@ -21,13 +22,18 @@ class LLMAgent(enum.Enum):
 
     OPENAI_COMPATIBLE = "openai_compatible"
     GIS_ANALYST = "gis_analyst"
+    OLLAMA = "ollama"
 
 
 # 每個成員對應的客戶端類別；依序填入即可擴充
 _FACTORY: dict[LLMAgent, type] = {
     LLMAgent.OPENAI_COMPATIBLE: OpenAICompatibleClient,
     LLMAgent.GIS_ANALYST: GISAnalystClient,
+    LLMAgent.OLLAMA: OllamaClient,
 }
+
+# Local Only agent：端點是本機、金鑰無意義，composition_root 不強制 LLM_API_KEY。
+LOCAL_ONLY_AGENTS = frozenset({LLMAgent.OLLAMA})
 
 
 def resolve_llm_agent() -> LLMAgent:
