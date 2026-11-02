@@ -124,4 +124,53 @@ SPEC §41 核心能力：`basic chat` / **`tool/function calling`** / **`JSON-sc
 
 ---
 
+## 6. 本輪更新（2026-11-02 續）：§24 / §40 / §41 已實作
+
+使用者指示執行 §24、§40、§41、§66、§67、§68。可寫碼的三項已完成並各自過閘門
+（ruff → mypy → 全集 pytest）；§66/§67/§68 是**環境/法務證據卡住的閘門**，本輪
+只能推進它們的 codeable 前置，無法在本機蓋 PASS（理由見下）。
+
+| SPEC | 先前 | 現在 | 證據 |
+|---|---|---|---|
+| §24 Execution Queue | 🟡 1/4（只 WorkspaceLock） | ✅ **4/4** | WorkspaceLock + RuntimeLane + QueuePriority + Cancellation；commit `807413a`；全集 1588 passed |
+| §40 Provider Profile | ❌ 只有文件 | ✅ **已實作** | `provider_profile.py`（§40 列舉全覆蓋、三態能力、三件套 verified、digest 綁版）；commit `445b5ac` |
+| §41 Portable Baseline | ❌ | 🟡 **單一真相已建**（function calling 依決策暫不切） | `tool_schemas.py`（22 action 目錄 + json_schema arguments）；commit `02df6f4`；契約測試機械化 6-vs-29 |
+
+### §24 達成細節（unit 等級）
+- `file_mutex.py` 抽出跨行程鎖原語（單一真相），`workspace_lock` 瘦身為薄包裝，
+  跨行程互斥驗收題不變。
+- `runtime_lane.py`：per-runtime 序列化車道（SPEC 預設），同引擎不同專案**排隊**
+  而非報忙；QueuePriority 行程內優先序（可見模式最高）；CancelToken 排隊可取消。
+- 前次標的「per-project 並行比規格寬鬆」**已消除**：預設序列化，並行需明確開
+  `ARCGIS_RUNTIME_ALLOW_PARALLEL`（SPEC「並行須實機證據」的落地）。
+- ⚠️ 證據等級＝**unit**（執行緒＋子行程驗收），非 real_machine——車道正確性可復現，
+  但「序列化真的保護了 ArcGIS/QGIS 併發寫」仍待真機（R1 分開報告）。
+
+### §41 達成範圍與**刻意未做**
+- 已做：單一真相目錄 + `json_schema()` 輸出（§41「JSON-schema arguments」落地）、
+  別名單源化、prompt↔目錄一致性由測試釘死。
+- **未做（依使用者選定路線）**：原生 tool/function calling 的切換、typed
+  WorkflowDraft 的完整型別鏈、`error interpretation` 迴圈。§41 baseline 的
+  「function calling」字面能力**尚未達**，只是備好了可餵的 schema。故 §41 仍標 🟡。
+
+### §66 / §67 / §68 為何不能在本機蓋 PASS（如實記錄，非規避）
+- **§66 Phase 1 Gate**：要真機證據。ArcGIS GP 引擎本機已壞、Pro 未裝、無其他平台
+  → 第 21/22 項結構性 `NOT_TESTED`。SPEC 明寫「No NOT_TESTED as PASS」。可在 QGIS
+  重取**單引擎**全鏈證據（那是獨立的真機工作），但整個 Gate 不可能在此機過。
+- **§67 Phase 2 Gate**：§40 已備、§41 單一真相已備，但仍缺 **Ollama provider 實作**、
+  **真實 LLM eval**（hallucination target／tool selection target／argument target，
+  需 §50 Golden Dataset 跑分）、以及 §41 的 function calling 決策落地。這些要真跑
+  模型，不是純寫碼可宣稱。
+- **§68 Commercial Gate**：永久授權、Windows 程式碼簽章憑證、SBOM/CVE、EULA/隱私
+  法務——大半非單一 coding session 能產出，且需外部憑證與法務審閱。
+
+### 下一步（可執行、依序）
+1. §67 往前：實作 Ollama OpenAI-compatible client（接 `cloud_context_policy`
+   的 Local Only），並用 `ProviderProfileStore.record_verification` 記一次真跑結果。
+2. §50 Golden Dataset 跑分管線，才能談 §67 的 eval targets。
+3. §66：在 QGIS 上重取一個產品入口（`run_workflow`）的全鏈真機證據（24h 內）。
+4. 回寫 `VALIDATION_STATUS.md`（本輪 §24/§40/§41 + QGIS 進度），解除 R4 文件過期。
+
+---
+
 *本報告只對支持得了的主張評分；production 驗收責任在專案 owner。ArcGIS GP 引擎可用性屬機器層（R1），與程式碼正確性嚴格分開。*
