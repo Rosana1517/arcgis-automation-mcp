@@ -1,5 +1,8 @@
 # ArcGIS 自動化操控 — 偵錯 Handoff
 
+> ⚠️ **本文件已過時（2026-10-15 以前）**。它提到的 `gui_layout_detail.py`、675 passed、
+> 舊 `.env` 變數名等全部不再成立。**現行交接請讀 `HANDOFF_CLAUDE-2026-11-02.md`。**
+
 > 給 Claude Code：本文件列出三個剛修完的症狀（UnboundLocalError / 排版錯亂 / 手冊工作流無法執行）、已做完的修改、待驗證的重點。請依下方清單跑完整驗證，並在發現新問題時追加報告。
 
 ## 工作目錄
