@@ -1,0 +1,81 @@
+name: CI
+
+# 本 workflow 把 repo 既有的「安全電池」搬上 CI，不新增品質標準、不改產品碼。
+#
+#   * 安全電池「排除」realmachine / gp / dist_smoke 三類 marker（單一真相來源：
+#     verify_status_report.EXCLUDED_MARKERS），所以 CI 不驅動真機、不會卡在可能
+#     掛死的 GP 引擎（AGENTS.md R1/R7）。真機 / EXE 驗收依舊只在開發機以
+#     `pytest -m realmachine` / `-m dist_smoke` 產出（R6），CI 不碰。
+#   * CI 綠燈只代表「代碼正確性安全電池通過」，不等於機器運行時狀態，也不等於
+#     真機功能已驗收（R1：嚴格分開）。
+#
+# 環境鎖 windows-latest + Python 3.9，對齊 AGENTS.md 基準命令；Linux 無法收集
+# 整套件（reset_gp_engine.py 於非 Windows sys.exit(2)），故不可用 ubuntu 代跑。
+#
+# ⚠️ ruff / mypy 目前為 advisory（先報不擋）：pyproject 的 dev 工具未 pin，
+#    CI 抓到的版本可能與開發機綠底不同而假性轉紅。待 requirements-dev.txt 的
+#    ruff / mypy 版本對齊開發機（見該檔 ⚠️ 說明）後，再把 continue-on-error 拿掉、
+#    或直接改呼叫 scripts/precommit_gate.py 當單一閘門。阻擋式 gate 現為 pytest。
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint-fast:
+    name: 快速 lint（advisory 先行燈）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+          cache: pip
+      - name: 安裝 pin 住的 ruff
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+      - name: ruff check src tests（advisory）
+        continue-on-error: true
+        run: ruff check src tests
+
+  safe-battery:
+    name: 安全電池（Windows / Py3.9）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+          cache: pip
+      - name: 安裝相依（可經 pip 安裝的部分）
+        # ArcPy 由 ArcGIS 安裝提供、不經 pip，CI 無真機，故只裝 pip 可得的
+        # excel / mcp extras 與 requirements-dev.txt 的 pin 工具鏈。
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[excel,mcp]"
+          python -m pip install -r requirements-dev.txt
+      - name: pytest 安全電池（阻擋式 gate）
+        # 排除 marker 由單一真相來源動態取得，不在此另維護一份清單
+        #（避免 FINDING-004 的「兩套人工清單悄悄分歧」）。
+        shell: bash
+        run: |
+          MEXPR=$(python -c "from verify_status_report import EXCLUDED_MARKERS as m; print(' and '.join('not '+x for x in m))")
+          echo "排除 marker 表達式：$MEXPR"
+          python -m pytest -q -p no:cacheprovider -m "$MEXPR"
+      - name: ruff（advisory）
+        continue-on-error: true
+        run: ruff check src tests
+      - name: mypy（advisory）
+        continue-on-error: true
+        run: mypy

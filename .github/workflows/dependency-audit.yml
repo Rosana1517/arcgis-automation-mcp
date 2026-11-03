@@ -1,0 +1,63 @@
+name: Dependency Audit
+
+# 補上 OSS_COMPONENTS.md 自列的治理缺口：「目前沒有 lockfile、SBOM、CVE
+# inventory 或 native-binary inventory」。本 workflow 以免費工具做兩件事：
+#   1. pip-audit：掃描已安裝相依的已知 CVE（PyPI Advisory DB）。
+#   2. CycloneDX：產出 SBOM 並當 artifact 保存，供商用交付／稽核引用。
+#
+# 設計取捨：
+#   * 目前 CVE inventory 從零開始，若一上線就硬擋，任何既有漏洞都會卡住所有
+#     合併。因此 pip-audit 先設 continue-on-error（只報不擋），讓團隊先盤點、
+#     分級、再決定是否轉為硬閘門。這是「先有能見度」而非「假裝全乾淨」。
+#   * 只掃 pip 可得的 extras；ArcPy／ArcGIS 自帶 runtime 不經 pip、不在此列，
+#     其 native-binary inventory 屬另一條治理工作（見審查報告）。
+#   * 不在 Linux 產生 lockfile 提交：目標平台是 Windows，跨平台解析出的 pin
+#     會是錯的。精確 pin（pip-compile）應在開發機 Windows/Py3.9 上產出後提交。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pyproject.toml"
+      - "arcmap_mcp_server/pyproject.toml"
+      - ".github/workflows/dependency-audit.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "pyproject.toml"
+      - "arcmap_mcp_server/pyproject.toml"
+  schedule:
+    # 每週一 02:17 UTC 定期重掃，讓新公佈的 CVE 不必等到改相依才被發現。
+    - cron: "17 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: pip-audit + SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+          cache: pip
+      - name: 安裝待稽核的相依與工具
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[excel,mcp]"
+          python -m pip install -r requirements-dev.txt
+          python -m pip install pip-audit cyclonedx-bom
+      - name: pip-audit（CVE 掃描，先報不擋）
+        continue-on-error: true
+        run: pip-audit --progress-spinner off --desc on
+      - name: 產出 SBOM（CycloneDX JSON）
+        run: cyclonedx-py environment --output-format JSON --outfile sbom.cyclonedx.json
+      - name: 上傳 SBOM 作為 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cyclonedx.json
+          if-no-files-found: error

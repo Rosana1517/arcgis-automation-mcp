@@ -1,0 +1,24 @@
+# 開發／CI 工具鏈 pin —— 補 OSS_COMPONENTS.md「無 lockfile」缺口的第一步。
+#
+# 為什麼要這份檔：pyproject 的 dev extra（pytest/ruff/mypy）是未 pin 的，CI
+# 每次 `pip install` 都抓到當下最新版。ruff/mypy 的規則與語意會隨版本改變，
+# 於是「開發機綠、CI 紅」純因工具漂移（本輪審查實證：Linux 上 ruff 0.17.3 對
+# src/tests 報 1367 項，而開發機 gate 是綠的）。pin 住才能讓 CI 反映的是你們的
+# 閘門、而不是工具版本。
+#
+# ⚠️ 待你對齊（R2 取證）：下列 ruff / mypy 的版本是暫定值。請在**開發機綠底
+#    環境**（Python 3.9）執行一次：
+#        "C:\Program Files\Python39\python.exe" -m pip freeze | findstr /I "ruff mypy pytest"
+#    把印出來的實際版本覆蓋到這裡，commit 時附上取證命令與輸出。對齊之前，
+#    CI 的 ruff / mypy 步驟維持 advisory（先報不擋），不會因暫定 pin 誤擋合併。
+#
+# pytest 版本取自 STATUS_SNAPSHOT 的綠底實測（1639 passed @ 8.x）：
+pytest==8.4.2
+
+# 以下為暫定（見上方 ⚠️ 對齊說明）：
+ruff==0.11.2
+mypy==1.13.0
+
+# psutil：被 arcmap_mcp_server/server.py 匯入，但未在任何 pyproject 宣告。
+# 收集安全電池需要它；此處先釘住，產品 packaging 的宣告缺口另案處理。
+psutil==5.9.8
