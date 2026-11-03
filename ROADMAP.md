@@ -85,7 +85,22 @@
 
 ## 4. 待決決策（需拍板）
 
-### D-ROADMAP-01：GUI 二選一
+### D-ROADMAP-01：GUI 二選一 — ✅ 已拍板（2026-11-03），文件先行完成
+
+**決議**：以**網頁測控台為唯一正式介面**，tkinter 桌面入口標記**棄用（deprecated）**。
+本輪採「文件先行、棄用標註」，**不移除碼**（`validate_packaging_manifest.py` 仍要求
+`real_flow_gui.py` 存在、`dist_exe_smoke` 仍引用），移除留待下一輪另開工。
+
+已落地的棄用標註：
+- `real_flow_gui.py::main()`：啟動時發 `DeprecationWarning` + stderr 橫幅，視窗標題標註
+  「已棄用 (DEPRECATED)」（非阻塞，不卡 `dist_exe_smoke` 無人值守啟動；未碰 `SmokeTestGUI`
+  建構流程與 `test_gui_redlines` 八條紅線）。
+- `啟動 ArcGIS 自動化操控.bat`：啟動前印棄用橫幅導向網頁測控台。
+- `快速開始.md`：tkinter 列標〔已棄用〕，網頁測控台列為唯一建議入口。
+
+**移除碼的前置條件（下一輪）**：`build_exe.ps1` 不再打包 tkinter 入口、
+`validate_packaging_manifest.py` 的 `expected` 移除 `real_flow_gui.py`、`dist_exe_smoke`
+相關引用清理、確認無客戶仍依賴桌面入口。
 
 **現況**：並存兩套 GUI，維護成本雙倍，且 `快速開始.md` 自己寫明
 「**選錯入口會讓你以為功能不見了**」：
