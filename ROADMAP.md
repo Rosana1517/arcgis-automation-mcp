@@ -58,7 +58,7 @@
 
 | 項目 | 狀態 | 下一步 |
 |---|---|---|
-| CI（安全電池上雲） | ✅ 本輪新增 `.github/workflows/ci.yml`（Windows/Py3.9） | 首次 CI run 取證；綠底後把 ruff/mypy 由 advisory 轉阻擋 |
+| CI（安全電池上雲） | ✅ `.github/workflows/ci.yml`（Windows/Py3.9）；ruff/mypy/pytest **全阻擋**（經 PR #1 CI run 取證綠後，由呼叫 `scripts/precommit_gate.py` 單一 gate 擔綱） | 視需要把 pip-audit 轉硬閘門 |
 | CVE inventory | ✅ 本輪新增 `dependency-audit.yml`（pip-audit 先報不擋） | 盤點初次結果、分級、決定是否轉硬閘門 |
 | SBOM | ✅ 本輪新增（CycloneDX artifact） | 納入交付物清單，供客戶稽核引用 |
 | 相依更新 | ✅ 本輪新增 `.github/dependabot.yml` | 更新 PR 須過 CI 才合併 |
