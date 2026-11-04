@@ -9,7 +9,9 @@
 """
 from __future__ import annotations
 
+import codecs
 import json
+import locale
 import os
 from unittest import mock
 
@@ -67,8 +69,25 @@ def test_find_gui_exe_raises_when_no_executable():
 # ── _decode_console ─────────────────────────────────────────────────────────
 
 
+def _ansi_codepage_is_cp950() -> bool:
+    """系統 ANSI 碼頁是否為 cp950（即 `mbcs` 會等於 cp950）。"""
+    try:
+        return codecs.lookup(locale.getpreferredencoding(False)).name == codecs.lookup("cp950").name
+    except (LookupError, TypeError):
+        return False
+
+
 def test_decode_console_keeps_cp950_chinese():
-    """2026-10-31 實測的失敗形態：UTF-8 嚴格解碼炸在 0xa6，錯誤訊息全消失。"""
+    """2026-10-31 實測的失敗形態：UTF-8 嚴格解碼炸在 0xa6，錯誤訊息全消失。
+
+    環境前置：`_decode_console` 依序試 utf-8 → mbcs → cp950。繁中 Windows 的
+    mbcs==cp950，這串能還原；但在系統 ANSI 碼頁非 cp950 的機器（例如 CI 的美式
+    Windows，mbcs==cp1252），cp1252 對任意位元組都「解得出來」→ 得到合法但錯的
+    mojibake，永遠到不了 cp950 階段。因此這是「系統碼頁＝cp950」的環境相依驗收：
+    前置不成立就 skip（比照 KF-009 的環境可用性 skip），開發機（繁中 Windows）照常斷言。
+    """
+    if not _ansi_codepage_is_cp950():
+        pytest.skip("系統 ANSI 碼頁非 cp950（此機器 mbcs≠cp950），_decode_console 的 mbcs 階段會先攔截")
     raw = "自動化操控".encode("cp950")
     with pytest.raises(UnicodeDecodeError):
         raw.decode("utf-8")  # 先確認這串真的不是合法 UTF-8
