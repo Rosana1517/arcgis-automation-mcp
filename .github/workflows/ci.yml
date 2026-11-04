@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           # ruff 是獨立二進位，跑它的 Python 版本無關緊要；ubuntu-latest（26.04）
           # 已無 Python 3.9 預建版，故這裡用 3.12。權威 lint 仍在 Windows/Py3.9 的
@@ -64,7 +64,7 @@ jobs:
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.9"
           cache: pip

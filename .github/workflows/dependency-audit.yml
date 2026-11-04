@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           # 稽核用 3.12（非基準 3.9）：ubuntu-latest 已無 3.9 預建版，且 3.12 能裝上
           # mcp[cli]（需 >=3.10），讓 CVE 掃描與 SBOM 把 mcp 這條相依也納入。
