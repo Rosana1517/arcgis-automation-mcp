@@ -39,7 +39,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.9"
+          # ruff 是獨立二進位，跑它的 Python 版本無關緊要；ubuntu-latest（26.04）
+          # 已無 Python 3.9 預建版，故這裡用 3.12。權威 lint 仍在 Windows/Py3.9 的
+          # safe-battery 作業（跑同一份 ruff 設定與同一個 pin 版本）。
+          python-version: "3.12"
           cache: pip
       - name: 安裝 pin 住的 ruff
         run: |
@@ -59,11 +62,15 @@ jobs:
           python-version: "3.9"
           cache: pip
       - name: 安裝相依（可經 pip 安裝的部分）
-        # ArcPy 由 ArcGIS 安裝提供、不經 pip，CI 無真機，故只裝 pip 可得的
-        # excel / mcp extras 與 requirements-dev.txt 的 pin 工具鏈。
+        # ArcPy 由 ArcGIS 安裝提供、不經 pip，CI 無真機，故只裝 pip 可得者。
+        # 刻意不裝 mcp extra：mcp[cli] 需要 Python>=3.10，裝不進基準環境 Py3.9；
+        # arcmap_mcp_server 的 mcp import 以 try/except 守衛、測試另注入假 mcp，
+        # 因此安全電池在無真 mcp 下仍可收集與通過（與開發機 Py3.9 行為一致）。
+        # flask 由 requirements-dev.txt 提供（workflow_server.py 需要）。
+        shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[excel,mcp]"
+          python -m pip install -e ".[excel]"
           python -m pip install -r requirements-dev.txt
       - name: pytest 安全電池（阻擋式 gate）
         # 排除 marker 由單一真相來源動態取得，不在此另維護一份清單

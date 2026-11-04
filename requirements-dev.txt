@@ -22,3 +22,13 @@ mypy==1.13.0
 # psutil：被 arcmap_mcp_server/server.py 匯入，但未在任何 pyproject 宣告。
 # 收集安全電池需要它；此處先釘住，產品 packaging 的宣告缺口另案處理。
 psutil==5.9.8
+
+# flask：被 workflow_server.py 匯入（開發 workflow API），安全電池會收集
+# tests/test_workflow_*.py（import workflow_server → import flask）。未在任何
+# pyproject 宣告（OSS_COMPONENTS.md 已記 Flask「未於 root manifest 宣告」）。
+# 此處先釘住以利 CI 收集；正式宣告進 pyproject 屬另案（M2 治理軌道）。
+flask==3.0.3
+
+# 備註：mcp[cli] 需要 Python>=3.10，無法裝在基準環境 Py3.9，故不列入。
+# arcmap_mcp_server 的 mcp import 以 try/except 守衛、測試另注入假 mcp，
+# 因此安全電池在無真 mcp 下仍可收集與通過（與開發機 Py3.9 行為一致）。

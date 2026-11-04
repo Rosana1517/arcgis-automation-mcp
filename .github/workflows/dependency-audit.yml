@@ -42,7 +42,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.9"
+          # 稽核用 3.12（非基準 3.9）：ubuntu-latest 已無 3.9 預建版，且 3.12 能裝上
+          # mcp[cli]（需 >=3.10），讓 CVE 掃描與 SBOM 把 mcp 這條相依也納入。
+          python-version: "3.12"
           cache: pip
       - name: 安裝待稽核的相依與工具
         run: |
