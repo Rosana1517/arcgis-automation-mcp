@@ -21,7 +21,7 @@ mypy==1.13.0
 
 # psutil：被 arcmap_mcp_server/server.py 匯入，但未在任何 pyproject 宣告。
 # 收集安全電池需要它；此處先釘住，產品 packaging 的宣告缺口另案處理。
-psutil==5.9.8
+psutil==7.2.2
 
 # flask：被 workflow_server.py 匯入（開發 workflow API），安全電池會收集
 # tests/test_workflow_*.py（import workflow_server → import flask）。未在任何
