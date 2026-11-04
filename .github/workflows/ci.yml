@@ -56,6 +56,12 @@ jobs:
   safe-battery:
     name: 安全電池（Windows / Py3.9）
     runs-on: windows-latest
+    env:
+      # scripts/precommit_gate.py 會 print 中文（排除 marker／flaky 清單）；
+      # windows-latest 的 stdout 預設是 cp1252，直接印中文會 UnicodeEncodeError
+      # 崩在第一行。強制 UTF-8 stdio（並由子行程 pytest 繼承），讓單一 gate 能跑。
+      PYTHONIOENCODING: "utf-8"
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
