@@ -39,7 +39,7 @@ jobs:
     name: pip-audit + SBOM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           # 稽核用 3.12（非基準 3.9）：ubuntu-latest 已無 3.9 預建版，且 3.12 能裝上

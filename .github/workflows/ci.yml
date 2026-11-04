@@ -38,7 +38,7 @@ jobs:
     name: 快速 lint（先行燈）
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           # ruff 是獨立二進位，跑它的 Python 版本無關緊要；ubuntu-latest（26.04）
@@ -63,7 +63,7 @@ jobs:
       PYTHONIOENCODING: "utf-8"
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.9"
