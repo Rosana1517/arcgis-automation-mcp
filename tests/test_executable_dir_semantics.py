@@ -70,7 +70,15 @@ def test_license_candidate_list_already_covers_repo_root(tmp_path, monkeypatch):
 
 
 def test_dotenv_dir_is_where_the_env_file_actually_lives():
-    """`.env` 實際所在＝`dotenv_dir()`；沒有它 `run_flow` 讀不到 LLM 設定。"""
+    """`.env` 實際所在＝`dotenv_dir()`；沒有它 `run_flow` 讀不到 LLM 設定。
+
+    環境前置：`.env` 不進版控（gitignore），乾淨 checkout（例如 CI）根本沒有
+    `.env`，本測試無從驗證「dotenv_dir() 指向真正的 .env」。因此在 repo 根沒有
+    `.env` 時 skip（比照 KF-009 的環境可用性 skip）——開發機有 `.env` 時照常斷言；
+    即使 dotenv_dir() 誤指到別處，repo 根的 .env 仍在、前置成立、斷言照抓回歸。
+    """
+    if not (ROOT / ".env").exists():
+        pytest.skip("此 checkout 無 .env（gitignore；例如 CI），無從驗證 dotenv_dir 指向真 .env")
     assert (config.dotenv_dir() / ".env").exists(), (
         "dotenv_dir() 指向的目錄裡沒有 .env——CLI 會讀不到 LLM 設定。"
     )

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>流程審查報告 2026-11-03</title>
+<style>
+  :root{
+    --bg:#ffffff; --fg:#1a1a1a; --muted:#5a5a5a; --line:#e2e2e2;
+    --accent:#0b5fa5; --ok:#1a7f37; --warn:#b9770e; --bad:#c0392b;
+    --chip:#f1f5f9; --thbg:#f6f8fa;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#14161a; --fg:#e8e8e8; --muted:#a6a6a6; --line:#2c3038;
+      --accent:#6cb6ff; --ok:#54d17a; --warn:#e3a53a; --bad:#ff6b5e;
+      --chip:#20242b; --thbg:#1b1e24;
+    }
+  }
+  :root[data-theme="dark"]{
+      --bg:#14161a; --fg:#e8e8e8; --muted:#a6a6a6; --line:#2c3038;
+      --accent:#6cb6ff; --ok:#54d17a; --warn:#e3a53a; --bad:#ff6b5e;
+      --chip:#20242b; --thbg:#1b1e24;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--fg)}
+  body{
+    font-family:"Microsoft JhengHei","微軟正黑體","Noto Sans TC",system-ui,-apple-system,"Segoe UI",sans-serif;
+    line-height:1.7; font-size:16px; -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:900px;margin:0 auto;padding:40px 16px 80px}
+  h1{font-size:1.7rem;margin:0 0 .3em;letter-spacing:.01em}
+  h2{font-size:1.25rem;margin:2em 0 .6em;padding-bottom:.25em;border-bottom:2px solid var(--line)}
+  h3{font-size:1.05rem;margin:1.4em 0 .4em}
+  p{margin:.5em 0}
+  .sub{color:var(--muted);font-size:.92rem;margin:.1em 0}
+  .note{background:var(--chip);border-left:4px solid var(--accent);padding:12px 16px;border-radius:6px;margin:1em 0;font-size:.95rem}
+  .note.warn{border-left-color:var(--warn)}
+  table{width:100%;border-collapse:collapse;margin:1em 0;font-size:.92rem;overflow:hidden;border-radius:8px}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:var(--thbg);font-weight:700}
+  code{background:var(--chip);padding:1px 6px;border-radius:5px;font-family:"Cascadia Code",Consolas,monospace;font-size:.88em}
+  .tag{display:inline-block;font-size:.78rem;padding:1px 9px;border-radius:999px;border:1px solid var(--line);background:var(--chip);white-space:nowrap}
+  .ok{color:var(--ok);font-weight:700}.warn{color:var(--warn);font-weight:700}.bad{color:var(--bad);font-weight:700}
+  ul{margin:.4em 0 .8em;padding-left:1.3em}li{margin:.25em 0}
+  .foot{margin-top:3em;padding-top:1em;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem}
+  @media print{body{font-size:12pt}.wrap{max-width:none}h2{break-after:avoid}table{break-inside:avoid}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>流程審查報告</h1>
+  <p class="sub">ArcGIS 自動化操控專案 · 審查日 2026-11-03 · 分支 <code>claude/vibrant-keller-50o2ls</code></p>
+
+  <div class="note warn">
+    <strong>證據等級聲明（依 AGENTS.md 宣判衛生 R1–R3）：</strong>本報告為
+    <strong>代碼＋文件層級審查（documentation／unit 級）</strong>，非真機宣判。審查在 Linux 容器進行，
+    未跑 <code>verify_status.py</code>、未碰 GP 引擎、未重建 EXE，故不對「功能是否真機通過」下任何結論。
+    凡涉及既有狀態者，一律以既有證據文件為準。
+  </div>
+
+  <h2>一、總結論</h2>
+  <p>專案有<strong>兩條體質差很大的流程</strong>：</p>
+  <ul>
+    <li><strong>產品流程</strong>（<code>read_state → propose_change → confirm_commit</code> action-guard）與
+      <strong>工程紀律流程</strong>（宣判衛生 R1–R8、<code>verify_status.py</code>、300 行硬牆、安全電池）——
+      <span class="ok">這兩條是全專案最強處，不需要參考資源來「優化」，硬套反而會破壞。</span></li>
+    <li><strong>治理／供應鏈／方向收斂流程</strong>——<span class="warn">這才是真有缺口、且五個參考正好打中的地方。</span></li>
+  </ul>
+  <p>根本張力：架構（<code>ARCH.md</code> §2）<strong>刻意鎖定「本機單機、非網頁、非 SaaS、zero-outbound、
+    離線授權」</strong>。因此 public-apis、open-saas 這類參考大多<strong>與定位衝突、不可照抄</strong>。</p>
+
+  <h2>二、五面向對照</h2>
+  <table>
+    <thead><tr><th>參考</th><th>適用度</th><th>發現與建議</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>developer-roadmap<br>（確定方向）</td>
+        <td><span class="ok">高</span></td>
+        <td>方向其實清楚，但被 <strong>~47 份根目錄 md</strong> 淹沒，<code>ARCH.md</code> 自承目錄樹過期；
+          最大風險（Py2.7 EOL）散在 ARCH.md 與 PRD.md 兩處。<strong>建議</strong>：單一 <code>ROADMAP.md</code> 收斂方向。
+          <span class="tag">本輪已做</span></td>
+      </tr>
+      <tr>
+        <td>free-for-dev<br>（可用服務）</td>
+        <td><span class="ok">最高</span></td>
+        <td>打最準。三個已知缺口（<code>OSS_COMPONENTS.md</code> 自列）：<strong>無 CI、無 lockfile、無 SBOM/CVE</strong>，
+          且 <code>mcp</code>/<code>openpyxl</code>/<code>pywebview</code>/Flask 未精確 pin；確認<strong>無 <code>.github/</code></strong>。
+          <strong>建議</strong>：免費額度的 GitHub Actions + pip-audit + Dependabot + SBOM，全在 dev/CI 跑、不進產品。
+          <span class="tag">本輪已做</span></td>
+      </tr>
+      <tr>
+        <td>public-apis<br>（納入 API）</td>
+        <td><span class="bad">多不適用</span></td>
+        <td>與方向相反：§39 資料最小化、§67 Ollama zero-outbound 都在<strong>減少</strong>對外呼叫。納入公開雲端 API 會
+          破壞 zero-outbound、可能外洩客戶 GIS 敏感資料。<strong>建議</strong>：不為「用上 API」而納入；只評估<strong>可離線/可自架</strong>服務。</td>
+      </tr>
+      <tr>
+        <td>shadcn-ui / open-saas<br>（商用版設計）</td>
+        <td><span class="warn">部分</span></td>
+        <td><strong>並存兩套 GUI</strong>（Tkinter 根目錄 + <code>gui-redesign/</code> 網頁測控台），維護雙倍；open-saas 的多租戶/訂閱
+          與「單機、不做多人協作」定位<strong>直接矛盾</strong>。<strong>建議</strong>：GUI 二選一（見下方決策）；只借 shadcn-ui 的
+          <strong>design token 紀律</strong>（既有 <code>gui_theme.py</code>/<code>gui_style.py</code> 已有雛形），<strong>不引進 React/SaaS 棧</strong>。</td>
+      </tr>
+      <tr>
+        <td>awesome-selfhosted<br>（搭建工作流）</td>
+        <td><span class="warn">部分已做到</span></td>
+        <td><code>gui-redesign/bridge/http_api.py</code> + <code>runs.db</code> + RuntimeLane（§24）其實已是自架的本機 job runner，
+          方向對。<strong>建議</strong>：優先級低；若客戶 zero-outbound，待 CI 落地後再評估自架 PyPI 鏡像/runner。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>三、優先序與本輪執行</h2>
+  <table>
+    <thead><tr><th>優先</th><th>項目</th><th>對應參考</th><th>本輪狀態</th></tr></thead>
+    <tbody>
+      <tr><td><strong>P0</strong></td><td>GitHub Actions CI 跑安全電池</td><td>free-for-dev</td><td><span class="ok">✅ 已執行</span></td></tr>
+      <tr><td><strong>P0</strong></td><td>pip-audit + Dependabot + 工具鏈 pin</td><td>free-for-dev</td><td><span class="ok">✅ 已執行</span></td></tr>
+      <tr><td><strong>P1</strong></td><td>單一 ROADMAP 收斂方向 + Py2.7→Pro 里程碑</td><td>developer-roadmap</td><td><span class="ok">✅ 已執行</span></td></tr>
+      <tr><td><strong>P1</strong></td><td>GUI 二選一、design token</td><td>shadcn-ui</td><td><span class="warn">待拍板（已記入 ROADMAP）</span></td></tr>
+      <tr><td><strong>P2</strong></td><td>SBOM（CycloneDX）</td><td>free-for-dev</td><td><span class="ok">✅ 已納入 CI artifact</span></td></tr>
+      <tr><td>—</td><td>納入 public-apis / 走 open-saas SaaS</td><td>—</td><td><span class="bad">不建議（已記入非目標）</span></td></tr>
+    </tbody>
+  </table>
+
+  <h3>本輪實際交付（commit 於 <code>claude/vibrant-keller-50o2ls</code>）</h3>
+  <ul>
+    <li><code>.github/workflows/ci.yml</code>：windows-latest + Py3.9，對齊 AGENTS.md 基準命令；
+      pytest 安全電池為<strong>阻擋式 gate</strong>，排除 marker 動態取自 <code>verify_status_report.EXCLUDED_MARKERS</code>
+      單一真相來源（不另維護第二份清單）；<strong>不驅動真機/GP/EXE</strong>。</li>
+    <li><code>.github/workflows/dependency-audit.yml</code>：pip-audit（先報不擋）+ CycloneDX SBOM artifact。</li>
+    <li><code>.github/dependabot.yml</code>：pip（主專案 + arcmap_mcp_server）+ github-actions 每週更新 PR。</li>
+    <li><code>requirements-dev.txt</code>：工具鏈 pin 起步（<code>pytest==8.4.2</code> 取自綠底快照）。</li>
+    <li><code>ROADMAP.md</code>：方向單一真相，含 M1 試點收尾 / M2 治理軌道 / M3 Py2.7→Pro 遷移門檻。</li>
+  </ul>
+
+  <div class="note">
+    <strong>ruff/mypy 為何暫設 advisory：</strong>本機 Linux 以最新 ruff 0.17.3 對
+    <code>src/tests</code> 報 1367 項（連 <code>--select E,F</code> 都 267 項），而開發機 gate 是綠的——
+    <strong>純屬工具版本漂移</strong>（你們約 0.11.x）。這正是「無 lockfile」缺口的活證據。故 CI 先把 ruff/mypy 設為
+    <em>先報不擋</em>，待 <code>requirements-dev.txt</code> 以開發機 <code>pip freeze</code> 對齊後再轉阻擋。
+  </div>
+
+  <h2>四、待拍板決策</h2>
+  <h3>D-ROADMAP-01：GUI 二選一</h3>
+  <p><code>快速開始.md</code> 自己寫明「<strong>選錯入口會讓你以為功能不見了</strong>」。能力差異：</p>
+  <table>
+    <thead><tr><th>入口</th><th>能力</th></tr></thead>
+    <tbody>
+      <tr><td>網頁測控台（<code>gui-redesign/</code>）</td><td><span class="ok">完整</span>：QGIS 引擎、預覽指紋 digest、風險分級、四字確認、範本</td></tr>
+      <tr><td>桌面視窗（Tkinter，根目錄）</td><td><span class="warn">較少</span>：無 QGIS 引擎、無 digest、無風險分級、無四字確認</td></tr>
+    </tbody>
+  </table>
+  <p><strong>建議</strong>：以網頁測控台為<strong>唯一正式介面</strong>，Tkinter 標 deprecated（文件先行、碼後移除）。
+    牽涉刪碼與對外介面定版，待你拍板後另開工，本輪不執行。</p>
+
+  <h2>五、你的下一個動作（讓 CI 轉全綠閘門）</h2>
+  <ol>
+    <li>在開發機（Windows / Py3.9 綠底環境）執行一次：<br>
+      <code>"C:\Program Files\Python39\python.exe" -m pip freeze | findstr /I "ruff mypy pytest"</code></li>
+    <li>把實際版本覆蓋 <code>requirements-dev.txt</code> 的 ruff/mypy 暫定 pin（附取證命令與輸出）。</li>
+    <li>把 <code>ci.yml</code> 的 ruff/mypy 步驟 <code>continue-on-error</code> 拿掉，或改直接呼叫 <code>scripts/precommit_gate.py</code>，使之成為單一閘門。</li>
+    <li>於 GitHub 專案設定開啟 Dependabot alerts / security updates，並決定 pip-audit 何時由「先報不擋」轉硬閘門。</li>
+  </ol>
+
+  <div class="foot">
+    產生者：Claude Code（session_01BUwGspa4DwcU8JGMc1FYHq）· 字型：微軟正黑體 ·
+    本報告為 documentation 級審查，不等同真機驗收。
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,46 @@
+version: 2
+
+# Dependabot：補上 OSS_COMPONENTS.md 治理缺口的「持續面」——自動追蹤相依
+# 的新版本與安全更新，開 PR 讓團隊審。涵蓋兩個 Python 套件（主專案與巢狀
+# 的 arcmap_mcp_server）與 GitHub Actions 本身的版本。
+#
+# 注意：相依更新 PR 仍須經 CI 安全電池（Windows/Py3.9）驗證才可合併；
+# Dependabot 只負責「提出」更新，不自動合併。
+
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    labels:
+      - dependencies
+
+  - package-ecosystem: pip
+    directory: "/arcmap_mcp_server"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(mcp-server)"
+    labels:
+      - dependencies
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:00"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    labels:
+      - dependencies
+      - ci

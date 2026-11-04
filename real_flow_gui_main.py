@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """新手引導式 ArcGIS 自動化 GUI 主體。被 real_flow_gui.py 導入；不要直接執行。
 
+⚠️ 已棄用（DEPRECATED）：此 tkinter 介面依 D-ROADMAP-01 標記棄用，正式介面改為
+網頁測控台（gui-redesign/）。棄用提示掛在啟動入口 real_flow_gui.py::main()，
+本檔維持原行為以保留既有測試與打包契約；詳見 ROADMAP.md §4。
+
 2026-10-30 第二次重設計：本檔只負責**組裝**——樣式（gui_style）、骨架
 （gui_shell）、執行監控（gui_exec_panel）、三個頁面（gui_page_task／
 gui_workflow_tabs／gui_workflow_logic）各自獨立，本檔把它們接起來並持有
