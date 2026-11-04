@@ -46,7 +46,7 @@
 | REFACTOR | `application_service.py` / `mcp_tools.py` | preview + approval 為有用安全基礎；需成為 Tool Execution Service，補 typed command/event/result。 |
 | REFACTOR | `tool_registry.py` | 有工具定義；缺 tool version、風險、output/retry/timeout/persistent-worker metadata。 |
 | REFACTOR | `workflow/*`、`workflow_server.py`、`workflow_editor.html` | 有 workflow DAG/API/UI；缺 compiler→ExecutionPlan、resume integrity、queue、state contracts。 |
-| WRAP | `real_flow_gui*.py`、`gui_*.py` | 現有 Tk GUI 可作既有操作外殼；不可直接成為 v2.5 state authority。 |
+| （已移除） | ~~`real_flow_gui*.py`、`gui_*.py`~~ | tkinter GUI 已於 D-ROADMAP-01（2026-11-04）全數移除；正式介面為網頁測控台（`gui-redesign/`）。 |
 | WRAP | `real_flow_cli.py` | 可作 command-line presentation adapter；改由 Application Orchestrator 驅動。 |
 | REFACTOR | `arcmap_mcp_server/*` | MCP diagnostics 與 ArcMap launch 經驗可留；公開 raw execution 與 code generation 違反 v2.5 hard rule。 |
 | REPLACE | `contracts.py` | 現有 dataclass 是良好起點，但缺 Project、Command、Query、Event、Run、Map 全套 versioned contracts。 |
@@ -57,7 +57,7 @@
 
 ## 入口與執行路徑
 
-- GUI：`real_flow_gui_main.py`、`real_flow_gui.py` 與 `gui_*.py`（Tk）。
+- GUI：網頁測控台（`gui-redesign/`）；原 tkinter（`real_flow_gui*.py` / `gui_*.py`）已移除（D-ROADMAP-01）。
 - CLI：`real_flow_cli.py`。
 - Workflow UI/API：`workflow_editor.html` + `workflow_server.py`（Flask）。
 - MCP：`arcmap_mcp_server/server.py`（FastMCP stdio）。
@@ -78,5 +78,5 @@
 ## 入口與執行路徑現況補充
 
 - v2.5 契約層唯一執行入口為 `execution_service.accept()`（目前只接受 `buffer`），**尚未被任何 presentation 層呼叫**。
-- 產品實際入口仍為 `real_flow_cli.py` / `real_flow_gui_main.py` / `workflow_server.py` / `arcmap_mcp_server/server.py`。
+- 產品實際入口為 `real_flow_cli.py` / `workflow_server.py` / `arcmap_mcp_server/server.py`（網頁測控台走 `gui-redesign/bridge`）。
 

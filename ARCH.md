@@ -3,7 +3,7 @@
 ## 1. 積木清單（本專案勾選）
 
 ### 入口層
-- [x] 展示積木：CLI / GUI（`real_flow_cli.py`/`real_flow_gui.py`）
+- [x] 展示積木：CLI（`real_flow_cli.py`）＋ 網頁測控台（`gui-redesign/`）；原 tkinter GUI 已移除（D-ROADMAP-01）
 - [x] MCP server：`arcmap_mcp_server`（stdio、10 tools、`ping`、`health_check` 已驗證；ArcMap 10.4.1 export、CSV staging 與 `.xls` worker 工作流已真機驗證；Pro、乾淨部署與完整 EXE workflow 仍未驗證）
 - [ ] 排程積木：不需要
 

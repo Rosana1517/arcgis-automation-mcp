@@ -1,25 +1,21 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set "XY_STAGING=%LOCALAPPDATA%\ArcGISAutomation\xy-staging"
-if not exist "%XY_STAGING%" mkdir "%XY_STAGING%"
-if not exist "%XY_STAGING%" (
-  echo 無法建立 ASCII GIS staging 目錄：%XY_STAGING%
-  pause
-  exit /b 1
+
+rem D-ROADMAP-01：tkinter 桌面 GUI 執行檔已移除。正式介面為「網頁測控台」，
+rem 本批次檔改為導向它（檔名保留，避免既有捷徑失效）。
+echo.
+echo ============================================================
+echo  tkinter 桌面 GUI 已移除（D-ROADMAP-01）。
+echo  正式介面為「網頁測控台」，正在為你開啟...
+echo ============================================================
+echo.
+
+if exist "%~dp0gui-redesign\bridge\start_console.bat" (
+    call "%~dp0gui-redesign\bridge\start_console.bat"
+) else (
+    echo 找不到 gui-redesign\bridge\start_console.bat，請確認安裝完整。
+    pause
+    exit /b 1
 )
-set "ARCGIS_XY_STAGING_DIR=%XY_STAGING%"
-set "GUI_EXE="
-if exist "%~dp0dist\arcgis_automation_smoke_test_gui.exe" set "GUI_EXE=%~dp0dist\arcgis_automation_smoke_test_gui.exe"
-if exist "%~dp0arcgis_automation_smoke_test_gui.exe" set "GUI_EXE=%~dp0arcgis_automation_smoke_test_gui.exe"
-if "%GUI_EXE%"=="" (
-  echo 找不到 GUI 執行檔。
-  echo 請先執行 build_exe.ps1，或直接解壓縮 ZIP 後再執行本批次檔。
-  pause
-  exit /b 1
-)
-echo 正在啟動 GUI…
-"%GUI_EXE%"
-echo GUI 已關閉。
-pause
 endlocal

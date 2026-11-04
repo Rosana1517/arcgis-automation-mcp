@@ -6,16 +6,17 @@
 # src/tests 報 1367 項，而開發機 gate 是綠的）。pin 住才能讓 CI 反映的是你們的
 # 閘門、而不是工具版本。
 #
-# ⚠️ 待你對齊（R2 取證）：下列 ruff / mypy 的版本是暫定值。請在**開發機綠底
-#    環境**（Python 3.9）執行一次：
+# 取證（R2）：下列版本已由 PR #1 首次 CI run 於 Windows/Py3.9 實證為綠——
+#   ruff「All checks passed!」、mypy「Success: no issues found in 92 source files」
+#   （run 41754472950，2026-11-04）。因此本輪起 CI 的 ruff / mypy 由 advisory
+#   轉為阻擋式（見 .github/workflows/ci.yml）。
+# 若日後開發機要改用不同版本，請以開發機綠底環境的 pip freeze 覆蓋後再 commit：
 #        "C:\Program Files\Python39\python.exe" -m pip freeze | findstr /I "ruff mypy pytest"
-#    把印出來的實際版本覆蓋到這裡，commit 時附上取證命令與輸出。對齊之前，
-#    CI 的 ruff / mypy 步驟維持 advisory（先報不擋），不會因暫定 pin 誤擋合併。
 #
 # pytest 版本取自 STATUS_SNAPSHOT 的綠底實測（1639 passed @ 8.x）：
 pytest==8.4.2
 
-# 以下為暫定（見上方 ⚠️ 對齊說明）：
+# ruff / mypy：CI 取證為綠（見上方取證說明）：
 ruff==0.11.2
 mypy==1.13.0
 

@@ -199,7 +199,8 @@ STATIC_ITEMS = [
     ("timeout", "test_execution_runtime.py test_execution_supervisor.py", "unit+integr"),
     ("crash_recovery", "test_recovery.py test_arcpy_legacy_adapter_commit_recovery.py", "unit"),
     ("lock_handling", "test_jobs_store.py", "unit"),
-    ("minimal_gui", "test_gui_handlers.py test_gui_workflow_form.py test_gui_workflow_mode.py", "unit"),
+    # minimal_gui 已移除：tkinter 桌面 GUI 依 D-ROADMAP-01 全數移除，正式介面改為
+    # 網頁測控台（gui-redesign/，另有其專屬測試覆蓋）。
     ("minimal_map", "test_map_contracts.py", "unit"),
     ("diagnostic_bundle", "test_diagnostics.py test_real_flow_cli_diagnostics.py", "unit"),
     ("project_reopen", "test_arcpy_legacy_bridge_adapter.py", "unit+integr"),
