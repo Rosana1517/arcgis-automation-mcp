@@ -1,7 +1,8 @@
 """可攜式 CLI 冒煙測試入口，供 PyInstaller 打包成獨立 exe 用。
 
 給熟悉命令列的人用；不熟命令列/中文字在 console 打字容易亂碼的情境，改用
-real_flow_gui.py（tkinter 對話框，不受 console codepage 影響）。
+正式介面「網頁測控台」（gui-redesign/，見 快速開始.md）。
+（原 tkinter 桌面入口 real_flow_gui.py 已依 D-ROADMAP-01 移除。）
 
 跑法（開發機，未打包）：
     python real_flow_cli.py "C:\\path\\to\\project.mxd" --text "幫我做一張..."

@@ -5,15 +5,14 @@
 #   powershell -ExecutionPolicy Bypass -File build_exe.ps1
 #
 # 產物：
-#   dist\arcgis_automation_smoke_test_gui.exe  ← 對話框版，雙擊直接用，推薦給不熟命令列的人
-#   dist\arcgis_automation_smoke_test_cli.exe  ← 命令列版，給熟命令列的人（console 互動輸入
-#                                                中文字有 codepage 亂碼風險，已知限制，見 GUI 版說明）
+#   dist\arcgis_automation_smoke_test_cli.exe  ← 命令列版（console 互動輸入中文字有
+#                                                codepage 亂碼風險，已知限制）
+# （D-ROADMAP-01：原 tkinter GUI exe 已移除，正式介面改為網頁測控台 gui-redesign/。）
 # 搬到沒裝開發環境的機器上執行時，請在「目標機器上手動建立自己的 .env」
 # （LLM_BASE_URL／LLM_API_KEY／LLM_MODEL 等），不要把開發機的 .env 複製過去
 # ——那裡面是明文的 LLM API 金鑰。相關警告邏輯見 generate_mcp_config.py。
 
 param(
-  [string]$GuiName = "arcgis_automation_smoke_test_gui",
   [string]$DistPath = "dist",
   [string]$WorkPath = "build",
   [string]$SpecPath = "build"
@@ -46,13 +45,12 @@ Write-Host "使用 PyInstaller $pyinstallerCheck"
 # 等 8 個漏列），已改由 tests/test_build_exe_data_coverage.py 以 AST 走
 # legacy_bridge_worker.py 的 import 閉包、機械比對本清單——漏一個就測試紅。
 # 手工清單仍保留（PyInstaller 需要明確條目），但從此有人把關。
-# 2026-08-31 補充：gui_presets / engine_router / jobs_store / llm_clients/* 等
-# 子模組因 __init__.py 為空，PyInstaller 靜態分析無法追蹤，必須同時加入
-# --add-data 與 --hidden-import，否則 GUI 只會顯示卡片、按鈕全無作用。
+# 2026-08-31 補充：engine_router / jobs_store / llm_clients/* 等子模組因 __init__.py
+# 為空，PyInstaller 靜態分析無法追蹤，必須同時加入 --add-data 與 --hidden-import。
+# （D-ROADMAP-01：gui_presets 隨 tkinter GUI 移除，已自下列清單刪除。）
 $allArcGisData = @(
   "--add-data", "src/arcgis_automation/__init__.py;arcgis_automation",
   "--add-data", "src/arcgis_automation/composition_root.py;arcgis_automation",
-  "--add-data", "src/arcgis_automation/gui_presets.py;arcgis_automation",
   "--add-data", "src/arcgis_automation/engine_router.py;arcgis_automation",
   "--add-data", "src/arcgis_automation/jobs_store.py;arcgis_automation",
   "--add-data", "src/arcgis_automation/licensing.py;arcgis_automation",
@@ -125,7 +123,6 @@ for ($i = 0; $i -lt $allArcGisData.Count; $i += 2) {
 }
 
 $hiddenImports = @(
-  "--hidden-import", "arcgis_automation.gui_presets",
   "--hidden-import", "arcgis_automation.engine_router",
   "--hidden-import", "arcgis_automation.jobs_store",
   "--hidden-import", "arcgis_automation.licensing",
@@ -144,24 +141,20 @@ $hiddenImports = @(
   "--hidden-import", "arcgis_automation.visible_qgis_env"
 )
 
-# --clean：PyInstaller 的增量快取只看**自己那包**的 import 圖。只改 GUI 檔
-# （例如 gui_workflow.py）時，CLI 那包的圖沒變 → 它判定「沒事可做」直接跳過，
-# EXE 時間戳不更新 → test_dist_exe_smoke 判「EXE 落後於來源」。這不是假警報，
-# 而是「跑過建置腳本卻拿到舊 EXE」的真風險，所以每次強制全量重建。
-python -m PyInstaller --clean --onefile --windowed --name $GuiName --distpath $DistPath --workpath $WorkPath --specpath $SpecPath --paths . --paths src `
-  @allArcGisData @hiddenImports real_flow_gui.py
-if ($LASTEXITCODE -ne 0) {
-  throw "GUI PyInstaller 建置失敗，exit code=$LASTEXITCODE"
-}
-
+# --clean：PyInstaller 的增量快取只看**自己那包**的 import 圖。只改某一包的
+# 源碼時，另一包的圖沒變 → 它判定「沒事可做」直接跳過，EXE 時間戳不更新 →
+# test_dist_exe_smoke 判「EXE 落後於來源」。這不是假警報，而是「跑過建置腳本
+# 卻拿到舊 EXE」的真風險，所以每次強制全量重建。
+#
+# D-ROADMAP-01：原 tkinter GUI exe（--windowed，入口 real_flow_gui.py）已移除；
+# 正式介面改為網頁測控台（gui-redesign/）。此處只保留 CLI exe。
 python -m PyInstaller --clean --onefile --name arcgis_automation_smoke_test_cli --distpath $DistPath --workpath $WorkPath --specpath $SpecPath --paths . --paths src `
   @allArcGisData @hiddenImports real_flow_cli.py
 if ($LASTEXITCODE -ne 0) {
   throw "CLI PyInstaller 建置失敗，exit code=$LASTEXITCODE"
 }
 
-Write-Host "打包完成：dist\$GuiName.exe（推薦，雙擊即可用）"
-Write-Host "          dist\arcgis_automation_smoke_test_cli.exe（命令列版）"
+Write-Host "打包完成：dist\arcgis_automation_smoke_test_cli.exe（命令列版）"
 Write-Host "搬去別台機器前，請在該台機器上手動建立自己的 .env（LLM_BASE_URL／LLM_API_KEY／LLM_MODEL）。"
 Write-Host "不要複製開發機的 .env——裡面是明文 LLM API 金鑰，複製過去等於把金鑰留在客戶機上。"
 Write-Host "另外，.env 還必須設定 ARCGIS_WORKSPACE_ROOT（未設定時所有專案操作 fail-closed）。ARCGIS_PREVIEW_DIR 可省略，預設 <ROOT>\.previews；若自行設定卻在工作區根之外，啟動組裝階段就報 PreviewDirOutsideWorkspaceError。"

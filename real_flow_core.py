@@ -1,7 +1,8 @@
 """可攜式核心流程：environment 偵測 → LLM 分析 → 規劃操作 → 依序執行。
 
-CLI（real_flow_cli.py）跟 GUI（real_flow_gui.py）共用這支的 run_flow()，
-差別只在輸出目的地（print 或 GUI 文字框）跟輸入來源（argparse 或對話框）。
+CLI（real_flow_cli.py）用這支的 run_flow()；輸出目的地與輸入來源由呼叫端決定
+（CLI 走 print / argparse）。（原 tkinter GUI 入口已依 D-ROADMAP-01 移除，正式
+介面改為網頁測控台 gui-redesign/，走自己的橋接層。）
 
 ⚠️ 定位：CLI/GUI 是人員入口，MCP stdio 是 AI client 入口；本模組共用兩者的核心流程，
 放在專案根目錄、不算進 src/ 套件邊界。
@@ -133,8 +134,8 @@ def run_flow(
             return _fail(log, results_callback, collected_errors, f"[失敗] {exc}（部署缺少 license-secret.key，請聯絡開發者確認部署流程）")
         log(f"授權驗證通過：{license_path.name}")
     else:
-        # 開頭要有 "授權驗證" 這四個字，GUI 才認得出這是第 0 步
-        # （見 gui_presets.STEP_MARKERS）。
+        # 開頭要有 "授權驗證" 這四個字，讓解析 log 的呼叫端認得出這是第 0 步
+        # （步驟前綴約定，原由已移除的 gui_presets.STEP_MARKERS 定義）。
         log("授權驗證：測試模式，略過 license.key 檢查")
 
     log("=== 0. 環境偵測 ===")

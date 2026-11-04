@@ -9,9 +9,9 @@
      訊息裡直接告訴你跑 `build_exe.ps1` 重建。
   2. **兩顆 EXE 必須比所有會進 bundle 的原始碼新**——漏重建即 FAIL，並列出
      擋到的檔案。「會進 bundle 的原始碼」不用手工列清單（手工清單正是
-     2026-08-29 與 2026-10-21 兩次打包事故的根因），而是以 AST 從兩個入口
-     `real_flow_gui.py`／`real_flow_cli.py` 走 import 閉包現算，涵蓋頂層
-     `gui_*.py`／`real_flow_*.py` 與 `src/`、`arcmap_mcp_server/` 全庫。
+     2026-08-29 與 2026-10-21 兩次打包事故的根因），而是以 AST 從入口
+     `real_flow_cli.py` 走 import 閉包現算，涵蓋頂層 `real_flow_*.py` 與
+     `src/`、`arcmap_mcp_server/` 全庫。
   3. **CLI EXE 必須真的能啟動**（`--help` → exit 0）。
 
 **這支測試的覆蓋邊界（如實記錄，2026-10-21 QA 獨立覆核後修訂）**：
@@ -54,10 +54,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = REPO_ROOT / "dist"
 
 CLI_EXE_NAME = "arcgis_automation_smoke_test_cli.exe"
-GUI_EXE_NAME = "arcgis_automation_smoke_test_gui.exe"
-EXE_NAMES = (CLI_EXE_NAME, GUI_EXE_NAME)
+# D-ROADMAP-01：tkinter GUI exe 已移除，只剩 CLI exe 一顆交付載體。
+EXE_NAMES = (CLI_EXE_NAME,)
 
-ENTRY_POINTS = ("real_flow_gui.py", "real_flow_cli.py")
+ENTRY_POINTS = ("real_flow_cli.py",)
 # 套件名 → 其在 repo 內的根目錄（arcgis_automation 在 src/ 下，arcmap_mcp_server 在根）
 PACKAGE_ROOTS = {"arcgis_automation": "src/arcgis_automation", "arcmap_mcp_server": "arcmap_mcp_server"}
 MIN_EXE_BYTES = 1_000_000  # 兩顆都 30MB 上下；低於 1MB 視為截斷/損毀
@@ -72,7 +72,7 @@ def _module_to_path(module_name: str) -> Path | None:
     if parts[0] in PACKAGE_ROOTS:
         candidate = REPO_ROOT.joinpath(PACKAGE_ROOTS[parts[0]], *parts[1:])
     elif len(parts) == 1:
-        candidate = REPO_ROOT / parts[0]  # 頂層模組（gui_theme、real_flow_core…）
+        candidate = REPO_ROOT / parts[0]  # 頂層模組（real_flow_core、real_flow_support…）
     else:
         return None
     if candidate.with_suffix(".py").is_file():
@@ -107,7 +107,7 @@ def _imported_modules(source_file: Path) -> set[str]:
 
 
 def _bundled_sources() -> set[Path]:
-    """兩個入口的 import 閉包（只算本專案模組），外加打包腳本本身。"""
+    """入口的 import 閉包（只算本專案模組），外加打包腳本本身。"""
     sources = {REPO_ROOT / "build_exe.ps1"}
     seen: set[Path] = set()
     queue = [REPO_ROOT / name for name in ENTRY_POINTS]
@@ -247,20 +247,17 @@ def test_path_loaded_files_are_inside_the_artifact(exe_name: str):
 def test_bundled_source_walk_covers_entry_points():
     """自我檢查：閉包走訪必須含兩個入口與其實作主體，否則新舊度比對失去意義。
 
-    2026-10-21 QA 獨立覆核抓到：早期版本手工列的 SOURCE_GLOBS 漏掉根目錄
-    23 個頂層 .py（gui_* 與 real_flow_support.py 等），那些確實經
-    real_flow_gui_main.py／real_flow_core.py 進 bundle。改為 AST 走訪後，
-    這支測試釘住「走訪結果真的涵蓋它們」，防止未來又退化成手工清單。
+    2026-10-21 QA 獨立覆核抓到：早期版本手工列的 SOURCE_GLOBS 漏掉根目錄頂層
+    .py（real_flow_support.py 等），那些確實經 real_flow_core.py 進 bundle。
+    改為 AST 走訪後，這支測試釘住「走訪結果真的涵蓋它們」，防止未來又退化成
+    手工清單。（原 tkinter GUI 入口與其模組已依 D-ROADMAP-01 移除。）
     """
     bundled = {p.relative_to(REPO_ROOT).as_posix() for p in _bundled_sources()}
     for entry in ENTRY_POINTS:
         assert entry in bundled, f"閉包走訪漏掉入口 {entry}"
     for expected in (
-        "real_flow_gui_main.py",
         "real_flow_core.py",
         "real_flow_support.py",
-        "gui_theme.py",
-        "gui_handlers.py",
         "build_exe.ps1",
     ):
         assert expected in bundled, (

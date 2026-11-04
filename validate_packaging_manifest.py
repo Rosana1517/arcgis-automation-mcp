@@ -15,7 +15,7 @@ def validate() -> dict[str, object]:
     unresolved = [path for path in sources if path.startswith("$")]
     missing = [path for path in sources if not path.startswith("$")
                and not (ROOT / path).is_file()]
-    expected = ["real_flow_gui.py", "real_flow_cli.py", "src/arcgis_automation/workflow"]
+    expected = ["real_flow_cli.py", "src/arcgis_automation/workflow"]
     expected += [
         "src/arcgis_automation/adapters/arcpy_legacy_adapter.py",
         "src/arcgis_automation/adapters/arcpy_legacy_data_sources.py",

@@ -83,40 +83,29 @@
 
 ---
 
-## 4. 待決決策（需拍板）
+## 4. 已決並執行的決策
 
-### D-ROADMAP-01：GUI 二選一 — ✅ 已拍板（2026-11-03），文件先行完成
+### D-ROADMAP-01：GUI 二選一 — ✅ 已完成（2026-11-04，碼已移除）
 
-**決議**：以**網頁測控台為唯一正式介面**，tkinter 桌面入口標記**棄用（deprecated）**。
-本輪採「文件先行、棄用標註」，**不移除碼**（`validate_packaging_manifest.py` 仍要求
-`real_flow_gui.py` 存在、`dist_exe_smoke` 仍引用），移除留待下一輪另開工。
+**決議**：以**網頁測控台為唯一正式介面**；tkinter 桌面 GUI 全數移除。
 
-已落地的棄用標註：
-- `real_flow_gui.py::main()`：啟動時發 `DeprecationWarning` + stderr 橫幅，視窗標題標註
-  「已棄用 (DEPRECATED)」（非阻塞，不卡 `dist_exe_smoke` 無人值守啟動；未碰 `SmokeTestGUI`
-  建構流程與 `test_gui_redlines` 八條紅線）。
-- `啟動 ArcGIS 自動化操控.bat`：啟動前印棄用橫幅導向網頁測控台。
-- `快速開始.md`：tkinter 列標〔已棄用〕，網頁測控台列為唯一建議入口。
+落地過程：
+- 第一輪（2026-11-03，PR #1）：文件先行、棄用標註（`DeprecationWarning` + 視窗標題 + 啟動器橫幅）。
+- 第二輪（2026-11-04，本輪）：**全刪**——移除 16 支 root tkinter 檔（`real_flow_gui.py`／
+  `real_flow_gui_main.py`／`gui_*.py`）與 `src/arcgis_automation/gui_presets.py`，連帶刪除
+  9 支純 tkinter 測試（含 `test_gui_redlines.py`——其所守的 tkinter GUI 已不存在）。
+  `build_exe.ps1` 不再打包 GUI exe；`validate_packaging_manifest.py` 的 `expected`、
+  `test_dist_exe_smoke.py` 的入口閉包皆移除 GUI 引用；`啟動 ArcGIS 自動化操控.bat`／
+  `run_full_flow.bat` 改為導向網頁測控台；`快速開始.md` 移除 tkinter 入口與分頁操作說明。
 
-**移除碼的前置條件（下一輪）**：`build_exe.ps1` 不再打包 tkinter 入口、
-`validate_packaging_manifest.py` 的 `expected` 移除 `real_flow_gui.py`、`dist_exe_smoke`
-相關引用清理、確認無客戶仍依賴桌面入口。
+> `src/arcgis_automation/workflow/service.py`（GUI-agnostic 服務層）**保留**——續由網頁
+> 測控台橋接層與其他呼叫端（`visible_qgis_project`、各測試）使用，介面與部署模型不變。
 
-**現況**：並存兩套 GUI，維護成本雙倍，且 `快速開始.md` 自己寫明
-「**選錯入口會讓你以為功能不見了**」：
+> 歷史／設計文件（`GUI_BACKEND_CONTRACTS.md`、`GUI_*`、`deliverables/*`、`project_state.md`、
+> `specs/*`）為有日期的記錄，刻意不改寫；當前狀態以本 ROADMAP、`快速開始.md`、`ARCH.md`、
+> `CURRENT_ARCHITECTURE.md` 為準。
 
-| 入口 | 能力 |
-|---|---|
-| 網頁測控台（`gui-redesign/`，Flask bridge + `arcgis-console.html`） | **完整**：QGIS 引擎、預覽指紋 digest、風險分級、四字確認、範本 |
-| 桌面視窗（根目錄 `gui_*.py` / `real_flow_gui*.py`，Tkinter） | **較少**：無 QGIS 引擎、無 digest、無風險分級、無四字確認 |
-
-**建議**：以**網頁測控台為唯一正式產品介面**，Tkinter 入口標記 deprecated（文件先行、
-碼後移除），理由：(a) 功能完整；(b) 已是 `快速開始.md` 的「建議入口」；(c) 已掛
-`license_gate` 於 `http_api.main()` 唯一 choke point。
-**此決策牽涉刪碼與對外介面定版，待拍板後另開工，不在本輪執行。**
-
-> 設計系統紀律可借鏡 shadcn-ui 的 **token 化**（既有 `gui_theme.py`/`gui_style.py`
-> 已有雛形），但**不引進 React/SaaS 技術棧**（違反 §1 非 SaaS 定位）。
+> 設計系統紀律可借鏡 shadcn-ui 的 **token 化**，但**不引進 React/SaaS 技術棧**（違反 §1 非 SaaS 定位）。
 
 ---
 

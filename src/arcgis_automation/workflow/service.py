@@ -3,16 +3,16 @@
 
 2026-10-30 拍板（審查 FINDING-001）：GUI_BACKEND_CONTRACTS §3-6「GUI 兼任
 Orchestrator」的整治採**方案 B（行程內服務層）**——編排職責（偵測環境、開
-jobs store、組 mcp_tools、建 job、執行 DAG）從 gui_workflow.py 的背景執行緒
-搬進本模組，tkinter GUI 只呼叫本模組的單一入口。部署模型不變：GUI 仍可單獨
-啟動，不依賴橋接行程。
+jobs store、組 mcp_tools、建 job、執行 DAG）收進本模組，呼叫端只呼叫單一入口。
 
-本模組同時收編 GUI 側的直連行為，讓紅線掃描器（tests/test_gui_redlines.py）
-登記的欠帳同步關閉：WorkflowStore 的 save／load／delete／list_all（R4：GUI
-不直碰 store）、離線示範專案的副檔名偵測（R5：GUI 不自行 detect_environment）。
+> 2026-11-04（D-ROADMAP-01）：原 tkinter 桌面 GUI（gui_workflow.py 等）已全數
+> 移除，連帶 tests/test_gui_redlines.py 與其紅線欠帳一併移除。本服務層設計上就
+> GUI-agnostic，續由網頁測控台橋接層與其他呼叫端（visible_qgis_project、各測試）
+> 使用，介面與部署模型不變。以下段落為當時（tkinter 時期）的歷史整治說明。
 
-GUI 不得 import executor／store／jobs_store（紅線 R4/R6），但可以 import
-本模組——邊界由掃描器的禁用清單機械保證。
+本模組同時收編當時 GUI 側的直連行為，關閉紅線欠帳：WorkflowStore 的
+save／load／delete／list_all（R4：呼叫端不直碰 store）、離線示範專案的副檔名
+偵測（R5：呼叫端不自行 detect_environment）。
 """
 from __future__ import annotations
 
