@@ -54,7 +54,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[excel,mcp]"
           python -m pip install -r requirements-dev.txt
-          python -m pip install pip-audit cyclonedx-bom
+          python -m pip install pip-audit==2.10.1 cyclonedx-bom==8.0.1
       - name: pip-audit（CVE 硬閘門）
         # 硬閘門：任何未記名的已知 CVE 即 exit 非 0、擋合併。
         # 記名豁免（皆僅 dev/CI 工具或測試用 import、非產品/runtime 依賴，
@@ -66,7 +66,7 @@ jobs:
           --ignore-vuln PYSEC-2026-2151
           --ignore-vuln PYSEC-2026-1845
       - name: 產出 SBOM（CycloneDX JSON）
-        run: cyclonedx-py environment --output-format JSON --outfile sbom.cyclonedx.json
+        run: cyclonedx-py environment --output-format JSON --output-file sbom.cyclonedx.json
       - name: 上傳 SBOM 作為 artifact
         uses: actions/upload-artifact@v4
         with:
