@@ -59,11 +59,11 @@
 | 項目 | 狀態 | 下一步 |
 |---|---|---|
 | CI（安全電池上雲） | ✅ `.github/workflows/ci.yml`（Windows/Py3.9）；ruff/mypy/pytest **全阻擋**（經 PR #1 CI run 取證綠後，由呼叫 `scripts/precommit_gate.py` 單一 gate 擔綱） | — |
-| CVE inventory | ✅ `dependency-audit.yml` 的 pip-audit **已轉硬閘門**（2026-11-05）：任何未記名 CVE 即擋；2 個 dev/測試工具 CVE（flask PYSEC-2026-2151→3.1.3、pytest PYSEC-2026-1845→9.0.3）記名豁免並標 fix 版本 | 升級到 fix 版本後移除對應 ignore |
+| CVE inventory | ✅ `dependency-audit.yml` 的 pip-audit **已轉硬閘門**（2026-11-05）：任何未記名 CVE 即擋。flask 已升 3.1.3（PYSEC-2026-2151 的 fix）並移除該豁免；僅餘 pytest 8.4.2 記名豁免（fix 9.0.3） | pytest 升到 9.0.3 後移除最後一條 ignore |
 | SBOM | ✅ 本輪新增（CycloneDX artifact） | 納入交付物清單，供客戶稽核引用 |
 | 相依更新 | ✅ 本輪新增 `.github/dependabot.yml` | 更新 PR 須過 CI 才合併 |
-| lockfile / 精確 pin | 🔶 `requirements-dev.txt` 起步（dev 工具鏈） | 在開發機 Windows/Py3.9 `pip freeze` 對齊 ruff/mypy 版本；評估 pip-compile 產 runtime lock |
-| native-binary inventory | ❌ 未開始 | 盤點 MCP SDK transitive binaries（`OSS_COMPONENTS.md` 治理缺口） |
+| lockfile / 精確 pin | ✅ `requirements-dev.txt` 已對齊開發機綠底實測；`requirements.lock`（Py3.9）與 `arcmap_mcp_server/requirements.lock`（Py3.13）由**本機 Windows** 以 pip-compile 產出（2026-11-05） | 評估讓 CI 改用 lockfile 安裝（目前 CI 仍用 `pip install -e` + `-r requirements-dev.txt`） |
+| native-binary inventory | ✅ 2026-11-05 實測：MCP SDK transitive 38 個 wheel／59 個 native 檔，集中於 5 個 wheel，完整清單見 `OSS_COMPONENTS.md` | 補 MCP SDK license review；EXE 打包 `--add-data` 白名單持續把關 |
 
 ### M3 — v2：放棄 ArcMap，改走 ArcGIS Pro / Python 3（最大結構性風險）
 

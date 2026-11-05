@@ -4,15 +4,121 @@
 |---|---|---|---|---|---|---|---|---|
 | Python | CPython | 3.9.6（本輪） | PSF | REFERENCE | 主程序 | Python DLL | Windows portable 相容性待 package audit | 維持支援版本矩陣 |
 | pytest | PyPI | 8.4.2（本輪） | MIT | ADOPT（dev） | 測試 | 無 | 不隨產品散佈 | 可替換測試 runner |
-| MCP SDK | PyPI `mcp[cli]` | `>=1.9.4,<2`（未精確 pin） | 待確認 | WRAP | MCP server | 可能含 transitive binaries，未盤點 | 必須 pin、SBOM、license/CVE review 才可 release | MCP adapter interface |
+| MCP SDK | PyPI `mcp[cli]` | `>=1.9.4,<2`；精確 pin 見 `arcmap_mcp_server/requirements.lock` | 待確認 | WRAP | MCP server | **已盤點：59 個 native 檔／5 個 wheel**（見下節） | license review 待補；SBOM／CVE 已由 `dependency-audit.yml` 覆蓋 | MCP adapter interface |
 | openpyxl | PyPI | `>=3.1,<4`（未精確 pin） | MIT | WRAP | 主程序/MCP | 無 | XLSX 處理用途；需固定版本 | table import adapter |
 | Flask | 既有 workflow server import | 未於 root manifest 宣告 | BSD-3-Clause（待 lockfile 核對） | UNKNOWN | 開發 workflow API | 無 | 宣告與版本/授權待補 | HTTP workflow adapter |
 | GDAL / PROJ / GEOS / GeoPandas / Shapely | 未採用 | — | — | DEFER | 不得注入 ArcMap/Pro worker | 高 DLL collision 風險 | 尚未完成 OSS-first 評估 | 若採用，獨立 process + project interface |
 | MapLibre GL JS | 尚未採用 | — | BSD-3-Clause（候選，待核對） | DEFER | 未來 map renderer | WebView/renderer dependencies | 需完成 offline/Windows/redistribution POC | Map Visualization Adapter |
 
-## 治理缺口
+## 治理缺口（2026-11-05 更新）
 
-目前沒有 lockfile、SBOM、CVE inventory 或 native-binary inventory；因此任何 `ADOPT/WRAP` 均不可被視為 release-ready。對新通用能力，必須先完成 SPEC §46 的十項評估。
+| 原缺口 | 現況 | 證據／位置 |
+|---|---|---|
+| lockfile | ✅ 已補，**本機 Windows 產出**（非雲端跨平台解析） | `requirements.lock`（Py3.9，`excel`+`console`）、`arcmap_mcp_server/requirements.lock`（Py3.13，`mcp[cli]`+`openpyxl`） |
+| SBOM | ✅ 已補 | `.github/workflows/dependency-audit.yml` 的 CycloneDX artifact |
+| CVE inventory | ✅ 已補 | 同 workflow 的 pip-audit **硬閘門**；2026-11-05 23:39 +0800 本機對 dev pins 實跑 `pip-audit -r requirements-dev.txt --ignore-vuln PYSEC-2026-1845` →「No known vulnerabilities found, 2 ignored」(exit 0) |
+| native-binary inventory | ✅ 已補 | 下節（MCP SDK transitive，59 檔） |
+
+⚠️ **仍有未結案項**：lockfile 尚未接入 CI 安裝（CI 仍用
+`pip install -e ".[excel,mcp]"` + `-r requirements-dev.txt`）；MCP SDK 的 license 欄位仍為
+「待確認」。因此 `ADOPT/WRAP` 仍不可被視為 release-ready。對新通用能力，必須先完成
+SPEC §46 的十項評估。
+
+## Native binary inventory — MCP SDK transitive（2026-11-05 實測）
+
+取證（R2 三件套）：
+
+- 時間：`2026-11-05 23:26:57 +0800`
+- 命令：
+  ```
+  python -m pip download --only-binary=:all: --platform win_amd64 \
+      --python-version 313 --implementation cp --abi cp313 \
+      -d .tmp/mcp_wheels "mcp[cli]>=1.9.4,<2"
+  ```
+  再以 Python `zipfile` 逐一列舉每個 wheel 內的 `.pyd` / `.dll` / `.so` / `.dylib`。
+- 原始結果：**38 個 wheel、59 個 native 檔，集中於 5 個 wheel**；其餘 33 個為純 Python（`py3-none-any`）。
+
+| Wheel | Native 檔數 | 代表檔案 | 性質 |
+|---|---|---|---|
+| `cffi-2.1.1-cp313-cp313-win_amd64` | 1 | `_cffi_backend.cp313-win_amd64.pyd` | C extension |
+| `cryptography-50.0.2-cp311-abi3-win_amd64` | 1 | `cryptography/hazmat/bindings/_rust.pyd` | Rust extension |
+| `pydantic_core-2.50.4-cp313-cp313-win_amd64` | 1 | `pydantic_core/_pydantic_core.cp313-win_amd64.pyd` | Rust extension |
+| `rpds_py-2026.9.1-cp313-cp313-win_amd64` | 1 | `rpds/rpds.cp313-win_amd64.pyd` | Rust extension |
+| `pywin32-312-cp313-cp313-win_amd64` | 55 | `pywin32_system32/pythoncom313.dll`、`win32/win32api.pyd`、`win32comext/shell/shell.pyd` | Win32/COM extensions + DLL |
+
+`pywin32` 的 55 個檔分布：`win32/` 34、`win32comext/` 14、`pythonwin/` 4、`pywin32_system32/` 2、`isapi/` 1（由上述 `zipfile` 列舉結果直接計數，與下方 59 行清單一致）。
+
+**風險備註**：ArcMap worker 是 **Py2.7 32-bit**，上列全是 **Py3.13 win_amd64**，兩者不可混用；
+現行設計以獨立 subprocess 隔離（`worker_protocol.py`），不相撞。但 EXE 打包若不慎把
+pywin32 收進 `_MEIPASS`，可能與 ArcGIS 自帶 DLL 衝突——見 `build_exe.ps1` 的
+`--add-data` 白名單紀律（`tests/test_build_exe_data_coverage.py` 機械把關）。
+
+<details>
+<summary>完整 59 檔清單（wheel | 檔名）</summary>
+
+```
+cffi-2.1.1-cp313-cp313-win_amd64.whl | _cffi_backend.cp313-win_amd64.pyd
+cryptography-50.0.2-cp311-abi3-win_amd64.whl | cryptography/hazmat/bindings/_rust.pyd
+pydantic_core-2.50.4-cp313-cp313-win_amd64.whl | pydantic_core/_pydantic_core.cp313-win_amd64.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | isapi/PyISAPI_loader.dll
+pywin32-312-cp313-cp313-win_amd64.whl | pythonwin/dde.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | pythonwin/scintilla.dll
+pywin32-312-cp313-cp313-win_amd64.whl | pythonwin/win32ui.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | pythonwin/win32uiole.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | pywin32_system32/pythoncom313.dll
+pywin32-312-cp313-cp313-win_amd64.whl | pywin32_system32/pywintypes313.dll
+pywin32-312-cp313-cp313-win_amd64.whl | win32/_win32sysloader.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/_winxptheme.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/mmapfile.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/odbc.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/perfmon.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/perfmondata.dll
+pywin32-312-cp313-cp313-win_amd64.whl | win32/servicemanager.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/timer.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32api.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32clipboard.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32console.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32cred.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32crypt.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32event.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32evtlog.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32file.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32gui.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32help.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32inet.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32job.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32lz.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32net.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32pdh.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32pipe.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32print.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32process.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32profile.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32ras.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32security.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32service.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32trace.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32transaction.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32ts.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32/win32wnet.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/adsi/adsi.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/authorization/authorization.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/axcontrol/axcontrol.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/axdebug/axdebug.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/axscript/axscript.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/bits/bits.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/directsound/directsound.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/ifilter/ifilter.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/internet/internet.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/mapi/exchange.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/mapi/mapi.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/propsys/propsys.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/shell/shell.pyd
+pywin32-312-cp313-cp313-win_amd64.whl | win32comext/taskscheduler/taskscheduler.pyd
+rpds_py-2026.9.1-cp313-cp313-win_amd64.whl | rpds/rpds.cp313-win_amd64.pyd
+```
+
+</details>
 
 ## 本機環境事實（2026-10-13 真機複核）
 
@@ -25,7 +131,9 @@
 | Managed Python 3.13 | 已安裝但無 pytest | 不得作為測試證據來源。 |
 | Locale | `locale.getpreferredencoding()` = cp950 | 跨 runtime 傳輸必須明確 UTF-8（KF-013 教訓）。 |
 
-## 版本控制與治理缺口（2026-10-13）
+## 版本控制與治理缺口（2026-10-13，歷史紀錄）
 
 - 18 個 `src/arcgis_automation/*.py` 與 20+ `tests/*.py` 未被 git 追蹤（KF-008）——全部 v2.5 新模組在版本控制之外。
 - lockfile / SBOM / CVE / native inventory 仍不存在（承接上文「治理缺口」）；MCP SDK 未精確 pin 的問題未變。
+  - **2026-11-05 註**：此行已過時。四項缺口現況見上方「治理缺口（2026-11-05 更新）」；
+    本段保留作有日期的歷史紀錄，不改寫。
