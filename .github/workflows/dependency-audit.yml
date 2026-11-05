@@ -20,12 +20,15 @@ on:
     paths:
       - "pyproject.toml"
       - "arcmap_mcp_server/pyproject.toml"
+      - "requirements-dev.txt"
       - ".github/workflows/dependency-audit.yml"
   pull_request:
     branches: [main]
     paths:
       - "pyproject.toml"
       - "arcmap_mcp_server/pyproject.toml"
+      - "requirements-dev.txt"
+      - ".github/workflows/dependency-audit.yml"
   schedule:
     # 每週一 02:17 UTC 定期重掃，讓新公佈的 CVE 不必等到改相依才被發現。
     - cron: "17 2 * * 1"
