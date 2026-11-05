@@ -58,8 +58,8 @@
 
 | 項目 | 狀態 | 下一步 |
 |---|---|---|
-| CI（安全電池上雲） | ✅ `.github/workflows/ci.yml`（Windows/Py3.9）；ruff/mypy/pytest **全阻擋**（經 PR #1 CI run 取證綠後，由呼叫 `scripts/precommit_gate.py` 單一 gate 擔綱） | 視需要把 pip-audit 轉硬閘門 |
-| CVE inventory | ✅ 本輪新增 `dependency-audit.yml`（pip-audit 先報不擋） | 盤點初次結果、分級、決定是否轉硬閘門 |
+| CI（安全電池上雲） | ✅ `.github/workflows/ci.yml`（Windows/Py3.9）；ruff/mypy/pytest **全阻擋**（經 PR #1 CI run 取證綠後，由呼叫 `scripts/precommit_gate.py` 單一 gate 擔綱） | — |
+| CVE inventory | ✅ `dependency-audit.yml` 的 pip-audit **已轉硬閘門**（2026-11-05）：任何未記名 CVE 即擋；2 個 dev/測試工具 CVE（flask PYSEC-2026-2151→3.1.3、pytest PYSEC-2026-1845→9.0.3）記名豁免並標 fix 版本 | 升級到 fix 版本後移除對應 ignore |
 | SBOM | ✅ 本輪新增（CycloneDX artifact） | 納入交付物清單，供客戶稽核引用 |
 | 相依更新 | ✅ 本輪新增 `.github/dependabot.yml` | 更新 PR 須過 CI 才合併 |
 | lockfile / 精確 pin | 🔶 `requirements-dev.txt` 起步（dev 工具鏈） | 在開發機 Windows/Py3.9 `pip freeze` 對齊 ruff/mypy 版本；評估 pip-compile 產 runtime lock |
