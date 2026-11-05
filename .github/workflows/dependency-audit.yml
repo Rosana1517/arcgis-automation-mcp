@@ -2,13 +2,13 @@ name: Dependency Audit
 
 # 補上 OSS_COMPONENTS.md 自列的治理缺口：「目前沒有 lockfile、SBOM、CVE
 # inventory 或 native-binary inventory」。本 workflow 以免費工具做兩件事：
-#   1. pip-audit：掃描已安裝相依的已知 CVE（PyPI Advisory DB）。
+#   1. pip-audit：掃描已安裝相依的已知 CVE（PyPI Advisory DB）——**硬閘門**。
 #   2. CycloneDX：產出 SBOM 並當 artifact 保存，供商用交付／稽核引用。
 #
 # 設計取捨：
-#   * 目前 CVE inventory 從零開始，若一上線就硬擋，任何既有漏洞都會卡住所有
-#     合併。因此 pip-audit 先設 continue-on-error（只報不擋），讓團隊先盤點、
-#     分級、再決定是否轉為硬閘門。這是「先有能見度」而非「假裝全乾淨」。
+#   * pip-audit 為硬閘門（2026-11-05 使用者要求轉硬）：任何「未記名」的已知 CVE
+#     即讓作業失敗、擋合併。已記名豁免（--ignore-vuln）各有理由並標明 fix 版本，
+#     見下方 pip-audit 步驟；日後升級到 fix 版本即移除對應 ignore。
 #   * 只掃 pip 可得的 extras；ArcPy／ArcGIS 自帶 runtime 不經 pip、不在此列，
 #     其 native-binary inventory 屬另一條治理工作（見審查報告）。
 #   * 不在 Linux 產生 lockfile 提交：目標平台是 Windows，跨平台解析出的 pin
@@ -20,12 +20,15 @@ on:
     paths:
       - "pyproject.toml"
       - "arcmap_mcp_server/pyproject.toml"
+      - "requirements-dev.txt"
       - ".github/workflows/dependency-audit.yml"
   pull_request:
     branches: [main]
     paths:
       - "pyproject.toml"
       - "arcmap_mcp_server/pyproject.toml"
+      - "requirements-dev.txt"
+      - ".github/workflows/dependency-audit.yml"
   schedule:
     # 每週一 02:17 UTC 定期重掃，讓新公佈的 CVE 不必等到改相依才被發現。
     - cron: "17 2 * * 1"
@@ -51,12 +54,19 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[excel,mcp]"
           python -m pip install -r requirements-dev.txt
-          python -m pip install pip-audit cyclonedx-bom
-      - name: pip-audit（CVE 掃描，先報不擋）
-        continue-on-error: true
-        run: pip-audit --progress-spinner off --desc on
+          python -m pip install pip-audit==2.10.1 cyclonedx-bom==8.0.1
+      - name: pip-audit（CVE 硬閘門）
+        # 硬閘門：任何未記名的已知 CVE 即 exit 非 0、擋合併。
+        # 記名豁免（皆僅 dev/CI 工具或測試用 import、非產品/runtime 依賴，
+        # 對單機 Windows on-prem 產品實際風險極低；標 fix 版本，升級後移除對應 ignore）：
+        #   PYSEC-2026-2151  flask 3.0.3   Vary: Cookie 快取；僅 workflow_server 測試 import。fix 3.1.3
+        #   PYSEC-2026-1845  pytest 8.4.2  UNIX /tmp/pytest-of-* 本地提權/DoS；dev 工具、產品跑 Windows。fix 9.0.3
+        run: >
+          pip-audit --progress-spinner off --desc on
+          --ignore-vuln PYSEC-2026-2151
+          --ignore-vuln PYSEC-2026-1845
       - name: 產出 SBOM（CycloneDX JSON）
-        run: cyclonedx-py environment --output-format JSON --outfile sbom.cyclonedx.json
+        run: cyclonedx-py environment --output-format JSON --output-file sbom.cyclonedx.json
       - name: 上傳 SBOM 作為 artifact
         uses: actions/upload-artifact@v4
         with:
