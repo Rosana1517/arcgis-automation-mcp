@@ -16,7 +16,7 @@
 | 原缺口 | 現況 | 證據／位置 |
 |---|---|---|
 | lockfile | ✅ 已補，**本機 Windows 產出**（非雲端跨平台解析） | `requirements.lock`（Py3.9，`excel`+`console`）、`arcmap_mcp_server/requirements.lock`（Py3.13，`mcp[cli]`+`openpyxl`） |
-| CI lockfile | ✅ **已接入 ci.yml 並經當期 CI run 取證** | `requirements-ci.lock`（Py3.9，`excel` + `requirements-dev.txt` pins，本機 Windows pip-compile）；2026-11-06 `ci.yml` 的 lint-fast／safe-battery 已改為 `-r requirements-ci.lock`，safe-battery 另 `pip install -e . --no-deps`；CI run `42228098878`（headSha `4c7fb2a`）兩 job 全綠，log 逐字可證（見下節 R2 三件套） |
+| CI lockfile | ✅ **已接入 ci.yml 並經當期 CI run 取證** | `requirements-ci.lock`（Py3.9，`excel` + `requirements-dev.txt` pins，本機 Windows pip-compile）；2026-11-06 `ci.yml` 的 lint-fast／safe-battery 已改為 `-r requirements-ci.lock`，safe-battery 另 `pip install -e . --no-deps`；CI run `42228098878`（headSha `4c7fb2a`）兩 job 全綠，log 逐字可證（見下節 R2 三件套）；head `06b293b` 的 PR #18 為 5 條 checks 全 `SUCCESS`（含 `pip-audit + SBOM`） |
 | SBOM | ✅ 已補 | `.github/workflows/dependency-audit.yml` 的 CycloneDX artifact |
 | CVE inventory | ✅ 已補 | 同 workflow 的 pip-audit **硬閘門**；2026-11-05 23:39 +0800 本機對 dev pins 實跑 `pip-audit -r requirements-dev.txt --ignore-vuln PYSEC-2026-1845` →「No known vulnerabilities found, 2 ignored」(exit 0) |
 | native-binary inventory | ✅ 已補 | 下節（MCP SDK transitive，59 檔） |
@@ -32,8 +32,10 @@
    4 skipped／9 deselected，`test_optional_extras.py` 9 passed）；當期 CI run
    `42228098878` 兩 job 全綠（1558 passed／6 skipped／9 deselected，平台多 skip
    2、總數同 1564），audit `42228343676` 以 `workflow_dispatch` 在同 headSha
-   補跑成功。**仍不得據此宣稱完整 CI 全綠（R8）**：audit 不掛 PR checks，且
-   pip-audit 掃「已安裝環境」而非 lock 檔；`requirements-dev.txt` 仍被
+   補跑成功。**仍不得據此宣稱 release-ready（R8）**：pip-audit 掃「已安裝環境」
+   而非 lock 檔；`4c7fb2a` 當下 audit 只以 `workflow_dispatch` 補跑、不掛
+   checks，但 head `06b293b` 的 push 已觸發 `pull_request` 事件，PR #18
+   5 條 checks 全綠含 audit（時點差異，詳下節）；`requirements-dev.txt` 仍被
    `dependency-audit.yml` 直接安裝且是產出 ci lock 的輸入，兩處 pin 改版必須
    同步，否則會漂移。
 2. **MCP SDK 本體 license 已結案（MIT）**，但下節 38 個 transitive wheel 的完整
@@ -68,10 +70,15 @@ CI run 已驗綠**；此節（20:15 取證）只證明 lock 可產出與可解�
 | 原始輸出 | 兩 job 皆 `python -m pip install -r requirements-ci.lock`（safe-battery 另 `pip install -e . --no-deps`）；`All checks passed!`／`Success: no issues found in 91 source files`／`1558 passed, 6 skipped, 9 deselected in 70.08s`／`== pre-commit gate: ALL GREEN ==`；audit `No known vulnerabilities found, 2 ignored`＋`Finished uploading artifact content to blob storage!`。逐字摘錄與 log 路徑見 `ROADMAP.md`「當期 CI run 的 R2 三件套」 |
 
 邊界（R1／R7）：CI 與本機 pytest 數字不同（CI 多 skip 2、總數同 1564），
-不是一致也不是失敗；audit 為 `workflow_dispatch` 手動補跑、**不在 PR checks 上**，
-retarget 到 `main` 不會自動觸發它；pip-audit 掃 Py3.12 的「已安裝環境」而非
-`requirements-ci.lock` 檔。故結案範圍僅「lock 真的被 CI 消費且兩 job 驗綠」，
-**不含**「完整 CI 全綠」「lock 已被稽核」「真機已驗收」。
+不是一致也不是失敗；**此節為 `4c7fb2a` 的時點取證**——當下 audit 只以
+`workflow_dispatch` 補跑、不在 PR checks 上，retarget 到 `main` 這個動作本身
+不觸發它。但之後任一 push 會對 open PR 觸發 `pull_request` 同步事件：head
+`06b293b` 實測產生 `pull_request` 的 CI `42235772260` 與 Dependency Audit
+`42235772438`，PR #18 `gh pr checks` 為 5 條全 pass（含 `pip-audit + SBOM`），
+故「audit 不掛 checks」不是永久結論。pip-audit 掃 Py3.12 的「已安裝環境」
+而非 `requirements-ci.lock` 檔。結案範圍僅「lock 真的被 CI 消費、兩 job 驗綠、
+CVE／SBOM 閘門通過」，**不含**「lock 已被稽核」「真機已驗收」；
+逐次 commit 的最新 checks 一律以 PR #18 為準，本表不追蹤。
 
 ## 三份 lockfile 的定位與不合併理由（2026-11-06）
 
