@@ -20,7 +20,7 @@
 #        "C:\Program Files\Python39\python.exe" -m pip freeze | findstr /I "ruff mypy pytest"
 #
 # pytest（與 STATUS_SNAPSHOT 綠底實測一致）：
-pytest==8.4.2
+pytest==9.2.0
 
 # ruff / mypy：見上方 2026-11-05 開發機取證：
 ruff==0.15.21
