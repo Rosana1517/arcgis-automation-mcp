@@ -16,14 +16,16 @@
 | 原缺口 | 現況 | 證據／位置 |
 |---|---|---|
 | lockfile | ✅ 已補，**本機 Windows 產出**（非雲端跨平台解析） | `requirements.lock`（Py3.9，`excel`+`console`）、`arcmap_mcp_server/requirements.lock`（Py3.13，`mcp[cli]`+`openpyxl`） |
+| CI lockfile | ⚠️ **已產出、未接入** | `requirements-ci.lock`（Py3.9，`excel` + `requirements-dev.txt` pins，本機 Windows pip-compile）；CI 安裝指令尚未切換 |
 | SBOM | ✅ 已補 | `.github/workflows/dependency-audit.yml` 的 CycloneDX artifact |
 | CVE inventory | ✅ 已補 | 同 workflow 的 pip-audit **硬閘門**；2026-11-05 23:39 +0800 本機對 dev pins 實跑 `pip-audit -r requirements-dev.txt --ignore-vuln PYSEC-2026-1845` →「No known vulnerabilities found, 2 ignored」(exit 0) |
 | native-binary inventory | ✅ 已補 | 下節（MCP SDK transitive，59 檔） |
 
 ⚠️ **仍有未結案項**（2026-11-06 更新）：
 
-1. **lockfile 尚未接入 CI 安裝**：CI 仍用 `pip install -e ".[excel,mcp]"` +
-   `-r requirements-dev.txt`。另案產出 Py3.9 的 `requirements-ci.lock`，未接入前不改此判定。
+1. **lockfile 尚未接入 CI 安裝**：`requirements-ci.lock`（Py3.9）已於 2026-11-06
+   在本機 Windows 產出，但 CI 仍用 `pip install -e ".[excel,mcp]"` +
+   `-r requirements-dev.txt`；安裝指令未切換前不改此判定。
 2. **MCP SDK 本體 license 已結案（MIT）**，但下節 38 個 transitive wheel 的完整
    license review 仍待補。
 3. **pytest 8.4.2 的記名 CVE 豁免（`PYSEC-2026-1845`）在 Py3.9 下無法靠升級移除**：
@@ -31,6 +33,19 @@
 
 因此 `ADOPT/WRAP` 仍不可被視為 release-ready。對新通用能力，必須先完成
 SPEC §46 的十項評估。
+
+## CI lockfile 取證（2026-11-06）
+
+| R2 三件套 | 內容 |
+|---|---|
+| 取證時間 | `2026-11-06 20:15:57 +0800` |
+| 取證命令 | `"C:\Program Files\Python39\python.exe" -m piptools compile --extra=excel --output-file=requirements-ci.lock pyproject.toml requirements-dev.txt`；另以 `pip install --dry-run --no-deps -r requirements-ci.lock` 驗證 Py3.9 win_amd64 wheel 可解析 |
+| 原始輸出 | 產出 **26 個 pin**（含 `pytest==8.4.2`／`ruff==0.15.21`／`mypy==1.19.1`／`flask==3.1.3`／`psutil==7.2.2`／`openpyxl==3.1.5`；**不含 `mcp`**）；dry-run exit 0，`Would install MarkupSafe-3.0.4 … librt-0.16.0 …` |
+
+邊界：本檔**只含相依、不含專案本體**，CI 若改用仍須另外 `pip install -e .`；
+transitive pin 取自產生當下的 PyPI 解析，可能與開發機已裝版本不同（例：`librt`
+解析為 0.16.0、開發機為 0.13.0，兩者都滿足 mypy 的 `>=0.6.2`）。**CI 安裝指令
+尚未切換，不得據此宣稱 lockfile 已接入 CI。**
 
 ## MCP SDK license 取證（2026-11-06）
 
