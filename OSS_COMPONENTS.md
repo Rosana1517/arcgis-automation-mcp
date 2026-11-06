@@ -4,9 +4,10 @@
 |---|---|---|---|---|---|---|---|---|
 | Python | CPython | 3.9.6（本輪） | PSF | REFERENCE | 主程序 | Python DLL | Windows portable 相容性待 package audit | 維持支援版本矩陣 |
 | pytest | PyPI | 8.4.2（本輪） | MIT | ADOPT（dev） | 測試 | 無 | 不隨產品散佈 | 可替換測試 runner |
-| MCP SDK | PyPI `mcp[cli]` | `>=1.9.4,<2`；精確 pin 見 `arcmap_mcp_server/requirements.lock` | 待確認 | WRAP | MCP server | **已盤點：59 個 native 檔／5 個 wheel**（見下節） | license review 待補；SBOM／CVE 已由 `dependency-audit.yml` 覆蓋 | MCP adapter interface |
+| MCP SDK | PyPI `mcp[cli]` | `>=1.9.4,<2`；精確 pin `1.30.0` 見 `arcmap_mcp_server/requirements.lock` | **MIT（已實證，見下節取證）** | WRAP | MCP server | **已盤點：59 個 native 檔／5 個 wheel**（見下節） | SDK 本體 license 已結案；38 個 transitive wheel 的完整 license review 仍待補；SBOM／CVE 已由 `dependency-audit.yml` 覆蓋 | MCP adapter interface |
 | openpyxl | PyPI | `>=3.1,<4`（未精確 pin） | MIT | WRAP | 主程序/MCP | 無 | XLSX 處理用途；需固定版本 | table import adapter |
-| Flask | 既有 workflow server import | 未於 root manifest 宣告 | BSD-3-Clause（待 lockfile 核對） | UNKNOWN | 開發 workflow API | 無 | 宣告與版本/授權待補 | HTTP workflow adapter |
+| Flask | 根目錄 `workflow_server.py`／`workflow_server_run_api.py` import | `pyproject.toml` 的 `dev` extra 已宣告；精確 pin `3.1.3`（`requirements-dev.txt`） | BSD-3-Clause（待 lockfile 核對） | UNKNOWN | 開發 workflow API | 無 | 宣告已補；授權仍待核對 | HTTP workflow adapter |
+| psutil | 根目錄 `reset_gp_engine.py` import | `pyproject.toml` 的 `dev` extra 已宣告；精確 pin `7.2.2`（`requirements-dev.txt`） | 待核對 | UNKNOWN（dev／維運） | GP 引擎重置工具 | 無 | 宣告已補；授權仍待核對 | process 管理 adapter |
 | GDAL / PROJ / GEOS / GeoPandas / Shapely | 未採用 | — | — | DEFER | 不得注入 ArcMap/Pro worker | 高 DLL collision 風險 | 尚未完成 OSS-first 評估 | 若採用，獨立 process + project interface |
 | MapLibre GL JS | 尚未採用 | — | BSD-3-Clause（候選，待核對） | DEFER | 未來 map renderer | WebView/renderer dependencies | 需完成 offline/Windows/redistribution POC | Map Visualization Adapter |
 
@@ -19,10 +20,29 @@
 | CVE inventory | ✅ 已補 | 同 workflow 的 pip-audit **硬閘門**；2026-11-05 23:39 +0800 本機對 dev pins 實跑 `pip-audit -r requirements-dev.txt --ignore-vuln PYSEC-2026-1845` →「No known vulnerabilities found, 2 ignored」(exit 0) |
 | native-binary inventory | ✅ 已補 | 下節（MCP SDK transitive，59 檔） |
 
-⚠️ **仍有未結案項**：lockfile 尚未接入 CI 安裝（CI 仍用
-`pip install -e ".[excel,mcp]"` + `-r requirements-dev.txt`）；MCP SDK 的 license 欄位仍為
-「待確認」。因此 `ADOPT/WRAP` 仍不可被視為 release-ready。對新通用能力，必須先完成
+⚠️ **仍有未結案項**（2026-11-06 更新）：
+
+1. **lockfile 尚未接入 CI 安裝**：CI 仍用 `pip install -e ".[excel,mcp]"` +
+   `-r requirements-dev.txt`。另案產出 Py3.9 的 `requirements-ci.lock`，未接入前不改此判定。
+2. **MCP SDK 本體 license 已結案（MIT）**，但下節 38 個 transitive wheel 的完整
+   license review 仍待補。
+3. **pytest 8.4.2 的記名 CVE 豁免（`PYSEC-2026-1845`）在 Py3.9 下無法靠升級移除**：
+   fix 9.0.3 與所有 9.x 都要求 Py≥3.10，須待 M3 升 Python 基準後再處理。
+
+因此 `ADOPT/WRAP` 仍不可被視為 release-ready。對新通用能力，必須先完成
 SPEC §46 的十項評估。
+
+## MCP SDK license 取證（2026-11-06）
+
+| R2 三件套 | 內容 |
+|---|---|
+| 取證時間 | `2026-11-06 20:09:08 +0800`（2026-11-05 另由 wheel METADATA 與 PyPI JSON 交叉確認） |
+| 取證命令 | `grep -E "^(Name\|Version\|License\|Classifier: License)" .venv-mcp/Lib/site-packages/mcp-1.30.0.dist-info/METADATA` |
+| 原始輸出 | `Name: mcp`／`Version: 1.30.0`／`License: MIT`／`License-File: LICENSE`／`Classifier: License :: OSI Approved :: MIT License` |
+
+結論：**MCP SDK 1.30.0 本體為 MIT**（三處一致：本機 `.venv-mcp` dist-info、
+下載的 wheel METADATA、PyPI JSON）。此結論**只覆蓋 SDK 本體**；下節 38 個
+transitive wheel 的授權仍需逐一 review，不得據此擴大宣判。
 
 ## Native binary inventory — MCP SDK transitive（2026-11-05 實測）
 

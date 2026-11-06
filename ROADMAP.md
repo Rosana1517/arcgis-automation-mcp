@@ -59,11 +59,15 @@
 | 項目 | 狀態 | 下一步 |
 |---|---|---|
 | CI（安全電池上雲） | ✅ `.github/workflows/ci.yml`（Windows/Py3.9）；ruff/mypy/pytest **全阻擋**（經 PR #1 CI run 取證綠後，由呼叫 `scripts/precommit_gate.py` 單一 gate 擔綱） | — |
-| CVE inventory | ✅ `dependency-audit.yml` 的 pip-audit **已轉硬閘門**（2026-11-05）：任何未記名 CVE 即擋。flask 已升 3.1.3（PYSEC-2026-2151 的 fix）並移除該豁免；僅餘 pytest 8.4.2 記名豁免（fix 9.0.3） | pytest 升到 9.0.3 後移除最後一條 ignore |
+| CVE inventory | ✅ `dependency-audit.yml` 的 pip-audit **已轉硬閘門**（2026-11-05）：任何未記名 CVE 即擋。flask 已升 3.1.3（PYSEC-2026-2151 的 fix）並移除該豁免；僅餘 pytest 8.4.2 記名豁免（fix 9.0.3） | ⚠️ **Py3.9 版本天花板**：fix 9.0.3 與所有 pytest 9.x 都要求 Py≥3.10，基準環境裝不了，豁免無法靠升級移除；須待 M3 升 Python 基準後再處理（另案以 dependabot ignore 阻擋重開） |
 | SBOM | ✅ 本輪新增（CycloneDX artifact） | 納入交付物清單，供客戶稽核引用 |
-| 相依更新 | ✅ 本輪新增 `.github/dependabot.yml` | 更新 PR 須過 CI 才合併 |
-| lockfile / 精確 pin | ✅ `requirements-dev.txt` 已對齊開發機綠底實測；`requirements.lock`（Py3.9）與 `arcmap_mcp_server/requirements.lock`（Py3.13）由**本機 Windows** 以 pip-compile 產出（2026-11-05） | 評估讓 CI 改用 lockfile 安裝（目前 CI 仍用 `pip install -e` + `-r requirements-dev.txt`） |
-| native-binary inventory | ✅ 2026-11-05 實測：MCP SDK transitive 38 個 wheel／59 個 native 檔，集中於 5 個 wheel，完整清單見 `OSS_COMPONENTS.md` | 補 MCP SDK license review；EXE 打包 `--add-data` 白名單持續把關 |
+| 相依更新 | ✅ 本輪新增 `.github/dependabot.yml` | 更新 PR 須過 CI 才合併；Py3.9 基準下 mypy ≥1.20／pytest ≥9 不相容，另案以 dependabot ignore 擋大版本升級 |
+| lockfile / 精確 pin | ✅ `requirements-dev.txt` 已對齊開發機綠底實測；`requirements.lock`（Py3.9）與 `arcmap_mcp_server/requirements.lock`（Py3.13）由**本機 Windows** 以 pip-compile 產出（2026-11-05） | 另案產出 Py3.9 的 `requirements-ci.lock`；**尚未接入 CI 安裝**，接入前不改判定（目前 CI 仍用 `pip install -e` + `-r requirements-dev.txt`） |
+| native-binary inventory | ✅ 2026-11-05 實測：MCP SDK transitive 38 個 wheel／59 個 native 檔，集中於 5 個 wheel，完整清單見 `OSS_COMPONENTS.md` | MCP SDK 本體 MIT 已實證（見 `OSS_COMPONENTS.md` 取證段）；補 38 個 transitive wheel 的 license review；EXE 打包 `--add-data` 白名單持續把關 |
+
+> 2026-11-06：`flask`／`psutil` 已補進 `pyproject.toml` 的 `dev` extra（精確 pin 仍在
+> `requirements-dev.txt`）。`tests/test_optional_extras.py` 只掃三個產品根目錄，
+> 根目錄腳本是其盲區；補全掃描範圍屬另案，不在此宣告為已覆蓋。
 
 ### M3 — v2：放棄 ArcMap，改走 ArcGIS Pro / Python 3（最大結構性風險）
 

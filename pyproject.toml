@@ -12,7 +12,11 @@ dependencies = []
 excel = ["openpyxl"]      # .xlsx 匯出：屬性表、XY 表（adapters/、xy_table_prep）
 mcp = ["mcp"]             # arcmap_mcp_server 的 stdio MCP server（fastmcp）
 console = ["pywebview"]   # 原生控制台視窗（run_console_gui.py；缺了會降級開瀏覽器）
-dev = ["pytest", "ruff", "mypy"]
+dev = ["pytest", "ruff", "mypy", "flask", "psutil"]
+# flask / psutil 由根目錄腳本匯入（workflow_server.py、
+# workflow_server_run_api.py、reset_gp_engine.py）；精確 pin 在 requirements-dev.txt。
+# 注意 tests/test_optional_extras.py 只掃 src/、arcmap_mcp_server/、gui-redesign/，
+# 根目錄是該測試的盲區，補全掃描範圍屬另案。
 
 [tool.pytest.ini_options]
 # arcmap_mcp_server 是巢狀套件（自己有 pyproject.toml），但它的測試一定要跟著
