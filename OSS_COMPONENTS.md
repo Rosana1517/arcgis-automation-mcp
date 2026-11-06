@@ -16,16 +16,18 @@
 | 原缺口 | 現況 | 證據／位置 |
 |---|---|---|
 | lockfile | ✅ 已補，**本機 Windows 產出**（非雲端跨平台解析） | `requirements.lock`（Py3.9，`excel`+`console`）、`arcmap_mcp_server/requirements.lock`（Py3.13，`mcp[cli]`+`openpyxl`） |
-| CI lockfile | ⚠️ **已產出、未接入** | `requirements-ci.lock`（Py3.9，`excel` + `requirements-dev.txt` pins，本機 Windows pip-compile）；CI 安裝指令尚未切換 |
+| CI lockfile | ⚠️ **已接入 ci.yml、待當期 CI run 取證** | `requirements-ci.lock`（Py3.9，`excel` + `requirements-dev.txt` pins，本機 Windows pip-compile）；2026-11-06 `ci.yml` 的 lint-fast／safe-battery 已改為 `-r requirements-ci.lock`，safe-battery 另 `pip install -e . --no-deps` |
 | SBOM | ✅ 已補 | `.github/workflows/dependency-audit.yml` 的 CycloneDX artifact |
 | CVE inventory | ✅ 已補 | 同 workflow 的 pip-audit **硬閘門**；2026-11-05 23:39 +0800 本機對 dev pins 實跑 `pip-audit -r requirements-dev.txt --ignore-vuln PYSEC-2026-1845` →「No known vulnerabilities found, 2 ignored」(exit 0) |
 | native-binary inventory | ✅ 已補 | 下節（MCP SDK transitive，59 檔） |
 
 ⚠️ **仍有未結案項**（2026-11-06 更新）：
 
-1. **lockfile 尚未接入 CI 安裝**：`requirements-ci.lock`（Py3.9）已於 2026-11-06
-   在本機 Windows 產出，但 CI 仍用 `pip install -e ".[excel,mcp]"` +
-   `-r requirements-dev.txt`；安裝指令未切換前不改此判定。
+1. **lockfile 已接入 CI 安裝，但尚未取證**：2026-11-06 `ci.yml` 兩個 job 已改為
+   `pip install -r requirements-ci.lock`（safe-battery 另 `pip install -e . --no-deps`）。
+   `dependency-audit.yml` **刻意不跟著改**：它在 Py3.12 裝 `.[excel,mcp]` 才能把
+   mcp 這條相依納進 CVE／SBOM；換成 ci lock（不含 mcp）會掉這條覆蓋。
+   當期 CI run 與 `verify_status.py` 的 R2 三件套補齊前，不改此判定、不標 ✅（R8）。
 2. **MCP SDK 本體 license 已結案（MIT）**，但下節 38 個 transitive wheel 的完整
    license review 仍待補。
 3. **pytest 8.4.2 的記名 CVE 豁免（`PYSEC-2026-1845`）在 Py3.9 下無法靠升級移除**：
@@ -44,8 +46,9 @@ SPEC §46 的十項評估。
 
 邊界：本檔**只含相依、不含專案本體**，CI 若改用仍須另外 `pip install -e .`；
 transitive pin 取自產生當下的 PyPI 解析，可能與開發機已裝版本不同（例：`librt`
-解析為 0.16.0、開發機為 0.13.0，兩者都滿足 mypy 的 `>=0.6.2`）。**CI 安裝指令
-尚未切換，不得據此宣稱 lockfile 已接入 CI。**
+解析為 0.16.0、開發機為 0.13.0，兩者都滿足 mypy 的 `>=0.6.2`）。2026-11-06
+`ci.yml` 安裝指令已切換並補上 `pip install -e . --no-deps`，但**切換本身不等於
+CI run 已驗綠**；此節取證只證明 lock 可產出與可解析，證明不了 CI 安裝成功。
 
 ## MCP SDK license 取證（2026-11-06）
 
