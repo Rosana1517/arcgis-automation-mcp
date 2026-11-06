@@ -6,29 +6,42 @@
 # src/tests 報 1367 項，而開發機 gate 是綠的）。pin 住才能讓 CI 反映的是你們的
 # 閘門、而不是工具版本。
 #
-# 取證（R2）：下列版本已由 PR #1 首次 CI run 於 Windows/Py3.9 實證為綠——
-#   ruff「All checks passed!」、mypy「Success: no issues found in 92 source files」
-#   （run 41754472950，2026-11-04）。因此本輪起 CI 的 ruff / mypy 由 advisory
-#   轉為阻擋式（見 .github/workflows/ci.yml）。
+# 取證（R2）：2026-11-05 23:38:50 +0800，開發機 Windows / Python 3.9.6 綠底實跑
+#   （本分支提交前複驗；同日 23:13:51 曾得同一結果）
+#   PYTHONIOENCODING=utf-8 "C:\Program Files\Python39\python.exe" scripts\precommit_gate.py
+#   → ruff「All checks passed!」／mypy「Success: no issues found in 91 source files」
+#   → pytest「1559 passed, 4 skipped, 9 deselected in 81.98s」／ALL GREEN（exit 0）
+#   下列版本取自同一綠底環境的 `pip freeze`，與取證時的實際工具版本一致。
+#
+# 歷史：ruff 0.11.2 / mypy 1.13.0 曾由 PR #1 首次 CI run（run 41754472950,
+# 2026-11-04）於 Windows/Py3.9 實證為綠；本輪為對齊開發機而更新。CI 的
+# ruff / mypy 仍為阻擋式，須由本 PR 的 CI run 重新取證，不得逕行宣稱綠。
 # 若日後開發機要改用不同版本，請以開發機綠底環境的 pip freeze 覆蓋後再 commit：
 #        "C:\Program Files\Python39\python.exe" -m pip freeze | findstr /I "ruff mypy pytest"
 #
-# pytest 版本取自 STATUS_SNAPSHOT 的綠底實測（1639 passed @ 8.x）：
+# pytest（與 STATUS_SNAPSHOT 綠底實測一致）：
 pytest==8.4.2
 
-# ruff / mypy：CI 取證為綠（見上方取證說明）：
-ruff==0.11.2
-mypy==1.13.0
+# ruff / mypy：見上方 2026-11-05 開發機取證：
+ruff==0.15.21
+mypy==1.19.1
 
 # psutil：被 arcmap_mcp_server/server.py 匯入，但未在任何 pyproject 宣告。
 # 收集安全電池需要它；此處先釘住，產品 packaging 的宣告缺口另案處理。
-psutil==5.9.8
+psutil==7.2.2
 
 # flask：被 workflow_server.py 匯入（開發 workflow API），安全電池會收集
 # tests/test_workflow_*.py（import workflow_server → import flask）。未在任何
 # pyproject 宣告（OSS_COMPONENTS.md 已記 Flask「未於 root manifest 宣告」）。
-# 此處先釘住以利 CI 收集；正式宣告進 pyproject 屬另案（M2 治理軌道）。
-flask==3.0.3
+# 3.1.3 同時是 PYSEC-2026-2151 的 fix 版本，故 dependency-audit.yml 已移除
+# 該記名豁免；正式宣告進 pyproject 屬另案（M2 治理軌道）。
+# 移除豁免的本機取證（R2）：2026-11-05 23:39:01 +0800
+#   python -m pip_audit --progress-spinner off --desc on -r requirements-dev.txt \
+#       --ignore-vuln PYSEC-2026-1845
+#   →「No known vulnerabilities found, 2 ignored」（exit 0）
+#   ⚠ 本稽核只掃本檔 pins；CI 另在 Py3.12 掃「已安裝環境」（含 mcp extra），
+#     兩者覆蓋面不同，最終以本 PR 的 CI run 為準，不得據此宣稱 CI 已綠。
+flask==3.1.3
 
 # 備註：mcp[cli] 需要 Python>=3.10，無法裝在基準環境 Py3.9，故不列入。
 # arcmap_mcp_server 的 mcp import 以 try/except 守衛、測試另注入假 mcp，
