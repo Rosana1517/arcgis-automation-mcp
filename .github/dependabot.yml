@@ -19,6 +19,18 @@ updates:
       prefix: "deps"
     labels:
       - dependencies
+    # Py3.9 基準（pyproject 的 requires-python >=3.9）：mypy >=1.20 與 pytest >=9
+    # 都要求 Py>=3.10，Dependabot 不懂 requires_python，每週會把這類裝不了的
+    # 大版本 PR 重開（#7 mypy 2.4.1／#9 pytest 9.2.0 曾於 2026-11-04 關閉）。
+    # 一條通用規則擋掉根 pip 區塊所有 semver-major 更新，讓 CI 不必反覆取證。
+    # ⚠️ ruff 0.17.3 屬 0.x 升級，本規則未必攔得住；其 1338 項 lint 錯誤須先做
+    # target-version / per-file-ignores 治理，屬另案。
+    # ⚠️ 升 Python 基準（M3）後必須回來解除，否則合理的大版本升級也會被擋；
+    # 已開的 PR 不會因本規則自動關閉，仍須人工處理。
+    # 只作用於根 pip：/arcmap_mcp_server（Py3.13）與 github-actions 不受影響。
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: pip
     directory: "/arcmap_mcp_server"
