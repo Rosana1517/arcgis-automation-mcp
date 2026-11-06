@@ -23,7 +23,7 @@
 pytest==8.4.2
 
 # ruff / mypy：見上方 2026-11-05 開發機取證：
-ruff==0.15.21
+ruff==0.17.3
 mypy==1.19.1
 
 # psutil：被 arcmap_mcp_server/server.py 匯入，但未在任何 pyproject 宣告。
