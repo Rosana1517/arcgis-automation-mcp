@@ -66,8 +66,10 @@
 | native-binary inventory | ✅ 2026-11-05 實測：MCP SDK transitive 38 個 wheel／59 個 native 檔，集中於 5 個 wheel，完整清單見 `OSS_COMPONENTS.md` | MCP SDK 本體 MIT 已實證（見 `OSS_COMPONENTS.md` 取證段）；補 38 個 transitive wheel 的 license review；EXE 打包 `--add-data` 白名單持續把關 |
 
 > 2026-11-06：`flask`／`psutil` 已補進 `pyproject.toml` 的 `dev` extra（精確 pin 仍在
-> `requirements-dev.txt`）。`tests/test_optional_extras.py` 只掃三個產品根目錄，
-> 根目錄腳本是其盲區；補全掃描範圍屬另案，不在此宣告為已覆蓋。
+> `requirements-dev.txt`）。`tests/test_optional_extras.py` 原本只掃三個產品根目錄，
+> 根目錄腳本是其盲區；本輪已把根目錄單層 `*.py` 納入掃描，並加一條「護欄自身」
+> 測試釘死 `flask`／`psutil` 的 import 必須被看見（紅、綠兩向皆經負向驗證）。
+> 盲區結案；但這只保證「宣告有沒有寫」，不代表根目錄腳本已在 CI 被執行或驗證過。
 
 ### M3 — v2：放棄 ArcMap，改走 ArcGIS Pro / Python 3（最大結構性風險）
 

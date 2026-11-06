@@ -25,6 +25,12 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 PRODUCT_ROOTS = (REPO / "src", REPO / "arcmap_mcp_server", REPO / "gui-redesign")
 
+# 根目錄單層 .py 同樣是交付／維運腳本（workflow_server.py、reset_gp_engine.py …），
+# 卻曾經完全不在掃描範圍內：2026-11-06 前 `flask`／`psutil` 已 import 卻未宣告，
+# 測試還是全綠，就是這個盲區造成的。刻意用 glob("*.py") 而非 rglob("*.py")：
+# tests/、.tmp/、.venv*/、dist/ 裡的開發期 import 不該被算成產品依賴。
+ROOT_SCRIPTS = tuple(sorted(REPO.glob("*.py")))
+
 # 引擎安裝提供、不經 pip 的模組。裝進 site-packages 會蓋掉引擎自己的版本。
 # `qgis`（PyQGIS）與 `arcpy` 同類：它只存在於 QGIS 自帶的 Python 環境，
 # PyPI 上的 `qgis` 不是 PyQGIS，寫成依賴反而會蓋掉正確版本——所以它既不該
@@ -83,8 +89,8 @@ def _declared() -> dict[str, str]:
 
 # ── 產品碼的 import 掃描 ───────────────────────────────────────────────
 def _product_sources() -> list[Path]:
-    """產品碼 .py；跳過測試目錄（測試會 import pytest 等 dev 套件）。"""
-    sources: list[Path] = []
+    """產品碼 .py；根目錄只取單層，三個產品根目錄遞迴但跳過 tests/。"""
+    sources: list[Path] = list(ROOT_SCRIPTS)
     for root in PRODUCT_ROOTS:
         for path in root.rglob("*.py"):
             if "__pycache__" in path.parts or "tests" in path.parts:
@@ -118,6 +124,9 @@ def _stdlib_names() -> set[str]:
 
 def _first_party_names() -> set[str]:
     names = {root.name for root in PRODUCT_ROOTS}
+    # 根目錄腳本彼此互相 import（real_flow_cli → real_flow_core 等），
+    # 不登記會被誤判成「未宣告的第三方套件」。
+    names.update(path.stem for path in ROOT_SCRIPTS)
     for root in PRODUCT_ROOTS:
         for path in root.rglob("*.py"):
             if "__pycache__" in path.parts:
@@ -150,6 +159,20 @@ def test_every_third_party_import_is_declared():
         "以下第三方 import 沒有在 pyproject.toml 宣告（新增功能時要補 extra）：\n"
         + "\n".join("%s ← %s" % (name, ", ".join(paths[:3]))
                     for name, paths in sorted(undeclared.items())))
+
+
+def test_root_scripts_are_inside_the_import_scan():
+    """護欄自身：根目錄腳本必須真的被掃，已知的根目錄 import 要被看見。
+
+    少了這條，把 ROOT_SCRIPTS 拿掉會讓整組測試「掃不到 → 恆綠」，
+    正是 FINDING-001 盲區當初長期沒被發現的原因。
+    """
+    sources = {path.name for path in _product_sources()}
+    assert {"workflow_server.py", "workflow_server_run_api.py",
+            "reset_gp_engine.py"} <= sources, "根目錄腳本不在掃描範圍內"
+    seen = _third_party_imports()
+    assert {"flask", "psutil"} <= set(seen), (
+        "根目錄的 flask/psutil import 沒被抓到，掃描已失效：%r" % (sorted(seen),))
 
 
 def test_optional_packages_are_not_core_dependencies():
