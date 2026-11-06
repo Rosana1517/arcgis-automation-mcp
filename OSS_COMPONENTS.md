@@ -50,6 +50,45 @@ transitive pin 取自產生當下的 PyPI 解析，可能與開發機已裝版�
 `ci.yml` 安裝指令已切換並補上 `pip install -e . --no-deps`，但**切換本身不等於
 CI run 已驗綠**；此節取證只證明 lock 可產出與可解析，證明不了 CI 安裝成功。
 
+## 三份 lockfile 的定位與不合併理由（2026-11-06）
+
+| 檔案 | 誰在用 | Python 基準 | 產出指令 | pin 數 |
+|---|---|---|---|---|
+| `requirements-ci.lock` | `ci.yml` 的 lint-fast + safe-battery（**唯一被安裝流程消費**） | 3.9 / Windows 解析；CI 跑 3.9 與 3.12 | `pip-compile --extra=excel --output-file=requirements-ci.lock pyproject.toml requirements-dev.txt` | 26 |
+| `requirements.lock` | 無安裝流程；runtime（excel + console）稽核快照 | 3.9 / Windows | `pip-compile --extra=console --extra=excel --output-file=requirements.lock pyproject.toml` | 10 |
+| `arcmap_mcp_server/requirements.lock` | 無安裝流程；MCP server 稽核快照 | 3.13 / Windows | `pip-compile --output-file=arcmap_mcp_server/requirements.lock arcmap_mcp_server/pyproject.toml` | 38 |
+
+**1A 之後能否只留一份？結論：不能，維持三份。** 機械盤點（非目測）的 R2 三件套：
+
+- 取證時間：`2026-11-06 21:34:07 +0800`
+- 取證命令：對兩份 Py3.9 lock 各跑
+  `grep -E '^[A-Za-z0-9_.-]+==' <lock> | cut -d= -f1 | tr 'A-Z' 'a-z' | sort`，
+  再以 `comm -23` / `comm -13` / `comm -12` / `wc -l` 比較套件集合。
+- 原始輸出：ci 特有 **23**（`blinker,click,colorama,exceptiongroup,flask,importlib-metadata,iniconfig,itsdangerous,jinja2,librt,markupsafe,mypy,mypy-extensions,packaging,pathspec,pluggy,psutil,pygments,pytest,ruff,tomli,werkzeug,zipp`）；runtime 特有 **7**（`bottle,cffi,clr-loader,proxy-tools,pycparser,pythonnet,pywebview`）；共有 **3**（`et-xmlfile,openpyxl,typing-extensions`）；`26 /tmp/ci_pkgs.txt`、`10 /tmp/runtime_pkgs.txt`、`36 total`。加註後重算 pin 數 `26 / 10 / 38`，兩份 Py3.9 lock 的 `pip install --dry-run --no-deps -r` 皆 exit 0。
+
+兩者差異**不只是 `--extra=excel`**：ci lock 多了 `requirements-dev.txt` 這個輸入
+（23 個 dev 工具與 transitive），卻少了 `--extra=console`（7 個原生視窗相依）。
+強行合成一份只有兩種做法，都有代價：①砍掉 `console` → 交付環境的
+`pywebview`／`pythonnet` pin 消失；②把 `console` + `dev` 塞進同一份 → CI 得在
+Py3.9 裝原生視窗相依，而 `dependency-audit.yml` 在 Py3.12 還要另外裝 mcp，
+等於又回到兩份真相。Py3.13 那份基準不同，更不可能合併。故維持三份，改用檔頭
+「誰在用／Python 幾版／由哪條 pip-compile 指令產出」消除命名誤導。
+
+**1A 的「lock 是否含 `.[excel]` 全部 transitive」查核**（R2 三件套）：
+
+- 取證時間：`2026-11-06 21:36:27 +0800`
+- 取證命令：讀 `openpyxl-3.1.5` wheel 的 METADATA `Requires-Dist`，再對照
+  `requirements-ci.lock` 與 `pyproject.toml` 的 `excel = ["openpyxl"]`。
+- 原始輸出：`Name: openpyxl`／`Version: 3.1.5`／`Requires-Dist: et-xmlfile`；
+  lock 內 `et-xmlfile==2.0.0`（第 27 行）、`openpyxl==3.1.5`（第 52 行）。
+  → `.[excel]` 的唯一 transitive 已在 lock 內，覆蓋完整。
+
+⚠️ **殘留漂移風險（另案，未結案）**：CI 的版本真相已移到
+`requirements-ci.lock`，但 `requirements-dev.txt` 仍被 `dependency-audit.yml`
+直接安裝、且是產出 ci lock 的輸入；改 pin 時必須同步兩處。
+`dependency-audit.yml` 的 `paths` 未含 lock 檔，pip-audit 掃的是「已安裝環境」
+而非 lock 本身，**audit 綠燈不等於 lock 已被稽核**。
+
 ## MCP SDK license 取證（2026-11-06）
 
 | R2 三件套 | 內容 |
