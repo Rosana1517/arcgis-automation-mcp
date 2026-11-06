@@ -27,7 +27,10 @@
    `pip install -r requirements-ci.lock`（safe-battery 另 `pip install -e . --no-deps`）。
    `dependency-audit.yml` **刻意不跟著改**：它在 Py3.12 裝 `.[excel,mcp]` 才能把
    mcp 這條相依納進 CVE／SBOM；換成 ci lock（不含 mcp）會掉這條覆蓋。
-   當期 CI run 與 `verify_status.py` 的 R2 三件套補齊前，不改此判定、不標 ✅（R8）。
+   `verify_status.py` 的 R2 三件套已補（見 ROADMAP「lockfile 接入 CI 的取證」：
+   2026-11-06 21:38:27，0 failed／1560 passed／4 skipped／9 deselected，
+   `test_optional_extras.py` 9 passed）；**當期 CI run 仍未取證**，故該 ✅ 只覆蓋
+   本機，不得據此宣稱 CI 全綠（R8）。
 2. **MCP SDK 本體 license 已結案（MIT）**，但下節 38 個 transitive wheel 的完整
    license review 仍待補。
 3. **pytest 8.4.2 的記名 CVE 豁免（`PYSEC-2026-1845`）在 Py3.9 下無法靠升級移除**：

@@ -62,7 +62,7 @@
 | CVE inventory | ✅ `dependency-audit.yml` 的 pip-audit **已轉硬閘門**（2026-11-05）：任何未記名 CVE 即擋。flask 已升 3.1.3（PYSEC-2026-2151 的 fix）並移除該豁免；僅餘 pytest 8.4.2 記名豁免（fix 9.0.3） | ⚠️ **Py3.9 版本天花板**：fix 9.0.3 與所有 pytest 9.x 都要求 Py≥3.10，基準環境裝不了，豁免無法靠升級移除；須待 M3 升 Python 基準後再處理（另案以 dependabot ignore 阻擋重開） |
 | SBOM | ✅ 本輪新增（CycloneDX artifact） | 納入交付物清單，供客戶稽核引用 |
 | 相依更新 | ✅ 本輪新增 `.github/dependabot.yml` | 更新 PR 須過 CI 才合併；Py3.9 基準下 mypy ≥1.20／pytest ≥9 不相容，另案以 dependabot ignore 擋大版本升級 |
-| lockfile / 精確 pin | ⚠️ **已切換、待取證**：`requirements-dev.txt` 已對齊開發機綠底實測；`requirements.lock`（Py3.9）與 `arcmap_mcp_server/requirements.lock`（Py3.13）由**本機 Windows** 以 pip-compile 產出（2026-11-05）；`requirements-ci.lock`（Py3.9，`excel` + dev pins）亦已產出；2026-11-06 `ci.yml` 兩個 job 安裝已改為 `-r requirements-ci.lock` | **此列刻意不標 ✅（R8）**：`verify_status.py` 快照與當期 CI run 的 R2 三件套尚未產出，補齊後才升為 ✅。另案：`dependency-audit.yml` 的 paths 未含 lock 檔，且 pip-audit 掃的是「已安裝環境」而非 lock 本身，勿把 audit 綠燈當成 lock 已被稽核 |
+| lockfile / 精確 pin | ✅ **已接入 CI 安裝（本機取證，見下節 R2 三件套）**：`requirements-dev.txt` 已對齊開發機綠底實測；`requirements.lock`（Py3.9）與 `arcmap_mcp_server/requirements.lock`（Py3.13）由**本機 Windows** 以 pip-compile 產出（2026-11-05）；`requirements-ci.lock`（Py3.9，`excel` + dev pins）亦已產出；2026-11-06 `ci.yml` 兩個 job 安裝已改為 `-r requirements-ci.lock`，三份 lock 檔頭已標明誰在用／Python 基準／產出指令 | ⚠️ **當期 CI run 尚未取證**：此 ✅ 只覆蓋「lock 已產出＋安裝指令已切換＋本機安全電池 0 failed／9 deselected」；CI 是否真的裝得起、lint-fast（ubuntu/Py3.12）是否綠，另由 PR #18 checks 補證，未補前不得據此宣稱 CI 全綠。另案：`dependency-audit.yml` 的 paths 未含 lock 檔，pip-audit 掃「已安裝環境」而非 lock 本身 |
 | native-binary inventory | ✅ 2026-11-05 實測：MCP SDK transitive 38 個 wheel／59 個 native 檔，集中於 5 個 wheel，完整清單見 `OSS_COMPONENTS.md` | MCP SDK 本體 MIT 已實證（見 `OSS_COMPONENTS.md` 取證段）；補 38 個 transitive wheel 的 license review；EXE 打包 `--add-data` 白名單持續把關 |
 
 > 2026-11-06：`flask`／`psutil` 已補進 `pyproject.toml` 的 `dev` extra（精確 pin 仍在
@@ -70,6 +70,39 @@
 > 根目錄腳本是其盲區；本輪已把根目錄單層 `*.py` 納入掃描，並加一條「護欄自身」
 > 測試釘死 `flask`／`psutil` 的 import 必須被看見（紅、綠兩向皆經負向驗證）。
 > 盲區結案；但這只保證「宣告有沒有寫」，不代表根目錄腳本已在 CI 被執行或驗證過。
+
+### lockfile 接入 CI 的取證（2026-11-06，R2 三件套）
+
+本節對應上面 `lockfile / 精確 pin` 的 ✅。**缺下列任一件，該 ✅ 即無效（R8）**。
+
+- **取證時間**：`2026-11-06 21:38:27 +0800`（快照生成）／`21:39:59 +0800`（定向測試）；
+  另 `21:30:22` 跨平台 wheel 預檢、`21:34:07` 兩份 lock 集合比對、`21:36:27`
+  excel transitive 查核，取證已寫進 commits `26bea3e`／`5887eb5`。
+- **取證命令**：
+  - `PYTHONIOENCODING=utf-8 "C:\Program Files\Python39\python.exe" verify_status.py`
+  - `PYTHONIOENCODING=utf-8 "C:\Program Files\Python39\python.exe" -m pytest tests/test_optional_extras.py -q`
+  - 快照內部實跑：`C:\Program Files\Python39\python.exe -m pytest -m not realmachine and not gp and not dist_smoke -q -p no:cacheprovider`
+- **原始輸出**（逐字摘錄，完整快照見 `.tmp/status_snapshot_20261106_213951.md`）：
+  ```
+  **生成时间**：2026-11-06 21:38:27（GMT+8）
+    - **实际 deselected：9**（pytest 摘要行报的数字，不是本工具推算的）
+  - 全量（安全电池）：**0 failed / 1560 passed / 4 skipped / 9 deselected**
+    - 🟢 确定性失败：0（不含已知 flaky）
+  - 结果：**0 failed / 6 passed**        ← EXE 新鲜度护栏
+    - **GP 引擎**：`NOT_PROBED`
+  .........                                                                [100%]
+  9 passed in 2.69s                     ← tests/test_optional_extras.py
+  [written] .tmp\status_snapshot_20261106_213951.md
+  ```
+  快照 JSON 另驗：`exclusion_effective = True`、`deselected = 9`、
+  `deterministic_failures = []`、`failed_ids_parse_failed = False`、
+  `flaky_tokens = []`。
+- **邊界（R1/R7/R8）**：`deselected = 9 ≠ 0` 證明 marker 排除生效；
+  `tests/test_optional_extras.py` 9 項全綠。GP 引擎刻意 `NOT_PROBED`，**不得**
+  據此宣稱真機／ArcGIS 已驗收；EXE guard 6 passed 只代表 EXE 與源碼同步。
+  **本節不含當期 CI run 取證**：換成 lock 後 GitHub Actions 是否安裝成功、
+  `lint-fast`（ubuntu／Py3.12）是否綠，必須另由 PR #18 的 checks 產生；
+  `26bea3e` 的 wheel 預檢只證明套件可下載，不足以代替 CI run。
 
 ### M3 — v2：放棄 ArcMap，改走 ArcGIS Pro / Python 3（最大結構性風險）
 
