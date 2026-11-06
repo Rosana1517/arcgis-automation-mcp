@@ -16,21 +16,26 @@
 | 原缺口 | 現況 | 證據／位置 |
 |---|---|---|
 | lockfile | ✅ 已補，**本機 Windows 產出**（非雲端跨平台解析） | `requirements.lock`（Py3.9，`excel`+`console`）、`arcmap_mcp_server/requirements.lock`（Py3.13，`mcp[cli]`+`openpyxl`） |
-| CI lockfile | ⚠️ **已接入 ci.yml、待當期 CI run 取證** | `requirements-ci.lock`（Py3.9，`excel` + `requirements-dev.txt` pins，本機 Windows pip-compile）；2026-11-06 `ci.yml` 的 lint-fast／safe-battery 已改為 `-r requirements-ci.lock`，safe-battery 另 `pip install -e . --no-deps` |
+| CI lockfile | ✅ **已接入 ci.yml 並經當期 CI run 取證** | `requirements-ci.lock`（Py3.9，`excel` + `requirements-dev.txt` pins，本機 Windows pip-compile）；2026-11-06 `ci.yml` 的 lint-fast／safe-battery 已改為 `-r requirements-ci.lock`，safe-battery 另 `pip install -e . --no-deps`；CI run `42228098878`（headSha `4c7fb2a`）兩 job 全綠，log 逐字可證（見下節 R2 三件套） |
 | SBOM | ✅ 已補 | `.github/workflows/dependency-audit.yml` 的 CycloneDX artifact |
 | CVE inventory | ✅ 已補 | 同 workflow 的 pip-audit **硬閘門**；2026-11-05 23:39 +0800 本機對 dev pins 實跑 `pip-audit -r requirements-dev.txt --ignore-vuln PYSEC-2026-1845` →「No known vulnerabilities found, 2 ignored」(exit 0) |
 | native-binary inventory | ✅ 已補 | 下節（MCP SDK transitive，59 檔） |
 
 ⚠️ **仍有未結案項**（2026-11-06 更新）：
 
-1. **lockfile 已接入 CI 安裝，但尚未取證**：2026-11-06 `ci.yml` 兩個 job 已改為
-   `pip install -r requirements-ci.lock`（safe-battery 另 `pip install -e . --no-deps`）。
-   `dependency-audit.yml` **刻意不跟著改**：它在 Py3.12 裝 `.[excel,mcp]` 才能把
-   mcp 這條相依納進 CVE／SBOM；換成 ci lock（不含 mcp）會掉這條覆蓋。
-   `verify_status.py` 的 R2 三件套已補（見 ROADMAP「lockfile 接入 CI 的取證」：
-   2026-11-06 21:38:27，0 failed／1560 passed／4 skipped／9 deselected，
-   `test_optional_extras.py` 9 passed）；**當期 CI run 仍未取證**，故該 ✅ 只覆蓋
-   本機，不得據此宣稱 CI 全綠（R8）。
+1. **lockfile 已接入 CI 安裝並經當期 run 取證，但仍有殘留風險**：2026-11-06
+   `ci.yml` 兩個 job 已改為 `pip install -r requirements-ci.lock`（safe-battery 另
+   `pip install -e . --no-deps`）。`dependency-audit.yml` **刻意不跟著改**：它在
+   Py3.12 裝 `.[excel,mcp]` 才能把 mcp 這條相依納進 CVE／SBOM；換成 ci lock
+   （不含 mcp）會掉這條覆蓋。`verify_status.py` 的本機 R2 三件套見 ROADMAP
+   「lockfile 接入 CI 的取證」（2026-11-06 21:38:27，0 failed／1560 passed／
+   4 skipped／9 deselected，`test_optional_extras.py` 9 passed）；當期 CI run
+   `42228098878` 兩 job 全綠（1558 passed／6 skipped／9 deselected，平台多 skip
+   2、總數同 1564），audit `42228343676` 以 `workflow_dispatch` 在同 headSha
+   補跑成功。**仍不得據此宣稱完整 CI 全綠（R8）**：audit 不掛 PR checks，且
+   pip-audit 掃「已安裝環境」而非 lock 檔；`requirements-dev.txt` 仍被
+   `dependency-audit.yml` 直接安裝且是產出 ci lock 的輸入，兩處 pin 改版必須
+   同步，否則會漂移。
 2. **MCP SDK 本體 license 已結案（MIT）**，但下節 38 個 transitive wheel 的完整
    license review 仍待補。
 3. **pytest 8.4.2 的記名 CVE 豁免（`PYSEC-2026-1845`）在 Py3.9 下無法靠升級移除**：
@@ -51,7 +56,22 @@ SPEC §46 的十項評估。
 transitive pin 取自產生當下的 PyPI 解析，可能與開發機已裝版本不同（例：`librt`
 解析為 0.16.0、開發機為 0.13.0，兩者都滿足 mypy 的 `>=0.6.2`）。2026-11-06
 `ci.yml` 安裝指令已切換並補上 `pip install -e . --no-deps`，但**切換本身不等於
-CI run 已驗綠**；此節取證只證明 lock 可產出與可解析，證明不了 CI 安裝成功。
+CI run 已驗綠**；此節（20:15 取證）只證明 lock 可產出與可解析，CI 是否安裝成功
+另由下一節的當期 run 結案。
+
+## 當期 CI run 取證（2026-11-06 21:45–21:48 +0800，R2 三件套）
+
+| R2 三件套 | 內容 |
+|---|---|
+| 取證時間 | CI `42228098878`（`push`）21:45:39 → 21:48:38 +0800；Dependency Audit `42228343676`（`workflow_dispatch`）21:47:29 → 21:48:11 +0800；兩者 `headSha` 皆 `4c7fb2a2516197fa697750dc7396d2c9a394d3a9`（＝當時 HEAD＝遠端 head） |
+| 取證命令 | `gh run view 42228098878 --log`／`gh run view 42228343676 --log`／`gh run view <id> --json headSha,event,conclusion,jobs`／`gh pr view 18 --json baseRefName,mergeable,statusCheckRollup` |
+| 原始輸出 | 兩 job 皆 `python -m pip install -r requirements-ci.lock`（safe-battery 另 `pip install -e . --no-deps`）；`All checks passed!`／`Success: no issues found in 91 source files`／`1558 passed, 6 skipped, 9 deselected in 70.08s`／`== pre-commit gate: ALL GREEN ==`；audit `No known vulnerabilities found, 2 ignored`＋`Finished uploading artifact content to blob storage!`。逐字摘錄與 log 路徑見 `ROADMAP.md`「當期 CI run 的 R2 三件套」 |
+
+邊界（R1／R7）：CI 與本機 pytest 數字不同（CI 多 skip 2、總數同 1564），
+不是一致也不是失敗；audit 為 `workflow_dispatch` 手動補跑、**不在 PR checks 上**，
+retarget 到 `main` 不會自動觸發它；pip-audit 掃 Py3.12 的「已安裝環境」而非
+`requirements-ci.lock` 檔。故結案範圍僅「lock 真的被 CI 消費且兩 job 驗綠」，
+**不含**「完整 CI 全綠」「lock 已被稽核」「真機已驗收」。
 
 ## 三份 lockfile 的定位與不合併理由（2026-11-06）
 
