@@ -35,6 +35,7 @@
 | D-032 | 2026-10-16 | KF-032 修復（測試基礎設施）：arcpy.Describe 在同一 Py2 行程的第一次呼叫會回傳假的 `'File'` 描述（`spatialReference` 方法不存在）——五項驗收的 CRS 檢查對第一個目標恆 None。修法：inspect 先呼叫 `arcpy.Exists` 暖機再做 Describe（順手處理目標不存在）。產品碼不受影響（adapter 與舊棧腳本皆用 ListLayers 不用 Describe） | 使用者指示「繼續執行至任務完成，若非必要不要停下來」；這是 SPEC §5 S3 驗收最後一項 FAIL 的根因（`buffer crs=None prj=True`——.prj 存在卻報 None，五連 probe 實證首次 Describe 怪象）。若不解掉會把正確產物誤判為 CRS 缺失，違反「NOT_TESTED 永不當 PASS」的對稱精神（假 FAIL 同樣污染證據） | KF-032 → RESOLVED（真機：probe 五連實證 + 驗收 11/11）；此怪象已記入 `realmachine_verify.py` docstring 供後續腳本參考 | ACCEPTED（真機證據：`.tmp/probe_describe*.py` + `.tmp/s3_chain_run3.log`） |
 | D-033 | 2026-10-16 | KF-033 修復 + KF-016 真機收尾：Gate 第 10 項「cancel」的真機缺口以**誠實長時 GP** 關閉——10k 點 500m Buffer（相鄰 111m 間距的點產生重疊 union，probe 實測 boot 7.8s + GP 16s + T_total 23.8s，非 sleep 偽造）。過程中實證並修復一個真實產品缺陷（KF-033）：arcpy 的 Buffer_analysis 全程持 GIL，stdin watcher 雖在 GP 中途收到 CANCEL_REQUEST 卻排不到 GIL，旗標遲至 GP 返回後 ~5ms 才設上，而檢查點緊隨 GP 返回在微秒級執行——「GP 中途取消」恆降級成 succeeded 且 cancel_run 誤報 cancelled_cooperatively。兩條互補修復：(1) worker 兩個檢查點前加 `_await_cancel` 有界確認窗口（0.3s/10ms 輪詢，sleep 讓出 GIL 給 watcher），恢復 docstring 原設計「GP 返回後檢查點生效」；(2) `cancel_run` 合作分支以 `handle.finished_status` 辨別 FINISHED 的 payload.status——正常收尾（succeeded/failed）勝出競賽時回 already_finished 而非謊報。驗收腳本計時也隨之改寫：固定 10s 延遲落 GP 中段（早側餘量 2s/晚側 13s），事件斷言在 join 後以全新連線讀（執行期間不開第二個 store 連線，規避 WAL 讀寫衝突） | 使用者指示「繼續，直到項目完成，除非必要不停止」；本項是 KF-004 剩餘缺口 10/21/22 中**本機可測**的最後一項（21 需 Pro runtime、22 需其他平台）。KF-033 是取消階梯的真實正確性缺陷（不只是測試缺口），屬必須修而非記錄為取捨；修法自包含、單元可確定性模擬競賽（`test_cancel_race_kf033.py` 新檔 4 項，不靠睡眠）、真機可驗。第 10 項隨即從矩陣 STATIC_ITEMS（unit+integr）升級為 ACCEPTANCE 清單的 real_machine 條目（避免同一項雙重計入） | KF-033 → RESOLVED（單元 4 + 真機 4/4，`.tmp/kf016_cancel_run3.log`）；KF-016 → RESOLVED (unit + integration + real_machine)；Gate 第 10 項 cancel：unit+integr → **real_machine PASS**；全套 993 passed/3 skipped/0 failed；矩陣第四輪 run8 待確認 | ACCEPTED（真機證據：`realmachine_cancel_acceptance.py` 4/4 + `.tmp/probe_cancel_timing.py` 計時事實） |
 | D-034 | 2026-11-06 | M2 治理軌道收斂為**單一 PR**：`local/optional-extras-root-scan-20261106`（PR #18）是唯一來源，其 base 由 `local/requirements-ci-lock-20261106` 改指 `main`；#15／#16 **關閉但不合併**，並刪除兩條遠端＋本地分支；#17（dependabot Py3.9 ignore）維持獨立 PR。lock 命運選 **1A**：`ci.yml` 兩個 job 真的改吃 `requirements-ci.lock`（不採「稽核快照」降級）；ROADMAP 的 ✅ 只在補齊 R2 三件套後恢復，且明確限定「不含當期 CI run」 | 三條分支原為線性堆疊（#15→#16→#18），個別合併會重複套用同一批 commit；堆疊的 base≠main 也讓 `dependency-audit.yml`（`pull_request.branches:[main]`）完全沒跑過 pip-audit／SBOM。`requirements-ci.lock` 名為 ci 卻無任何流程消費，與 ROADMAP 的 ✅ 矛盾，故選 1A 而非純文件降級 | commits `26bea3e`（ci.yml 切換）／`5887eb5`（三份 lock 檔頭與不合併評估）／`2cc0d68`（verify_status R2 取證）／本筆（收斂決議）；`verify_status.py` 2026-11-06 21:38:27 → 0 failed／1560 passed／4 skipped／9 deselected，`test_optional_extras.py` 9 passed；**retarget 後的 CI run 與 pip-audit／SBOM 是另一次取證，未產生前不得宣稱完整 CI 全綠（R8）** | ACCEPTED（使用者 2026-11-06 核准 1A＋雙 job＋關 PR 刪分支） |
+| D-035 | 2026-11-07 | 結束「只開不合併」階段，把 M2 治理軌道真正併入 `main`：#18 → `f5d32d7`（11:38:01）、#17 → `2e154cb`（11:47:29）、#20 → `d2ede03`（11:55:10），三支皆以 **merge commit** 保留逐筆取證脈絡。#17 的 dependabot ignore 由 `"*"` **改窄**為只列 `mypy`／`pytest` 並補 M3 到期條件；actions v4/v5→v7 由**一筆 commit**（`1e504ee`）改齊 7 處，#2／#3／#4 附 R2 取證**關閉但不合併** | R4 新鮮度倒數（11-06 本機快照 21:38、CI 22:47 到期）；#2／#3 互改 `ci.yml` 相鄰行且 #18 已改同區塊，越晚收斂衝突越大；`"*"` 通配會連 Py3.9 下合理可裝的大版本一起擋，且對 github-actions 完全無效；main 的 push run `42334898879` annotations 逐字顯示 v4/v5 已被迫跑 Node.js 24 | 合併前本機 `verify_status.py` 2026-11-07 11:35:48 → `0 failed／1560 passed／4 skipped／9 deselected`；#18 head `c12fc81` 5 條 checks 全 pass（含 `pip-audit + SBOM`）；#17 head `33b2d1b` 5 條 checks 全 pass（含 `.github/dependabot.yml pass 1s`，Dependabot 自驗 YAML）；#20 head `1e504ee` 5 條 checks 全 pass，log 逐字 `python-version: 3.9` → `Install Python 3.9.13 ...` → `== pre-commit gate: ALL GREEN ==`；main `d2ede03` 的 push CI `42336129970`／audit `42336129987` 皆 `success`。**#19 假綠燈另案未結**：其 5 條 checks 全 pass，但 CI log 是 `Collecting mypy==1.19.1 (from -r requirements-ci.lock (line 48))`，沒測到自己改的 1.20.2 | ACCEPTED（使用者 2026-11-07 核准合併 #18＋改窄 #17＋actions v7＋補文件） |
 
 ## D-034 附錄：分支包含關係取證（2026-11-06，R2 三件套）
 
@@ -42,3 +43,38 @@
 - 取證命令：`git merge-base --is-ancestor <分支> HEAD`；`git log --oneline --graph -8`；`gh pr list --state open --json number,headRefName,baseRefName`
 - 原始輸出：`ANCESTOR(exit 0): local/governance-lowrisk-20261106 的所有 commit 都在 HEAD(#18) 內`／`ANCESTOR(exit 0): local/requirements-ci-lock-20261106 的所有 commit 都在 HEAD(#18) 內`；堆疊依序 `2cc0d68`→`5887eb5`→`26bea3e`→`978d57d`→`921bb82`→`050b8ff`→`e8ebda4`；OPEN PR：`#18 [optional-extras-root-scan -> requirements-ci-lock]`、`#17 [dependabot -> main]`、`#16 [requirements-ci-lock -> governance]`、`#15 [governance -> main]`。
 - 結論：#18 已是 #15／#16 的**超集**，關閉兩支不會掉任何 commit；#17 與堆疊無交集，維持獨立。
+- **歷史對照聲明**：上面第 43 行的 OPEN PR 清單是 **2026-11-06 當下的原始輸出**，
+  依 R2 保留逐字、不竄改；2026-11-07 收斂後的現況見下節 D-035 附錄。
+
+## D-035 附錄：合併後 main 層級取證（2026-11-07，R2 三件套）
+
+- **取證時間**：`2026-11-07T03:55:12Z～03:57:45Z`（UTC）
+  ＝ `11:55:12～11:57:45 +0800`。
+- **取證命令**：
+  ```
+  gh run view 42336129970 / 42336129987 --json headSha,event,conclusion,createdAt,updatedAt
+  gh run view 42336129987 --log
+  gh run view 42336129970 --log
+  gh pr list --state all --limit 8 --json number,state,title
+  ```
+- **原始輸出**（逐字摘錄）：
+  ```
+  {"databaseId":42336129970,"headSha":"d2ede03f452cc5d4352ecc406b93de6e52e608d2",
+   "event":"push","conclusion":"success","updatedAt":"2026-11-07T03:57:45Z"}
+  {"databaseId":42336129987,"headSha":"d2ede03f452cc5d4352ecc406b93de6e52e608d2",
+   "event":"push","conclusion":"success","updatedAt":"2026-11-07T03:55:58Z"}
+  No known vulnerabilities found, 2 ignored
+  Finished uploading artifact content to blob storage!
+  ✓ Post Run actions/setup-python@v7
+  Node.js 20 is deprecated 出現次數：0
+  ```
+  收斂後 `gh pr list --state open` 只剩 `#19 OPEN | deps: bump mypy from 1.19.1 to 1.20.2`。
+- **狀態靠生成、不靠回填（R3）**：本節取證綁定 `d2ede03`。之後任何 commit
+  （含本筆 docs commit）都會讓 main head 漂移，**最新 checks 一律以當期
+  `gh run list`／`python verify_status.py` 重新生成為準**，本節不追蹤、
+  不回填，也不可拿本節的舊 run 編號當永久綠燈。
+- **邊界（R1／R7／R8）**：以上只結案「三支 PR 已合併、main 層級 CI 與
+  CVE／SBOM 閘門在 `d2ede03` 驗綠」。pip-audit 掃「已安裝環境」而非
+  `requirements-ci.lock` 本身；GP `NOT_PROBED`、真機 `NOT_TESTED`；
+  `requirements-dev.txt` 與 ci lock 的漂移已由 #19 具體爆發（詳
+  `OSS_COMPONENTS.md`），**不得據此宣稱 release-ready**。

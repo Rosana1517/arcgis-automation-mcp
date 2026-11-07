@@ -16,7 +16,7 @@
 | 原缺口 | 現況 | 證據／位置 |
 |---|---|---|
 | lockfile | ✅ 已補，**本機 Windows 產出**（非雲端跨平台解析） | `requirements.lock`（Py3.9，`excel`+`console`）、`arcmap_mcp_server/requirements.lock`（Py3.13，`mcp[cli]`+`openpyxl`） |
-| CI lockfile | ✅ **已接入 ci.yml 並經當期 CI run 取證** | `requirements-ci.lock`（Py3.9，`excel` + `requirements-dev.txt` pins，本機 Windows pip-compile）；2026-11-06 `ci.yml` 的 lint-fast／safe-battery 已改為 `-r requirements-ci.lock`，safe-battery 另 `pip install -e . --no-deps`；CI run `42228098878`（headSha `4c7fb2a`）兩 job 全綠，log 逐字可證（見下節 R2 三件套）；head `06b293b` 的 PR #18 為 5 條 checks 全 `SUCCESS`（含 `pip-audit + SBOM`） |
+| CI lockfile | ✅ **已接入 ci.yml 並經當期 CI run 取證** | `requirements-ci.lock`（Py3.9，`excel` + `requirements-dev.txt` pins，本機 Windows pip-compile）；2026-11-06 `ci.yml` 的 lint-fast／safe-battery 已改為 `-r requirements-ci.lock`，safe-battery 另 `pip install -e . --no-deps`；CI run `42228098878`（headSha `4c7fb2a`）兩 job 全綠，log 逐字可證（見下節 R2 三件套）；head `06b293b` 的 PR #18 為 5 條 checks 全 `SUCCESS`（含 `pip-audit + SBOM`）；2026-11-07 #18 已以 merge commit 併入 main（`f5d32d7`），main `d2ede03` 的 push CI `42336129970`／audit `42336129987` 皆 `success` |
 | SBOM | ✅ 已補 | `.github/workflows/dependency-audit.yml` 的 CycloneDX artifact |
 | CVE inventory | ✅ 已補 | 同 workflow 的 pip-audit **硬閘門**；2026-11-05 23:39 +0800 本機對 dev pins 實跑 `pip-audit -r requirements-dev.txt --ignore-vuln PYSEC-2026-1845` →「No known vulnerabilities found, 2 ignored」(exit 0) |
 | native-binary inventory | ✅ 已補 | 下節（MCP SDK transitive，59 檔） |
@@ -37,7 +37,13 @@
    checks，但 head `06b293b` 的 push 已觸發 `pull_request` 事件，PR #18
    5 條 checks 全綠含 audit（時點差異，詳下節）；`requirements-dev.txt` 仍被
    `dependency-audit.yml` 直接安裝且是產出 ci lock 的輸入，兩處 pin 改版必須
-   同步，否則會漂移。
+   同步，否則會漂移。**2026-11-07 該風險已具體爆發**：Dependabot 開 #19
+   `mypy 1.19.1 → 1.20.2`，5 條 checks 全 pass，但 CI log 逐字是
+   `Collecting mypy==1.19.1 (from -r requirements-ci.lock (line 48))`——
+   PR 改 `requirements-dev.txt`、CI 吃 `requirements-ci.lock`，lock 沒同步，
+   安全電池根本沒裝到 1.20.2。**這是假綠燈，不得當成升級已驗證（R8）**；
+   #19 目前仍 OPEN，修法（讓 Dependabot 同步改 lock／加一致性護欄測試）
+   屬另案，本輪未處理。
 2. **MCP SDK 本體 license 已結案（MIT）**，但下節 38 個 transitive wheel 的完整
    license review 仍待補。
 3. **pytest 8.4.2 的記名 CVE 豁免（`PYSEC-2026-1845`）在 Py3.9 下無法靠升級移除**：
@@ -78,7 +84,7 @@ CI run 已驗綠**；此節（20:15 取證）只證明 lock 可產出與可解�
 故「audit 不掛 checks」不是永久結論。pip-audit 掃 Py3.12 的「已安裝環境」
 而非 `requirements-ci.lock` 檔。結案範圍僅「lock 真的被 CI 消費、兩 job 驗綠、
 CVE／SBOM 閘門通過」，**不含**「lock 已被稽核」「真機已驗收」；
-逐次 commit 的最新 checks 一律以 PR #18 為準，本表不追蹤。
+合併前逐次 commit 的最新 checks 以 PR #18 為準；2026-11-07 合併後改以 main 的 push run `42336129970`／`42336129987` 為準（皆 `success`），本表不追蹤。
 
 ## 三份 lockfile 的定位與不合併理由（2026-11-06）
 

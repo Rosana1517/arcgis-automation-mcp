@@ -62,7 +62,7 @@
 | CVE inventory | ✅ `dependency-audit.yml` 的 pip-audit **已轉硬閘門**（2026-11-05）：任何未記名 CVE 即擋。flask 已升 3.1.3（PYSEC-2026-2151 的 fix）並移除該豁免；僅餘 pytest 8.4.2 記名豁免（fix 9.0.3） | ⚠️ **Py3.9 版本天花板**：fix 9.0.3 與所有 pytest 9.x 都要求 Py≥3.10，基準環境裝不了，豁免無法靠升級移除；須待 M3 升 Python 基準後再處理（另案以 dependabot ignore 阻擋重開） |
 | SBOM | ✅ 本輪新增（CycloneDX artifact） | 納入交付物清單，供客戶稽核引用 |
 | 相依更新 | ✅ 本輪新增 `.github/dependabot.yml` | 更新 PR 須過 CI 才合併；Py3.9 基準下 mypy ≥1.20／pytest ≥9 不相容，另案以 dependabot ignore 擋大版本升級 |
-| lockfile / 精確 pin | ✅ **已接入 CI 安裝（本機＋當期 CI run 取證，見下節 R2 三件套）**：`requirements-dev.txt` 已對齊開發機綠底實測；`requirements.lock`（Py3.9）與 `arcmap_mcp_server/requirements.lock`（Py3.13）由**本機 Windows** 以 pip-compile 產出（2026-11-05）；`requirements-ci.lock`（Py3.9，`excel` + dev pins）亦已產出；2026-11-06 `ci.yml` 兩個 job 安裝已改為 `-r requirements-ci.lock`，三份 lock 檔頭已標明誰在用／Python 基準／產出指令 | ✅ **當期 CI run 已取證**：CI `42228098878`（headSha `4c7fb2a`）的 lint-fast／safe-battery 兩 job 全綠，log 逐字證明 `-r requirements-ci.lock` 真的被消費、ubuntu／Py3.12 也裝得起 `excel` 的 transitive；Dependency Audit `42228343676` 以 `workflow_dispatch` 在同一 headSha 補跑成功（`No known vulnerabilities found, 2 ignored`）。後續 head `06b293b` 的 PR #18 已有 **5 條 checks 全 `SUCCESS`（含 `pip-audit + SBOM`）**：base 改指 `main` 後，push 會觸發 `pull_request` 事件，audit 從此自動掛上 checks。⚠️ **邊界**：pip-audit 掃「已安裝環境」而非 lock 檔本身；逐次 commit 的最新 checks 一律以 PR #18 為準，本表不追蹤（見下節 R7）。另案：`dependency-audit.yml` 的 `paths` 未含 lock 檔 |
+| lockfile / 精確 pin | ✅ **已接入 CI 安裝（本機＋當期 CI run 取證，見下節 R2 三件套）**：`requirements-dev.txt` 已對齊開發機綠底實測；`requirements.lock`（Py3.9）與 `arcmap_mcp_server/requirements.lock`（Py3.13）由**本機 Windows** 以 pip-compile 產出（2026-11-05）；`requirements-ci.lock`（Py3.9，`excel` + dev pins）亦已產出；2026-11-06 `ci.yml` 兩個 job 安裝已改為 `-r requirements-ci.lock`，三份 lock 檔頭已標明誰在用／Python 基準／產出指令 | ✅ **當期 CI run 已取證**：CI `42228098878`（headSha `4c7fb2a`）的 lint-fast／safe-battery 兩 job 全綠，log 逐字證明 `-r requirements-ci.lock` 真的被消費、ubuntu／Py3.12 也裝得起 `excel` 的 transitive；Dependency Audit `42228343676` 以 `workflow_dispatch` 在同一 headSha 補跑成功（`No known vulnerabilities found, 2 ignored`）。後續 head `06b293b` 的 PR #18 已有 **5 條 checks 全 `SUCCESS`（含 `pip-audit + SBOM`）**：base 改指 `main` 後，push 會觸發 `pull_request` 事件，audit 從此自動掛上 checks。⚠️ **邊界**：pip-audit 掃「已安裝環境」而非 lock 檔本身；合併前逐次 commit 的最新 checks 以 PR #18 為準，**2026-11-07 #18 已以 merge commit 併入 main（`f5d32d7`），合併後改以 main 的 push run `42336129970`／`42336129987` 為準（兩者皆 `success`，見下節）**，本表不追蹤。另案：`dependency-audit.yml` 的 `paths` 未含 lock 檔 |
 | native-binary inventory | ✅ 2026-11-05 實測：MCP SDK transitive 38 個 wheel／59 個 native 檔，集中於 5 個 wheel，完整清單見 `OSS_COMPONENTS.md` | MCP SDK 本體 MIT 已實證（見 `OSS_COMPONENTS.md` 取證段）；補 38 個 transitive wheel 的 license review；EXE 打包 `--add-data` 白名單持續把關 |
 
 > 2026-11-06：`flask`／`psutil` 已補進 `pyproject.toml` 的 `dev` extra（精確 pin 仍在
@@ -110,7 +110,7 @@
 **取證時兩支 run 的 `headSha` 皆為 `4c7fb2a2516197fa697750dc7396d2c9a394d3a9`**
 （＝當時的 `HEAD`＝遠端分支 head）。**本節是時點取證，不追蹤後續 commit**：
 之後的 docs-only commit 若改變 head，被取證的 `ci.yml`／lock／測試碼並未變動；
-合併前最新 commit 的 checks 組成與結果，一律以 PR #18 的 `gh pr checks` 為準。
+合併前最新 commit 的 checks 組成與結果，一律以 PR #18 的 `gh pr checks` 為準（#18 已於 2026-11-07 合併；合併後的 main 層級取證見下一節）。
 
 - **取證時間**：CI `42228098878`（`push`）21:45:39 → 21:48:38 +0800；
   Dependency Audit `42228343676`（`workflow_dispatch`）21:47:29 → 21:48:11 +0800。
@@ -157,6 +157,38 @@
   3. pip-audit 掃的是 Py3.12 裝 `.[excel,mcp]` 後的「已安裝環境」，不是
      `requirements-ci.lock` 檔；audit 綠燈不等於 lock 已被稽核。
   4. GP `NOT_PROBED`、真機 `NOT_TESTED`、EXE guard 只代表 EXE 與源碼同步。
+
+### 合併後的 main 層級取證（2026-11-07，R2 三件套）
+
+本節對應「只開不合併」狀態結束後的現況；**前面兩節的 `4c7fb2a`／`06b293b`
+取證均為歷史時點，依 R2 保留逐字，不因合併而改寫**。
+
+- **取證時間**：`2026-11-07T03:55:12Z～03:57:45Z`（UTC）
+  ＝ `11:55:12～11:57:45 +0800`。
+- **取證命令**：`gh run view 42336129970 / 42336129987 --json ...`／`--log`；
+  `gh pr list --state all --limit 8 --json number,state,title`。
+- **原始輸出**（逐字摘錄，完整見 `DECISIONS.md` D-035 附錄）：
+  ```
+  headSha d2ede03f452cc5d4352ecc406b93de6e52e608d2
+  CI 42336129970 / audit 42336129987 conclusion 皆 success
+  No known vulnerabilities found, 2 ignored
+  Finished uploading artifact content to blob storage!
+  Node.js 20 is deprecated 出現次數：0
+  ```
+- **合併結果**：#18 `MERGED`（`f5d32d7` 11:38:01）、#17 `MERGED`
+  （`2e154cb` 11:47:29）、#20 `MERGED`（`d2ede03` 11:55:10）；
+  #2／#3／#4 `CLOSED` 未合併；OPEN 只剩 #19。
+  **本節綁定 `d2ede03` 這個時點**；之後 head 漂移時，最新 checks 依 R3
+  重新生成，不回填本節（詳 `DECISIONS.md` D-035 附錄）。
+- **⚠️ 新發現的假綠燈（另案未結）**：#19 `mypy 1.20.2` 的 5 條 checks
+  全 pass，但 CI log 逐字是
+  `Collecting mypy==1.19.1 (from -r requirements-ci.lock (line 48))`。
+  PR 改的是 `requirements-dev.txt`，CI 吃的是 `requirements-ci.lock`，
+  lock 沒跟著改 → 安全電池**沒測到升級本身**。這是 D-034 留下的
+  「dev pin 與 ci lock 漂移」風險的具體爆發，**不得把 #19 的全綠
+  當成 mypy 1.20.2 已在 Py3.9 驗過**（R8）。
+- **邊界**：GP `NOT_PROBED`、真機 `NOT_TESTED`、EXE guard 只代表同步；
+  pip-audit 不掃 lock 本身。**不得據此宣稱 release-ready**。
 
 ### M3 — v2：放棄 ArcMap，改走 ArcGIS Pro / Python 3（最大結構性風險）
 
