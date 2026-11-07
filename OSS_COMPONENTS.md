@@ -41,9 +41,11 @@
    `mypy 1.19.1 → 1.20.2`，5 條 checks 全 pass，但 CI log 逐字是
    `Collecting mypy==1.19.1 (from -r requirements-ci.lock (line 48))`——
    PR 改 `requirements-dev.txt`、CI 吃 `requirements-ci.lock`，lock 沒同步，
-   安全電池根本沒裝到 1.20.2。**這是假綠燈，不得當成升級已驗證（R8）**；
-   #19 目前仍 OPEN，修法（讓 Dependabot 同步改 lock／加一致性護欄測試）
-   屬另案，本輪未處理。
+   安全電池根本沒裝到 1.20.2。**這是假綠燈，不得當成升級已驗證（R8）**。
+   **2026-11-07 已處置（D-036）**：#19 關閉但不合併，並加
+   `tests/test_dev_pin_lock_consistency.py` 一致性護欄（紅綠皆經負向驗證，
+   R2 三件套見 `DECISIONS.md` D-036 附錄）；刻意不放大 dependabot ignore，
+   避免 M3 升基準後連合理升級一起擋。
 2. **MCP SDK 本體 license 已結案（MIT）**，但下節 38 個 transitive wheel 的完整
    license review 仍待補。
 3. **pytest 8.4.2 的記名 CVE 豁免（`PYSEC-2026-1845`）在 Py3.9 下無法靠升級移除**：
@@ -119,11 +121,14 @@ Py3.9 裝原生視窗相依，而 `dependency-audit.yml` 在 Py3.12 還要另外
   lock 內 `et-xmlfile==2.0.0`（第 27 行）、`openpyxl==3.1.5`（第 52 行）。
   → `.[excel]` 的唯一 transitive 已在 lock 內，覆蓋完整。
 
-⚠️ **殘留漂移風險（另案，未結案）**：CI 的版本真相已移到
+⚠️ **殘留風險（部分已加護欄）**：CI 的版本真相已移到
 `requirements-ci.lock`，但 `requirements-dev.txt` 仍被 `dependency-audit.yml`
 直接安裝、且是產出 ci lock 的輸入；改 pin 時必須同步兩處。
+**「宣告不一致」已由 `tests/test_dev_pin_lock_consistency.py` 機械把關**
+（2026-11-07 D-036），但該護欄只比對文字宣告，**不證明 CI 真的裝到新版、
+不證明該版本在 Py3.9 可裝**。
 `dependency-audit.yml` 的 `paths` 未含 lock 檔，pip-audit 掃的是「已安裝環境」
-而非 lock 本身，**audit 綠燈不等於 lock 已被稽核**。
+而非 lock 本身，**audit 綠燈不等於 lock 已被稽核**；這兩項仍屬未結案。
 
 ## MCP SDK license 取證（2026-11-06）
 

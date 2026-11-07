@@ -177,16 +177,22 @@
   ```
 - **合併結果**：#18 `MERGED`（`f5d32d7` 11:38:01）、#17 `MERGED`
   （`2e154cb` 11:47:29）、#20 `MERGED`（`d2ede03` 11:55:10）；
-  #2／#3／#4 `CLOSED` 未合併；OPEN 只剩 #19。
+  #2／#3／#4 `CLOSED` 未合併；OPEN 只剩 #19（後續處置見下段與 D-036）。
   **本節綁定 `d2ede03` 這個時點**；之後 head 漂移時，最新 checks 依 R3
   重新生成，不回填本節（詳 `DECISIONS.md` D-035 附錄）。
-- **⚠️ 新發現的假綠燈（另案未結）**：#19 `mypy 1.20.2` 的 5 條 checks
-  全 pass，但 CI log 逐字是
-  `Collecting mypy==1.19.1 (from -r requirements-ci.lock (line 48))`。
-  PR 改的是 `requirements-dev.txt`，CI 吃的是 `requirements-ci.lock`，
-  lock 沒跟著改 → 安全電池**沒測到升級本身**。這是 D-034 留下的
-  「dev pin 與 ci lock 漂移」風險的具體爆發，**不得把 #19 的全綠
-  當成 mypy 1.20.2 已在 Py3.9 驗過**（R8）。
+- **⚠️ #19 假綠燈 → 已處置（D-036，2026-11-07）**：#19 `mypy 1.20.2` 的
+  5 條 checks 全 pass，但 CI log 逐字是
+  `Collecting mypy==1.19.1 (from -r requirements-ci.lock (line 48))`——
+  PR 改 `requirements-dev.txt`、CI 吃 `requirements-ci.lock`，lock 沒同步，
+  安全電池**沒測到升級本身**。**不得把 #19 的全綠當成 mypy 1.20.2 已在
+  Py3.9 驗過**（R8）。處置：**關閉 #19 但不合併**，另加
+  `tests/test_dev_pin_lock_consistency.py` 把 dev pin ↔ ci lock 的一致性
+  釘成機械護欄（含 pyproject `dev` extra 名稱、`ci.yml` 真的吃 lock、
+  兩條「護欄自身」測試）；不放大 dependabot ignore 到 semver-minor，
+  以免 M3 升基準後連合理升級一起擋。R2 三件套（含紅綠負向驗證）見
+  `DECISIONS.md` D-036 附錄。**護欄只證明宣告一致**，不證明 CI 裝到新版、
+  不證明 Py3.9 可裝、不證明 pip-audit 掃過 lock 本身；Dependabot 下次
+  排程仍可能重開同類 PR，但會在安全電池轉紅（已知限制）。
 - **邊界**：GP `NOT_PROBED`、真機 `NOT_TESTED`、EXE guard 只代表同步；
   pip-audit 不掃 lock 本身。**不得據此宣稱 release-ready**。
 
