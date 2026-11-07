@@ -38,6 +38,7 @@
 | D-035 | 2026-11-07 | 結束「只開不合併」階段，把 M2 治理軌道真正併入 `main`：#18 → `f5d32d7`（11:38:01）、#17 → `2e154cb`（11:47:29）、#20 → `d2ede03`（11:55:10），三支皆以 **merge commit** 保留逐筆取證脈絡。#17 的 dependabot ignore 由 `"*"` **改窄**為只列 `mypy`／`pytest` 並補 M3 到期條件；actions v4/v5→v7 由**一筆 commit**（`1e504ee`）改齊 7 處，#2／#3／#4 附 R2 取證**關閉但不合併** | R4 新鮮度倒數（11-06 本機快照 21:38、CI 22:47 到期）；#2／#3 互改 `ci.yml` 相鄰行且 #18 已改同區塊，越晚收斂衝突越大；`"*"` 通配會連 Py3.9 下合理可裝的大版本一起擋，且對 github-actions 完全無效；main 的 push run `42334898879` annotations 逐字顯示 v4/v5 已被迫跑 Node.js 24 | 合併前本機 `verify_status.py` 2026-11-07 11:35:48 → `0 failed／1560 passed／4 skipped／9 deselected`；#18 head `c12fc81` 5 條 checks 全 pass（含 `pip-audit + SBOM`）；#17 head `33b2d1b` 5 條 checks 全 pass（含 `.github/dependabot.yml pass 1s`，Dependabot 自驗 YAML）；#20 head `1e504ee` 5 條 checks 全 pass，log 逐字 `python-version: 3.9` → `Install Python 3.9.13 ...` → `== pre-commit gate: ALL GREEN ==`；main `d2ede03` 的 push CI `42336129970`／audit `42336129987` 皆 `success`。**#19 假綠燈（本決策當下另案未結，後由 D-036 處置）**：其 5 條 checks 全 pass，但 CI log 是 `Collecting mypy==1.19.1 (from -r requirements-ci.lock (line 48))`，沒測到自己改的 1.20.2 | ACCEPTED（使用者 2026-11-07 核准合併 #18＋改窄 #17＋actions v7＋補文件） |
 | D-036 | 2026-11-07 | #19（`mypy 1.19.1→1.20.2`）**關閉但不合併**；改以 `tests/test_dev_pin_lock_consistency.py` 把「`requirements-dev.txt` 的 pin ↔ `requirements-ci.lock`」釘成機械護欄，另附 pyproject `dev` extra 名稱一致與 `ci.yml` 真的吃 lock 兩條。**不放大 dependabot ignore 到 semver-minor** | #19 的 5 條 checks 全 pass 是假綠燈：CI 吃 ci lock，log 逐字 `Collecting mypy==1.19.1`，根本沒裝到 1.20.2；1.20 起需 Py≥3.10，Py3.9 基準也裝不了。把 ignore 放大雖能擋這支 PR，但會連 M3 升基準後合理可裝的版本一起擋，且治不了「人為改 dev.txt 忘了重新 pip-compile」；護欄直接讓宣告不一致轉紅，是治本且可逆的做法 | 護欄 5 項定向測試綠，並經**紅綠負向驗證**：把 dev.txt 的 mypy 改成 1.20.2 → `1 failed, 4 passed`，錯誤訊息 `mypy：dev=1.20.2／ci lock=1.19.1`，且該 diff 的 blob 雜湊與 #19 完全相同（`306b69f..91c11f9`）；還原後 `git diff --exit-code requirements-dev.txt = 0`、複跑 `5 passed`。R2 三件套見下附錄 | ACCEPTED（使用者 2026-11-07 核准「關 #19 不合併＋加一致性護欄」） |
 | D-037 | 2026-11-07 | 補齊 D-036 的對稱性缺口（P3）：為兩份「無安裝流程消費」的 runtime lock 各加一條頂層 pin ↔ 來源宣告的純文字保鮮護欄（`tests/test_runtime_lock_freshness.py`，4 項），另附解析器自證與「故意塞不一致→assert 咬」的負向自證；`OSS_COMPONENTS.md` 與測試檔頭同步寫明覆蓋邊界；`.codex/` 本機工具設定加入 `.gitignore` | 先 grep `tests/` 與 `arcmap_mcp_server/tests/` 確認兩份 lock 確實零測試覆蓋才動手（若已有人補過就停手）。`requirements.lock`（Py3.9 excel+console）與 `arcmap_mcp_server/requirements.lock`（Py3.13）都是「來源宣告→pip-compile→快照」的產物，來源改了沒重編過去無人擋。純文字比對，不連網、不跑 pip-compile（CI 離線、不拖慢全集） | 正向 `4 passed`；負向 A／B／C 分別把 arcmap `openpyxl>=3.2,<4`、root `pywebview>=7`、`pywebview-ng` 塞進來源 → 各 `1 failed, 3 passed`，訊息逐字含「快照版 … vs 來源版 …」；暫讓 `_compare` 恆回空 list → 負向自證轉紅。全部還原後 `git diff --exit-code` = 0。R2 三件套見下附錄 | ACCEPTED（使用者 2026-11-07 指示，P3 純對稱性） |
+| D-038 | 2026-11-07 | `scripts/precommit_gate.py` 的 ruff／mypy／pytest 改由 `sys.executable -m <module>` 呼叫（對齊 `verify_status.py` 既有做法），並加 `preflight()` 在直譯器缺工具時 fail-closed 回 2；新增 `tests/test_precommit_gate_tool_binding.py`（4 項）攔截 `subprocess.run` 釘住三條 argv、排除項沒少跑、preflight 與偵測器自證。**不改排除邏輯、不停 lint、不改既有測試** | gate 原本用裸命令名，子行程重新查 PATH：本機 `.../Python312/Scripts/pytest.EXE`（9.0.3）排在 Py3.9 user Scripts（8.4.2）前，Py3.9 的 gate 因此叫到 Py3.12 pytest → 該環境無 psutil，`reset_gp_engine.py` 收集期 `sys.exit(2)` → INTERNALERROR。此陷阱是 2026-11-07 18:50:28 一批外部工具安裝才冒出來的，舊 PATH override 從未真的選對 pytest，只是僥倖。綁定 `sys.executable` 後 PATH 順序再也換不掉驗證基準 | 修改前實測同一 Py3.9 直譯器：裸命令 → `pytest 9.0.3`、`-m` → `pytest 8.4.2`；正向 `4 passed`，負向 A（綁定改回裸命令）／B（preflight 恆綠）／C（掏空排除項）各 `1 failed, 3 passed`，還原後 hash 比對一致、複跑 `4 passed`。R2 三件套見下附錄 | ACCEPTED（使用者 2026-11-07 指示「現在修正」） |
 
 ## D-034 附錄：分支包含關係取證（2026-11-06，R2 三件套）
 
@@ -190,4 +191,77 @@
   不證明版本在對應 Python 基準可解析、不證明 pip-audit 掃過 lock 檔本身；
   GP `NOT_PROBED`、真機 `NOT_TESTED`，**不得據此宣稱 release-ready**。
 - **狀態靠生成（R3）**：本節綁定 `18:49:22` 快照與當時 head；之後任何 commit
+  讓 head 漂移時，最新 checks 一律重新生成，本節不回填、不當永久綠燈。
+
+## D-038 附錄：gate 工具綁定修正取證（2026-11-07，R2 三件套）
+
+- **取證時間**：`2026-11-07 20:10:27`（修改前對照）、`20:12:14–20:13:xx`（紅綠負向）、
+  `20:14:07–20:15:38`（完整 hook）、`20:15:46–20:17:10`（狀態快照），皆 `+0800`，
+  由 `date '+%Y-%m-%d %H:%M:%S %z'` 產生。
+- **取證命令**：
+  ```
+  # 修改前對照（單目錄 override，Py3.9 直譯器）
+  PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 \
+    "C:\Program Files\Python39\python.exe" -c "...subprocess.run(['pytest','--version'])..."
+  # 修正後：完整 pre-commit hook（未跳 hook、未改測試、未停 lint）
+  PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 sh .git/hooks/pre-commit
+  # R2 狀態快照
+  PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 python verify_status.py
+  # 定向護欄
+  PYTHONIOENCODING=utf-8 "C:\Program Files\Python39\python.exe" -m pytest \
+    tests/test_precommit_gate_tool_binding.py -q -p no:cacheprovider
+  ```
+- **原始輸出（逐字摘錄）**：
+  ```
+  [修改前] gate interpreter = C:\Program Files\Python39\python.exe
+  [修改前] shutil.which(pytest) = C:\Users\Tong\AppData\Local\Programs\Python\Python312\Scripts\pytest.EXE
+  [修改前] subprocess pytest --version = pytest 9.0.3
+  [修改前] sys.executable -m pytest --version = pytest 8.4.2
+
+  [修正後 hook] 工具直譯器：C:\Program Files\Python39\python.exe
+  [修正後 hook] 排除 marker：realmachine, gp, dist_smoke
+  [修正後 hook] 排除 flaky：（無）
+  [修正後 hook] 1573 passed, 4 skipped, 9 deselected in 86.34s (0:01:26)
+  [修正後 hook] == pre-commit gate: ALL GREEN ==        exit code = 0
+
+  [定向護欄] 4 passed in 0.14s
+  [verify_status.py] 生成时间：2026-11-07 20:15:46（GMT+8）
+  实际 deselected：9
+  全量（安全电池）：0 failed / 1573 passed / 4 skipped / 9 deselected
+  EXE 新鲜度护栏（dist_exe_smoke）：0 failed / 6 passed
+  GP 引擎：NOT_PROBED
+  [written] .tmp/status_snapshot_20261107_201710.md
+  [written] .tmp/status_snapshot_20261107_201710.json
+  ```
+  （`deselected = 9`、`exclusion_effective = True` 同見該 JSON。全集 passed 由
+  D-037 後的 1569 增至 1573，恰為新護欄 4 項。）
+- **紅綠負向驗證**（動 `scripts/precommit_gate.py` 原始碼，每次以
+  `.tmp/gate_d038_baseline.py` 的 sha256／`cmp -s` 完整還原）：
+  | 情境 | 結果 |
+  |---|---|
+  | A：`tool_argv` 改回 `return [module, *args]` | `1 failed, 3 passed`；`AssertionError: ruff 不是綁到 gate 直譯器：'ruff'` |
+  | B：`preflight` 的 `missing` 恆為 `[]` | `1 failed, 3 passed`；`AssertionError: 缺模組應 fail-closed 回 2，實際 0` |
+  | C：`pytest_argv` 的 `-m` 表達式掏空 | `1 failed, 3 passed`；`AssertionError: 排除 marker realmachine 不在 -m 表達式：''` |
+  | 完整還原後 | `cmp -s` 通過、`4 passed in 0.14s`、ruff `All checks passed!` |
+
+  護欄第 4 項本身即「故意移除綁定 → `_assert_all_bound` 必咬」的負向自證，
+  另含空呼叫列表也必須轉紅（防護欄改天變恆綠）。
+- **過程如實記載**：護欄首跑 `1 failed, 3 passed`，原因是綁定後 argv 有**兩個
+  `-m`**（Python 的 `-m pytest` 與 pytest 自己的 marker 表達式），排除項檢查取到
+  前者；改從模組名之後才找 `-m` 才全綠。負向 B 首跑的 mock 未給 returncode，
+  輸出摻了三行假 `ruff/mypy/pytest FAILED`，補 `SimpleNamespace(returncode=0)`
+  後訊息才乾淨——兩處都是護欄自身的缺陷，不是產品碼問題。
+- **護欄測了什麼／沒測什麼（R1／R7／R8）**：攔截 `subprocess.run`，只驗證 gate
+  組出的 argv、排除項、preflight fail-closed；**不真的執行** ruff／mypy／pytest，
+  不連網、不跑 pip-compile。不證明 `-m` 取到的版本與 `requirements-ci.lock` 一致
+  （版本由 CI 安裝後生成），不證明 `.git/hooks/pre-commit` 被版本控制。
+- **未結邊界**：`.git/hooks/pre-commit` 在 `.git/` 內、**未被 git 追蹤**，本檔也
+  沒有 hook 安裝腳本／`core.hooksPath` 設定，故本輪修正只進得了被追蹤的
+  `scripts/precommit_gate.py`；新 clone 需自行安裝 hook。hook 仍以裸 `python`
+  啟動 gate，因此本機 commit 仍需把 Py3.9 放在 PATH 最前（但**只需一個目錄**，
+  不必再連兩個 Scripts 一起置前）。CI `safe-battery`（Windows/Py3.9）改吃
+  `-m ruff` 的實測**尚未重新生成**——本輪僅本機 commit、未 push；`ruff/__main__.py`
+  是本機 wheel 取證，Linux／CI runner 仍待生成。GP `NOT_PROBED`、真機
+  `NOT_TESTED`，**不得據此宣稱 release-ready**。
+- **狀態靠生成（R3）**：本節綁定 `20:15:46` 快照與當時 head；之後任何 commit
   讓 head 漂移時，最新 checks 一律重新生成，本節不回填、不當永久綠燈。

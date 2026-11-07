@@ -54,6 +54,14 @@
 | commit 前 | `python scripts/precommit_gate.py` | 同上 ＋ `FLAKY_REGISTRY.txt` |
 | 真機 / EXE | `pytest -m realmachine -q`、`pytest -m dist_smoke -q` | 反向只跑被排除的 |
 
+> **工具版本由直譯器決定，不由 PATH（D-038）**：`precommit_gate.py` 的三個工具
+> 都以 `sys.executable -m` 呼叫，所以「跑 gate 的 Python」就是「跑 ruff／mypy／pytest
+> 的 Python」。本機基准是 Py3.9；若直譯器缺這三個模組，gate 會直接 fail-closed
+> 回 2 並印出提示，不會讓 INTERNALERROR 冒充測試失敗。注意 `.git/hooks/pre-commit`
+> **未被 git 追蹤**，它仍用裸 `python` 啟動 gate——本機 commit 仍需把 Py3.9 放在
+> PATH 最前（`PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8`），
+> 但**不再需要**連兩個 Scripts 目錄一起置前；新 clone 需自行安裝 hook。
+
 `verify_status.py` 會把 `deselected` 實測數字印進快照；**看到 0 就是排除項沒生效**
 （marker 被改名或 pytest 崩在收集階段），該快照不可作為全綠依據。
 

@@ -111,4 +111,7 @@ jobs:
       - name: pre-commit 閘門（ruff → mypy → pytest 安全電池）
         # 單一真相 gate：排除項與 flaky 由 scripts/precommit_gate.py 決定並印出，
         # 不靜默少跑。ruff / mypy / pytest 任一紅即擋。
+        # D-038：gate 以 sys.executable -m 呼叫三個工具，版本＝這裡 setup-python
+        # 裝的 Py3.9 環境（由 requirements-ci.lock pin 住），不受 runner PATH 影響；
+        # 本機護欄見 tests/test_precommit_gate_tool_binding.py。
         run: python scripts/precommit_gate.py
