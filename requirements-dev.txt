@@ -26,15 +26,18 @@ pytest==8.4.2
 ruff==0.15.21
 mypy==1.19.1
 
-# psutil：被 arcmap_mcp_server/server.py 匯入，但未在任何 pyproject 宣告。
-# 收集安全電池需要它；此處先釘住，產品 packaging 的宣告缺口另案處理。
+# psutil：被根目錄 reset_gp_engine.py 匯入（另有 .tmp/ 探針）；
+# arcmap_mcp_server/server.py 並未匯入它——2026-11-06 以
+#   grep -rn -E "^\s*(import|from)\s+(flask|psutil)\b" --include=*.py .
+# 複核。已於 pyproject.toml 的 dev extra 宣告；此處維持精確 pin。
 psutil==7.2.2
 
-# flask：被 workflow_server.py 匯入（開發 workflow API），安全電池會收集
-# tests/test_workflow_*.py（import workflow_server → import flask）。未在任何
-# pyproject 宣告（OSS_COMPONENTS.md 已記 Flask「未於 root manifest 宣告」）。
+# flask：被根目錄 workflow_server.py 與 workflow_server_run_api.py 匯入
+# （開發 workflow API），安全電池會收集 tests/test_workflow_*.py
+# （import workflow_server → import flask）。已於 pyproject.toml 的 dev extra
+# 宣告；OSS_COMPONENTS.md 的對應欄位已同步。
 # 3.1.3 同時是 PYSEC-2026-2151 的 fix 版本，故 dependency-audit.yml 已移除
-# 該記名豁免；正式宣告進 pyproject 屬另案（M2 治理軌道）。
+# 該記名豁免。
 # 移除豁免的本機取證（R2）：2026-11-05 23:39:01 +0800
 #   python -m pip_audit --progress-spinner off --desc on -r requirements-dev.txt \
 #       --ignore-vuln PYSEC-2026-1845

@@ -4,6 +4,15 @@
 #
 #    pip-compile --output-file=arcmap_mcp_server/requirements.lock arcmap_mcp_server/pyproject.toml
 #
+# [M2 治理註記 2026-11-06｜重新 pip-compile 會覆蓋本段，請一併補回]
+# 誰在用：MCP server（Py3.13 venv）的精確 pin 稽核快照；**沒有任何 CI 安裝
+#         流程讀這份檔**——dependency-audit.yml 是在 Py3.12 直接
+#         pip install -e ".[excel,mcp]"，不是安裝本 lock。
+# Python：Python 3.13 / Windows。
+# 產出指令：pip-compile --output-file=arcmap_mcp_server/requirements.lock
+#           arcmap_mcp_server/pyproject.toml
+# 內容：mcp[cli] 與其 transitive（含 pywin32==312）。與兩份 Py3.9 lock
+#       屬不同 Python 基準，不可混用或合併。
 annotated-doc==0.0.5
     # via typer
 annotated-types==0.8.0

@@ -17,7 +17,14 @@ name: CI
 #
 # ruff / mypy 已由 PR #1 首次 CI run 於 Windows/Py3.9 取證為綠（ruff「All checks
 # passed!」、mypy「Success: no issues found」），故本輪起 ruff/mypy/pytest 全為
-# 阻擋式；pin 版本見 requirements-dev.txt。
+# 阻擋式；pin 版本見 requirements-ci.lock（本機 Windows／Py3.9 由 pip-compile
+# 產出；requirements-dev.txt 是產出該 lock 的輸入之一，兩者須同步更新）。
+#
+# 2026-11-06：兩個 job 的相依安裝統一改吃 requirements-ci.lock，讓「ci.lock」
+# 名副其實。該 lock 由 Windows／Py3.9 解析；lint-fast 跑在 ubuntu／Py3.12，
+# 已先以 pip download --platform manylinux2014_x86_64 --python-version 312
+# 驗證 26 個 pin 全數有可安裝 wheel（R2 取證見 PR #18）。跨平台是否真綠仍以
+# 當期 CI run 為準，未取證前不得宣稱；AGENTS.md R1/R2/R8。
 
 on:
   push:
@@ -46,10 +53,15 @@ jobs:
           # safe-battery 作業（跑同一份 ruff 設定與同一個 pin 版本）。
           python-version: "3.12"
           cache: pip
-      - name: 安裝 pin 住的 ruff
+          cache-dependency-path: |
+            requirements-ci.lock
+            pyproject.toml
+      - name: 安裝 pin 住的 ruff（由 CI lock 提供）
+        # 2026-11-06：改吃 requirements-ci.lock，與權威閘門共用同一份 pin，
+        # 避免兩個 job 各自向 PyPI 解析出不同版本的 ruff。
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements-dev.txt
+          python -m pip install -r requirements-ci.lock
       - name: ruff check src tests
         run: ruff check src tests
 
@@ -68,17 +80,24 @@ jobs:
         with:
           python-version: "3.9"
           cache: pip
+          cache-dependency-path: |
+            requirements-ci.lock
+            pyproject.toml
       - name: 安裝相依（可經 pip 安裝的部分）
         # ArcPy 由 ArcGIS 安裝提供、不經 pip，CI 無真機，故只裝 pip 可得者。
         # 刻意不裝 mcp extra：mcp[cli] 需要 Python>=3.10，裝不進基準環境 Py3.9；
         # arcmap_mcp_server 的 mcp import 以 try/except 守衛、測試另注入假 mcp，
         # 因此安全電池在無真 mcp 下仍可收集與通過（與開發機 Py3.9 行為一致）。
-        # flask 由 requirements-dev.txt 提供（workflow_server.py 需要）。
+        # 刻意不裝 console extra：pywebview／pythonnet 是原生視窗相依，CI 不需要；
+        # 該組 pin 留在 requirements.lock，勿與本 lock 混為一談。
+        # 2026-11-06：改吃 requirements-ci.lock（Py3.9，excel + dev pins + 全部
+        # transitive），flask 亦由它提供（workflow_server.py 需要）。
+        # lock 只含相依、不含專案本體，故另以 --no-deps 安裝本專案本身。
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[excel]"
-          python -m pip install -r requirements-dev.txt
+          python -m pip install -r requirements-ci.lock
+          python -m pip install -e . --no-deps
       - name: pre-commit 閘門（ruff → mypy → pytest 安全電池）
         # 單一真相 gate：排除項與 flaky 由 scripts/precommit_gate.py 決定並印出，
         # 不靜默少跑。ruff / mypy / pytest 任一紅即擋。

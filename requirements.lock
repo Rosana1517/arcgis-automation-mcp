@@ -4,6 +4,17 @@
 #
 #    pip-compile --extra=console --extra=excel --output-file=requirements.lock pyproject.toml
 #
+# [M2 治理註記 2026-11-06｜重新 pip-compile 會覆蓋本段，請一併補回]
+# 誰在用：本機開發／交付環境的 runtime 精確 pin「稽核快照」；**沒有任何安裝
+#         流程（含 CI）讀這份檔**。CI 用的是 requirements-ci.lock。
+# Python：Python 3.9 / Windows。
+# 產出指令：pip-compile --extra=console --extra=excel
+#           --output-file=requirements.lock pyproject.toml
+# 內容：excel（openpyxl）+ console（pywebview → pythonnet / cffi /
+#       clr-loader / pycparser / bottle / proxy-tools）共 10 pin；
+#       **不含 dev 工具、不含 mcp**。
+# 注意：requirements-ci.lock 不是本檔的複本，兩者交集只有 3 個 pin；
+#       詳見 OSS_COMPONENTS.md「三份 lockfile 的定位與不合併理由」。
 bottle==0.13.4
     # via pywebview
 cffi==2.0.0

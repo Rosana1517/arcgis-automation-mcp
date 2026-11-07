@@ -4,9 +4,10 @@
 |---|---|---|---|---|---|---|---|---|
 | Python | CPython | 3.9.6（本輪） | PSF | REFERENCE | 主程序 | Python DLL | Windows portable 相容性待 package audit | 維持支援版本矩陣 |
 | pytest | PyPI | 8.4.2（本輪） | MIT | ADOPT（dev） | 測試 | 無 | 不隨產品散佈 | 可替換測試 runner |
-| MCP SDK | PyPI `mcp[cli]` | `>=1.9.4,<2`；精確 pin 見 `arcmap_mcp_server/requirements.lock` | 待確認 | WRAP | MCP server | **已盤點：59 個 native 檔／5 個 wheel**（見下節） | license review 待補；SBOM／CVE 已由 `dependency-audit.yml` 覆蓋 | MCP adapter interface |
+| MCP SDK | PyPI `mcp[cli]` | `>=1.9.4,<2`；精確 pin `1.30.0` 見 `arcmap_mcp_server/requirements.lock` | **MIT（已實證，見下節取證）** | WRAP | MCP server | **已盤點：59 個 native 檔／5 個 wheel**（見下節） | SDK 本體 license 已結案；38 個 transitive wheel 的完整 license review 仍待補；SBOM／CVE 已由 `dependency-audit.yml` 覆蓋 | MCP adapter interface |
 | openpyxl | PyPI | `>=3.1,<4`（未精確 pin） | MIT | WRAP | 主程序/MCP | 無 | XLSX 處理用途；需固定版本 | table import adapter |
-| Flask | 既有 workflow server import | 未於 root manifest 宣告 | BSD-3-Clause（待 lockfile 核對） | UNKNOWN | 開發 workflow API | 無 | 宣告與版本/授權待補 | HTTP workflow adapter |
+| Flask | 根目錄 `workflow_server.py`／`workflow_server_run_api.py` import | `pyproject.toml` 的 `dev` extra 已宣告；精確 pin `3.1.3`（`requirements-dev.txt`） | BSD-3-Clause（待 lockfile 核對） | UNKNOWN | 開發 workflow API | 無 | 宣告已補；授權仍待核對 | HTTP workflow adapter |
+| psutil | 根目錄 `reset_gp_engine.py` import | `pyproject.toml` 的 `dev` extra 已宣告；精確 pin `7.2.2`（`requirements-dev.txt`） | 待核對 | UNKNOWN（dev／維運） | GP 引擎重置工具 | 無 | 宣告已補；授權仍待核對 | process 管理 adapter |
 | GDAL / PROJ / GEOS / GeoPandas / Shapely | 未採用 | — | — | DEFER | 不得注入 ArcMap/Pro worker | 高 DLL collision 風險 | 尚未完成 OSS-first 評估 | 若採用，獨立 process + project interface |
 | MapLibre GL JS | 尚未採用 | — | BSD-3-Clause（候選，待核對） | DEFER | 未來 map renderer | WebView/renderer dependencies | 需完成 offline/Windows/redistribution POC | Map Visualization Adapter |
 
@@ -15,14 +16,120 @@
 | 原缺口 | 現況 | 證據／位置 |
 |---|---|---|
 | lockfile | ✅ 已補，**本機 Windows 產出**（非雲端跨平台解析） | `requirements.lock`（Py3.9，`excel`+`console`）、`arcmap_mcp_server/requirements.lock`（Py3.13，`mcp[cli]`+`openpyxl`） |
+| CI lockfile | ✅ **已接入 ci.yml 並經當期 CI run 取證** | `requirements-ci.lock`（Py3.9，`excel` + `requirements-dev.txt` pins，本機 Windows pip-compile）；2026-11-06 `ci.yml` 的 lint-fast／safe-battery 已改為 `-r requirements-ci.lock`，safe-battery 另 `pip install -e . --no-deps`；CI run `42228098878`（headSha `4c7fb2a`）兩 job 全綠，log 逐字可證（見下節 R2 三件套）；head `06b293b` 的 PR #18 為 5 條 checks 全 `SUCCESS`（含 `pip-audit + SBOM`） |
 | SBOM | ✅ 已補 | `.github/workflows/dependency-audit.yml` 的 CycloneDX artifact |
 | CVE inventory | ✅ 已補 | 同 workflow 的 pip-audit **硬閘門**；2026-11-05 23:39 +0800 本機對 dev pins 實跑 `pip-audit -r requirements-dev.txt --ignore-vuln PYSEC-2026-1845` →「No known vulnerabilities found, 2 ignored」(exit 0) |
 | native-binary inventory | ✅ 已補 | 下節（MCP SDK transitive，59 檔） |
 
-⚠️ **仍有未結案項**：lockfile 尚未接入 CI 安裝（CI 仍用
-`pip install -e ".[excel,mcp]"` + `-r requirements-dev.txt`）；MCP SDK 的 license 欄位仍為
-「待確認」。因此 `ADOPT/WRAP` 仍不可被視為 release-ready。對新通用能力，必須先完成
+⚠️ **仍有未結案項**（2026-11-06 更新）：
+
+1. **lockfile 已接入 CI 安裝並經當期 run 取證，但仍有殘留風險**：2026-11-06
+   `ci.yml` 兩個 job 已改為 `pip install -r requirements-ci.lock`（safe-battery 另
+   `pip install -e . --no-deps`）。`dependency-audit.yml` **刻意不跟著改**：它在
+   Py3.12 裝 `.[excel,mcp]` 才能把 mcp 這條相依納進 CVE／SBOM；換成 ci lock
+   （不含 mcp）會掉這條覆蓋。`verify_status.py` 的本機 R2 三件套見 ROADMAP
+   「lockfile 接入 CI 的取證」（2026-11-06 21:38:27，0 failed／1560 passed／
+   4 skipped／9 deselected，`test_optional_extras.py` 9 passed）；當期 CI run
+   `42228098878` 兩 job 全綠（1558 passed／6 skipped／9 deselected，平台多 skip
+   2、總數同 1564），audit `42228343676` 以 `workflow_dispatch` 在同 headSha
+   補跑成功。**仍不得據此宣稱 release-ready（R8）**：pip-audit 掃「已安裝環境」
+   而非 lock 檔；`4c7fb2a` 當下 audit 只以 `workflow_dispatch` 補跑、不掛
+   checks，但 head `06b293b` 的 push 已觸發 `pull_request` 事件，PR #18
+   5 條 checks 全綠含 audit（時點差異，詳下節）；`requirements-dev.txt` 仍被
+   `dependency-audit.yml` 直接安裝且是產出 ci lock 的輸入，兩處 pin 改版必須
+   同步，否則會漂移。
+2. **MCP SDK 本體 license 已結案（MIT）**，但下節 38 個 transitive wheel 的完整
+   license review 仍待補。
+3. **pytest 8.4.2 的記名 CVE 豁免（`PYSEC-2026-1845`）在 Py3.9 下無法靠升級移除**：
+   fix 9.0.3 與所有 9.x 都要求 Py≥3.10，須待 M3 升 Python 基準後再處理。
+
+因此 `ADOPT/WRAP` 仍不可被視為 release-ready。對新通用能力，必須先完成
 SPEC §46 的十項評估。
+
+## CI lockfile 取證（2026-11-06）
+
+| R2 三件套 | 內容 |
+|---|---|
+| 取證時間 | `2026-11-06 20:15:57 +0800` |
+| 取證命令 | `"C:\Program Files\Python39\python.exe" -m piptools compile --extra=excel --output-file=requirements-ci.lock pyproject.toml requirements-dev.txt`；另以 `pip install --dry-run --no-deps -r requirements-ci.lock` 驗證 Py3.9 win_amd64 wheel 可解析 |
+| 原始輸出 | 產出 **26 個 pin**（含 `pytest==8.4.2`／`ruff==0.15.21`／`mypy==1.19.1`／`flask==3.1.3`／`psutil==7.2.2`／`openpyxl==3.1.5`；**不含 `mcp`**）；dry-run exit 0，`Would install MarkupSafe-3.0.4 … librt-0.16.0 …` |
+
+邊界：本檔**只含相依、不含專案本體**，CI 若改用仍須另外 `pip install -e .`；
+transitive pin 取自產生當下的 PyPI 解析，可能與開發機已裝版本不同（例：`librt`
+解析為 0.16.0、開發機為 0.13.0，兩者都滿足 mypy 的 `>=0.6.2`）。2026-11-06
+`ci.yml` 安裝指令已切換並補上 `pip install -e . --no-deps`，但**切換本身不等於
+CI run 已驗綠**；此節（20:15 取證）只證明 lock 可產出與可解析，CI 是否安裝成功
+另由下一節的當期 run 結案。
+
+## 當期 CI run 取證（2026-11-06 21:45–21:48 +0800，R2 三件套）
+
+| R2 三件套 | 內容 |
+|---|---|
+| 取證時間 | CI `42228098878`（`push`）21:45:39 → 21:48:38 +0800；Dependency Audit `42228343676`（`workflow_dispatch`）21:47:29 → 21:48:11 +0800；兩者 `headSha` 皆 `4c7fb2a2516197fa697750dc7396d2c9a394d3a9`（＝當時 HEAD＝遠端 head） |
+| 取證命令 | `gh run view 42228098878 --log`／`gh run view 42228343676 --log`／`gh run view <id> --json headSha,event,conclusion,jobs`／`gh pr view 18 --json baseRefName,mergeable,statusCheckRollup` |
+| 原始輸出 | 兩 job 皆 `python -m pip install -r requirements-ci.lock`（safe-battery 另 `pip install -e . --no-deps`）；`All checks passed!`／`Success: no issues found in 91 source files`／`1558 passed, 6 skipped, 9 deselected in 70.08s`／`== pre-commit gate: ALL GREEN ==`；audit `No known vulnerabilities found, 2 ignored`＋`Finished uploading artifact content to blob storage!`。逐字摘錄與 log 路徑見 `ROADMAP.md`「當期 CI run 的 R2 三件套」 |
+
+邊界（R1／R7）：CI 與本機 pytest 數字不同（CI 多 skip 2、總數同 1564），
+不是一致也不是失敗；**此節為 `4c7fb2a` 的時點取證**——當下 audit 只以
+`workflow_dispatch` 補跑、不在 PR checks 上，retarget 到 `main` 這個動作本身
+不觸發它。但之後任一 push 會對 open PR 觸發 `pull_request` 同步事件：head
+`06b293b` 實測產生 `pull_request` 的 CI `42235772260` 與 Dependency Audit
+`42235772438`，PR #18 `gh pr checks` 為 5 條全 pass（含 `pip-audit + SBOM`），
+故「audit 不掛 checks」不是永久結論。pip-audit 掃 Py3.12 的「已安裝環境」
+而非 `requirements-ci.lock` 檔。結案範圍僅「lock 真的被 CI 消費、兩 job 驗綠、
+CVE／SBOM 閘門通過」，**不含**「lock 已被稽核」「真機已驗收」；
+逐次 commit 的最新 checks 一律以 PR #18 為準，本表不追蹤。
+
+## 三份 lockfile 的定位與不合併理由（2026-11-06）
+
+| 檔案 | 誰在用 | Python 基準 | 產出指令 | pin 數 |
+|---|---|---|---|---|
+| `requirements-ci.lock` | `ci.yml` 的 lint-fast + safe-battery（**唯一被安裝流程消費**） | 3.9 / Windows 解析；CI 跑 3.9 與 3.12 | `pip-compile --extra=excel --output-file=requirements-ci.lock pyproject.toml requirements-dev.txt` | 26 |
+| `requirements.lock` | 無安裝流程；runtime（excel + console）稽核快照 | 3.9 / Windows | `pip-compile --extra=console --extra=excel --output-file=requirements.lock pyproject.toml` | 10 |
+| `arcmap_mcp_server/requirements.lock` | 無安裝流程；MCP server 稽核快照 | 3.13 / Windows | `pip-compile --output-file=arcmap_mcp_server/requirements.lock arcmap_mcp_server/pyproject.toml` | 38 |
+
+**1A 之後能否只留一份？結論：不能，維持三份。** 機械盤點（非目測）的 R2 三件套：
+
+- 取證時間：`2026-11-06 21:34:07 +0800`
+- 取證命令：對兩份 Py3.9 lock 各跑
+  `grep -E '^[A-Za-z0-9_.-]+==' <lock> | cut -d= -f1 | tr 'A-Z' 'a-z' | sort`，
+  再以 `comm -23` / `comm -13` / `comm -12` / `wc -l` 比較套件集合。
+- 原始輸出：ci 特有 **23**（`blinker,click,colorama,exceptiongroup,flask,importlib-metadata,iniconfig,itsdangerous,jinja2,librt,markupsafe,mypy,mypy-extensions,packaging,pathspec,pluggy,psutil,pygments,pytest,ruff,tomli,werkzeug,zipp`）；runtime 特有 **7**（`bottle,cffi,clr-loader,proxy-tools,pycparser,pythonnet,pywebview`）；共有 **3**（`et-xmlfile,openpyxl,typing-extensions`）；`26 /tmp/ci_pkgs.txt`、`10 /tmp/runtime_pkgs.txt`、`36 total`。加註後重算 pin 數 `26 / 10 / 38`，兩份 Py3.9 lock 的 `pip install --dry-run --no-deps -r` 皆 exit 0。
+
+兩者差異**不只是 `--extra=excel`**：ci lock 多了 `requirements-dev.txt` 這個輸入
+（23 個 dev 工具與 transitive），卻少了 `--extra=console`（7 個原生視窗相依）。
+強行合成一份只有兩種做法，都有代價：①砍掉 `console` → 交付環境的
+`pywebview`／`pythonnet` pin 消失；②把 `console` + `dev` 塞進同一份 → CI 得在
+Py3.9 裝原生視窗相依，而 `dependency-audit.yml` 在 Py3.12 還要另外裝 mcp，
+等於又回到兩份真相。Py3.13 那份基準不同，更不可能合併。故維持三份，改用檔頭
+「誰在用／Python 幾版／由哪條 pip-compile 指令產出」消除命名誤導。
+
+**1A 的「lock 是否含 `.[excel]` 全部 transitive」查核**（R2 三件套）：
+
+- 取證時間：`2026-11-06 21:36:27 +0800`
+- 取證命令：讀 `openpyxl-3.1.5` wheel 的 METADATA `Requires-Dist`，再對照
+  `requirements-ci.lock` 與 `pyproject.toml` 的 `excel = ["openpyxl"]`。
+- 原始輸出：`Name: openpyxl`／`Version: 3.1.5`／`Requires-Dist: et-xmlfile`；
+  lock 內 `et-xmlfile==2.0.0`（第 27 行）、`openpyxl==3.1.5`（第 52 行）。
+  → `.[excel]` 的唯一 transitive 已在 lock 內，覆蓋完整。
+
+⚠️ **殘留漂移風險（另案，未結案）**：CI 的版本真相已移到
+`requirements-ci.lock`，但 `requirements-dev.txt` 仍被 `dependency-audit.yml`
+直接安裝、且是產出 ci lock 的輸入；改 pin 時必須同步兩處。
+`dependency-audit.yml` 的 `paths` 未含 lock 檔，pip-audit 掃的是「已安裝環境」
+而非 lock 本身，**audit 綠燈不等於 lock 已被稽核**。
+
+## MCP SDK license 取證（2026-11-06）
+
+| R2 三件套 | 內容 |
+|---|---|
+| 取證時間 | `2026-11-06 20:09:08 +0800`（2026-11-05 另由 wheel METADATA 與 PyPI JSON 交叉確認） |
+| 取證命令 | `grep -E "^(Name\|Version\|License\|Classifier: License)" .venv-mcp/Lib/site-packages/mcp-1.30.0.dist-info/METADATA` |
+| 原始輸出 | `Name: mcp`／`Version: 1.30.0`／`License: MIT`／`License-File: LICENSE`／`Classifier: License :: OSI Approved :: MIT License` |
+
+結論：**MCP SDK 1.30.0 本體為 MIT**（三處一致：本機 `.venv-mcp` dist-info、
+下載的 wheel METADATA、PyPI JSON）。此結論**只覆蓋 SDK 本體**；下節 38 個
+transitive wheel 的授權仍需逐一 review，不得據此擴大宣判。
 
 ## Native binary inventory — MCP SDK transitive（2026-11-05 實測）
 
