@@ -31,6 +31,10 @@ name: CI
 # 相容性，並收斂 #2／#3／#4 三支互改 ci.yml 的 Dependabot PR。
 # setup-python v7 是否仍供 Python 3.9 預建版、cache: pip 是否可用，
 # 一律以本 commit 的當期 CI run 為準；未驗綠前不宣判（R1/R2/R8）。
+#
+# 2026-11-07：本 lock 與 requirements-dev.txt 的一致性由
+# tests/test_dev_pin_lock_consistency.py 機械把關（#19 假綠燈，D-036）——
+# 只改 dev.txt 卻沒重新 pip-compile，安全電池會轉紅。
 
 on:
   push:
