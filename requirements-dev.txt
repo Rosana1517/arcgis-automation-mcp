@@ -24,7 +24,7 @@ pytest==8.4.2
 
 # ruff / mypy：見上方 2026-11-05 開發機取證：
 ruff==0.15.21
-mypy==1.19.1
+mypy==1.20.2
 
 # psutil：被根目錄 reset_gp_engine.py 匯入（另有 .tmp/ 探針）；
 # arcmap_mcp_server/server.py 並未匯入它——2026-11-06 以
