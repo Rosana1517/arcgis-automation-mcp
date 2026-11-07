@@ -1,0 +1,22 @@
+#!/bin/sh
+# P0-5：pre-commit 閘門。**這是被 git 追蹤的單一來源**，請勿改 .git/hooks/ 副本。
+#
+# 安裝（每個 clone 只需一次，見 SETUP_LOCAL.md §3.1）：
+#     python scripts/install_hooks.py
+# 它把 core.hooksPath 指到 .githooks/，git 從此直接執行本檔，不複製、不留
+# 第二份未追蹤副本；改這裡就是改所有人的 gate。
+#
+# 實際檢查全交給 scripts/precommit_gate.py（ruff → mypy → pytest），排除：
+#   - marker: realmachine / gp / dist_smoke（需真機、GP 引擎、最新 EXE）
+#   - tests/FLAKY_REGISTRY.txt 登記的 flaky（R5）
+# D-038：gate 以 sys.executable -m 呼叫三個工具，所以「跑 hook 的 Python」
+# 就是跑 ruff／mypy／pytest 的 Python；直譯器缺模組時 gate fail-closed 回 2。
+set -e
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+if command -v python >/dev/null 2>&1; then
+    PY=python
+else
+    PY=python3
+fi
+exec "$PY" scripts/precommit_gate.py

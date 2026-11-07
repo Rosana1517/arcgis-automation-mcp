@@ -57,10 +57,16 @@
 > **工具版本由直譯器決定，不由 PATH（D-038）**：`precommit_gate.py` 的三個工具
 > 都以 `sys.executable -m` 呼叫，所以「跑 gate 的 Python」就是「跑 ruff／mypy／pytest
 > 的 Python」。本機基准是 Py3.9；若直譯器缺這三個模組，gate 會直接 fail-closed
-> 回 2 並印出提示，不會讓 INTERNALERROR 冒充測試失敗。注意 `.git/hooks/pre-commit`
-> **未被 git 追蹤**，它仍用裸 `python` 啟動 gate——本機 commit 仍需把 Py3.9 放在
-> PATH 最前（`PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8`），
-> 但**不再需要**連兩個 Scripts 目錄一起置前；新 clone 需自行安裝 hook。
+> 回 2 並印出提示，不會讓 INTERNALERROR 冒充測試失敗。因此本機 commit 只需把
+> Py3.9 放在 PATH 最前（`PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8`），
+> **不再需要**連兩個 Scripts 目錄一起置前。
+>
+> **hook 是版本控管內的單一來源（D-039）**：模板＝`.githooks/pre-commit`（有執行位元），
+> 每個 clone 跑一次 `python scripts/install_hooks.py` 設定 `core.hooksPath=.githooks`；
+> 不要再改 `.git/hooks/` 裡的舊副本（它不被追蹤、且會被 hooksPath 蓋過）。
+> 護欄 `tests/test_precommit_hook_is_managed.py` 只保證模板存在／被追蹤／可執行／
+> 只委派給單一 gate，**不保證**每台開發機真的跑過安裝器（本機 `.git/config` 不在版控），
+> 也**不代表 CI 跑 hook**——CI 是直接呼叫 `scripts/precommit_gate.py`。
 
 `verify_status.py` 會把 `deselected` 實測數字印進快照；**看到 0 就是排除項沒生效**
 （marker 被改名或 pytest 崩在收集階段），該快照不可作為全綠依據。

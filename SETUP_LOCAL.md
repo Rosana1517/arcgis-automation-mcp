@@ -50,6 +50,20 @@ ArcPy 不經 pip（由 ArcGIS 安裝提供）。只裝 pip 可得的 extras 與 
 - **`mcp` extra 需 Python ≥3.10，裝不進 3.9**；`arcmap_mcp_server` 以 try/except 守衛、不強制。
   真要跑 MCP server，另建 Py3.10+ 環境裝 `.[mcp]`。
 
+### 3.1 安裝 pre-commit 閘門（每個 clone 一次）
+
+```bat
+"C:\Program Files\Python39\python.exe" scripts\install_hooks.py
+```
+
+這支只設定本機 `.git/config` 的 `core.hooksPath=.githooks`，**不複製檔案**：
+git 會直接執行版本控管內的 `.githooks/pre-commit`，它再委派給單一 gate
+`scripts/precommit_gate.py`（ruff → mypy → pytest 安全電池，排除真機／GP／EXE marker）。
+設定是本機狀態、不在版控，所以每台開發機都要跑一次；CI 不經 hook、直接呼叫 gate。
+
+> commit 時請讓 Py3.9 排在 PATH 最前（見 `AGENTS.md`）：gate 的三個工具都綁
+> `sys.executable -m`，跑 gate 的直譯器就是跑測試的直譯器（D-038）。
+
 ---
 
 ## 4. 必須自備的本機檔（都不在 git）

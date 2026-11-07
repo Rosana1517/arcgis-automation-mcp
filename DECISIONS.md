@@ -265,3 +265,69 @@
   `NOT_TESTED`，**不得據此宣稱 release-ready**。
 - **狀態靠生成（R3）**：本節綁定 `20:15:46` 快照與當時 head；之後任何 commit
   讓 head 漂移時，最新 checks 一律重新生成，本節不回填、不當永久綠燈。
+
+---
+
+## D-039：pre-commit hook 納入版本控管（universal-code-review A 類，2026-11-07）
+
+**決議**：把 gate 的啟動點從「未追蹤的本機 `.git/hooks/pre-commit`」改成
+**被追蹤、可執行、單一來源**的 `.githooks/pre-commit`；安裝方式為
+`python scripts/install_hooks.py` 設定 `core.hooksPath=.githooks`，**不複製**
+檔案。D-038 附錄「未結邊界：hook 未被 git 追蹤、新 clone 需自行安裝」在此
+結案（D-038 原文保留為時點記錄，不回填）。**不改 gate 的排除邏輯、不停
+lint、不改既有測試**。
+
+- **變更檔案**：新增 `.githooks/pre-commit`（index mode `100755`）、
+  `scripts/install_hooks.py`、`tests/test_precommit_hook_is_managed.py`；
+  同步 `AGENTS.md` 工具版本段、`SETUP_LOCAL.md` §3.1、
+  `tests/test_precommit_gate_tool_binding.py` 檔頭（D-038 的過時断言行）。
+- **為何不用複製到 `.git/hooks/`**：會產生第二份未追蹤副本，改模板忘同步就
+  回到「本機有、新 clone 沒有」。`core.hooksPath` 讓 git 直接執行版控內檔案。
+- **取證 R2 三件套**（本機 Windows / Py3.9）：
+  - 取證時間：`2026-11-07 20:34:25`（GMT+8）；快照檔
+    `.tmp/status_snapshot_20261107_203549.{md,json}`
+  - 取證命令：
+    ```
+    PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 PYTHONUTF8=1 git hook run pre-commit
+    PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 "C:\Program Files\Python39\python.exe" verify_status.py
+    PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 "C:\Program Files\Python39\python.exe" -m pytest tests/test_precommit_hook_is_managed.py -q -p no:cacheprovider
+    git ls-files -s -- .githooks/pre-commit
+    ```
+  - 原始輸出（逐字摘錄）：
+    ```
+    [git hook run] 工具直譯器：C:\Program Files\Python39\python.exe
+    [git hook run] 排除 marker：realmachine, gp, dist_smoke ／ 排除 flaky：（無）
+    [git hook run] == ruff (lint) == All checks passed!
+    [git hook run] == mypy (型別檢查) == Success: no issues found in 91 source files
+    [git hook run] 1577 passed, 4 skipped, 9 deselected in 78.94s (0:01:18)
+    [git hook run] == pre-commit gate: ALL GREEN ==            exit code = 0
+    [git ls-files -s] 100755 a3ac420cf9325158ca9436de763d98edb83bf089 0  .githooks/pre-commit
+    [定向護欄] 4 passed in 0.15s
+    [verify_status.py] 生成时间：2026-11-07 20:34:25（GMT+8）
+    实际 deselected：9
+    全量（安全电池）：0 failed / 1577 passed / 4 skipped / 9 deselected
+    EXE 新鲜度护栏（dist_exe_smoke）：0 failed / 6 passed
+    GP 引擎：NOT_PROBED
+    [written] .tmp/status_snapshot_20261107_203549.md / .json
+    ```
+    `deselected = 9 ≠ 0`，排除項生效；全集 passed 由 D-038 的 1573 增至
+    1577，恰為新護欄 4 項。`git hook run` 同時證明 `core.hooksPath=.githooks`
+    解析成功、執行位元有效、且執行的就是受管模板（非 `.git/hooks/` 舊副本）。
+- **紅綠負向驗證**：把模板尾端故意加上 `pytest -q -m "not gp"` 模擬第二份
+  gate → `1 failed, 3 passed`，訊息
+  `AssertionError: hook 不得自己維護第二份工具／排除清單`；
+  以 `.tmp/d039_hook_backup` 還原後 `git diff --exit-code -- .githooks/pre-commit = 0`、
+  定向護欄回到 `4 passed`。護欄第 4 項另為純函式負向自證（自己跑
+  pytest／ruff、或完全不委派 gate 都必須被判 `False`）。
+- **如實記載的環境雜訊**：兩次 pytest 結束都印
+  `Error in atexit._run_exitfuncs: PermissionError: [WinError 5] ...
+  pytest-of-Tong\pytest-2700`，exit code 仍為 0、`ALL GREEN`。依 R7 只描述、
+  **不宣判已修復**；與 `file_mutex.try_create` 的 `O_EXCL` race 是不同件事。
+- **覆蓋邊界（R1／R8）**：護欄只保證模板存在／被追蹤／`100755`／只委派給
+  `scripts/precommit_gate.py`，以及安裝器的 `git config` 命令形狀。
+  **不保證**每位開發者真的跑過安裝器（本機 `.git/config` 不在版控、不進 PR）、
+  **不代表 CI 跑 hook**（CI 直接呼叫 gate）、不重跑 ruff／mypy／pytest、
+  不連網。CI 上 `-m ruff` 是否可用仍需 push 後由 `safe-battery` 重新生成。
+- **狀態靠生成（R3）**：本節綁定 `20:34:25` 快照與當時 head；head 漂移後
+  最新 checks 一律重新生成，不回填、不當永久綠燈。GP `NOT_PROBED`、真機
+  `NOT_TESTED`，**不得據此宣稱 release-ready**。

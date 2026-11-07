@@ -8,8 +8,8 @@ Py3.9 user Scripts（8.4.2）前面，於是 Py3.9 的 gate 叫到 Py3.12 的 py
 
 **覆蓋邊界**：本檔攔截 `subprocess.run`，只驗證 gate 組出的 argv 與 fail-closed
 行為，**不真的執行** ruff／mypy／pytest，不連網、不跑 pip-compile；不證明
-`-m` 版本與 `requirements-ci.lock` 一致（由 CI 安裝後生成），不證明
-`.git/hooks/pre-commit` 被版本控制（它沒有，見 D-038 附錄）。
+`-m` 版本與 `requirements-ci.lock` 一致（由 CI 安裝後生成）。hook 是否為
+版本控管內的單一來源由 D-039 的 `tests/test_precommit_hook_is_managed.py` 另守。
 """
 from __future__ import annotations
 
