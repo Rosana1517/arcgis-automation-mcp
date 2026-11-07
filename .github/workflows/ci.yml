@@ -25,6 +25,12 @@ name: CI
 # 已先以 pip download --platform manylinux2014_x86_64 --python-version 312
 # 驗證 26 個 pin 全數有可安裝 wheel（R2 取證見 PR #18）。跨平台是否真綠仍以
 # 當期 CI run 為準，未取證前不得宣稱；AGENTS.md R1/R2/R8。
+#
+# 2026-11-07：actions/checkout v4、setup-python v5 已被 runner 強迫以
+# Node.js 24 執行（run 42334898879 annotations 逐字），故一次升到 v7 對齊
+# 相容性，並收斂 #2／#3／#4 三支互改 ci.yml 的 Dependabot PR。
+# setup-python v7 是否仍供 Python 3.9 預建版、cache: pip 是否可用，
+# 一律以本 commit 的當期 CI run 為準；未驗綠前不宣判（R1/R2/R8）。
 
 on:
   push:
@@ -45,8 +51,8 @@ jobs:
     name: 快速 lint（先行燈）
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           # ruff 是獨立二進位，跑它的 Python 版本無關緊要；ubuntu-latest（26.04）
           # 已無 Python 3.9 預建版，故這裡用 3.12。權威 lint 仍在 Windows/Py3.9 的
@@ -75,8 +81,8 @@ jobs:
       PYTHONIOENCODING: "utf-8"
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.9"
           cache: pip

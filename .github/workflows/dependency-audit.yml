@@ -42,8 +42,8 @@ jobs:
     name: pip-audit + SBOM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           # 稽核用 3.12（非基準 3.9）：ubuntu-latest 已無 3.9 預建版，且 3.12 能裝上
           # mcp[cli]（需 >=3.10），讓 CVE 掃描與 SBOM 把 mcp 這條相依也納入。
@@ -68,7 +68,7 @@ jobs:
       - name: 產出 SBOM（CycloneDX JSON）
         run: cyclonedx-py environment --output-format JSON --output-file sbom.cyclonedx.json
       - name: 上傳 SBOM 作為 artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sbom-cyclonedx
           path: sbom.cyclonedx.json
