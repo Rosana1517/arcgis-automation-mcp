@@ -130,6 +130,13 @@ Py3.9 裝原生視窗相依，而 `dependency-audit.yml` 在 Py3.12 還要另外
 `dependency-audit.yml` 的 `paths` 未含 lock 檔，pip-audit 掃的是「已安裝環境」
 而非 lock 本身，**audit 綠燈不等於 lock 已被稽核**；這兩項仍屬未結案。
 
+**覆蓋邊界（2026-11-07，D-037）**：`tests/test_runtime_lock_freshness.py` 為
+`requirements.lock`／`arcmap_mcp_server/requirements.lock` 各補一條頂層 pin ↔
+來源宣告的純文字保鮮護欄；**本類護欄只比對頂層 pin 文字，不涵蓋 transitive**
+（transitive 那層由 dependabot + `dependency-audit.yml` 的 pip-audit 守）。
+它不證明 lock 可安裝、不證明 pip-audit 掃過 lock 檔本身；取證三件套見
+`DECISIONS.md` D-037 附錄與該護欄的 commit message。
+
 ## MCP SDK license 取證（2026-11-06）
 
 | R2 三件套 | 內容 |

@@ -107,3 +107,5 @@ gui-redesign/bridge/labels.json
 scratchpad/
 .tmp_pytest_full.log
 .oil-ui/
+# 本機工具設定（含絕對路徑與個人 venv 位置），非產品碼；與 .workbuddy-ai/ 同類。
+.codex/

@@ -37,6 +37,7 @@
 | D-034 | 2026-11-06 | M2 治理軌道收斂為**單一 PR**：`local/optional-extras-root-scan-20261106`（PR #18）是唯一來源，其 base 由 `local/requirements-ci-lock-20261106` 改指 `main`；#15／#16 **關閉但不合併**，並刪除兩條遠端＋本地分支；#17（dependabot Py3.9 ignore）維持獨立 PR。lock 命運選 **1A**：`ci.yml` 兩個 job 真的改吃 `requirements-ci.lock`（不採「稽核快照」降級）；ROADMAP 的 ✅ 只在補齊 R2 三件套後恢復，且明確限定「不含當期 CI run」 | 三條分支原為線性堆疊（#15→#16→#18），個別合併會重複套用同一批 commit；堆疊的 base≠main 也讓 `dependency-audit.yml`（`pull_request.branches:[main]`）完全沒跑過 pip-audit／SBOM。`requirements-ci.lock` 名為 ci 卻無任何流程消費，與 ROADMAP 的 ✅ 矛盾，故選 1A 而非純文件降級 | commits `26bea3e`（ci.yml 切換）／`5887eb5`（三份 lock 檔頭與不合併評估）／`2cc0d68`（verify_status R2 取證）／本筆（收斂決議）；`verify_status.py` 2026-11-06 21:38:27 → 0 failed／1560 passed／4 skipped／9 deselected，`test_optional_extras.py` 9 passed；**retarget 後的 CI run 與 pip-audit／SBOM 是另一次取證，未產生前不得宣稱完整 CI 全綠（R8）** | ACCEPTED（使用者 2026-11-06 核准 1A＋雙 job＋關 PR 刪分支） |
 | D-035 | 2026-11-07 | 結束「只開不合併」階段，把 M2 治理軌道真正併入 `main`：#18 → `f5d32d7`（11:38:01）、#17 → `2e154cb`（11:47:29）、#20 → `d2ede03`（11:55:10），三支皆以 **merge commit** 保留逐筆取證脈絡。#17 的 dependabot ignore 由 `"*"` **改窄**為只列 `mypy`／`pytest` 並補 M3 到期條件；actions v4/v5→v7 由**一筆 commit**（`1e504ee`）改齊 7 處，#2／#3／#4 附 R2 取證**關閉但不合併** | R4 新鮮度倒數（11-06 本機快照 21:38、CI 22:47 到期）；#2／#3 互改 `ci.yml` 相鄰行且 #18 已改同區塊，越晚收斂衝突越大；`"*"` 通配會連 Py3.9 下合理可裝的大版本一起擋，且對 github-actions 完全無效；main 的 push run `42334898879` annotations 逐字顯示 v4/v5 已被迫跑 Node.js 24 | 合併前本機 `verify_status.py` 2026-11-07 11:35:48 → `0 failed／1560 passed／4 skipped／9 deselected`；#18 head `c12fc81` 5 條 checks 全 pass（含 `pip-audit + SBOM`）；#17 head `33b2d1b` 5 條 checks 全 pass（含 `.github/dependabot.yml pass 1s`，Dependabot 自驗 YAML）；#20 head `1e504ee` 5 條 checks 全 pass，log 逐字 `python-version: 3.9` → `Install Python 3.9.13 ...` → `== pre-commit gate: ALL GREEN ==`；main `d2ede03` 的 push CI `42336129970`／audit `42336129987` 皆 `success`。**#19 假綠燈（本決策當下另案未結，後由 D-036 處置）**：其 5 條 checks 全 pass，但 CI log 是 `Collecting mypy==1.19.1 (from -r requirements-ci.lock (line 48))`，沒測到自己改的 1.20.2 | ACCEPTED（使用者 2026-11-07 核准合併 #18＋改窄 #17＋actions v7＋補文件） |
 | D-036 | 2026-11-07 | #19（`mypy 1.19.1→1.20.2`）**關閉但不合併**；改以 `tests/test_dev_pin_lock_consistency.py` 把「`requirements-dev.txt` 的 pin ↔ `requirements-ci.lock`」釘成機械護欄，另附 pyproject `dev` extra 名稱一致與 `ci.yml` 真的吃 lock 兩條。**不放大 dependabot ignore 到 semver-minor** | #19 的 5 條 checks 全 pass 是假綠燈：CI 吃 ci lock，log 逐字 `Collecting mypy==1.19.1`，根本沒裝到 1.20.2；1.20 起需 Py≥3.10，Py3.9 基準也裝不了。把 ignore 放大雖能擋這支 PR，但會連 M3 升基準後合理可裝的版本一起擋，且治不了「人為改 dev.txt 忘了重新 pip-compile」；護欄直接讓宣告不一致轉紅，是治本且可逆的做法 | 護欄 5 項定向測試綠，並經**紅綠負向驗證**：把 dev.txt 的 mypy 改成 1.20.2 → `1 failed, 4 passed`，錯誤訊息 `mypy：dev=1.20.2／ci lock=1.19.1`，且該 diff 的 blob 雜湊與 #19 完全相同（`306b69f..91c11f9`）；還原後 `git diff --exit-code requirements-dev.txt = 0`、複跑 `5 passed`。R2 三件套見下附錄 | ACCEPTED（使用者 2026-11-07 核准「關 #19 不合併＋加一致性護欄」） |
+| D-037 | 2026-11-07 | 補齊 D-036 的對稱性缺口（P3）：為兩份「無安裝流程消費」的 runtime lock 各加一條頂層 pin ↔ 來源宣告的純文字保鮮護欄（`tests/test_runtime_lock_freshness.py`，4 項），另附解析器自證與「故意塞不一致→assert 咬」的負向自證；`OSS_COMPONENTS.md` 與測試檔頭同步寫明覆蓋邊界；`.codex/` 本機工具設定加入 `.gitignore` | 先 grep `tests/` 與 `arcmap_mcp_server/tests/` 確認兩份 lock 確實零測試覆蓋才動手（若已有人補過就停手）。`requirements.lock`（Py3.9 excel+console）與 `arcmap_mcp_server/requirements.lock`（Py3.13）都是「來源宣告→pip-compile→快照」的產物，來源改了沒重編過去無人擋。純文字比對，不連網、不跑 pip-compile（CI 離線、不拖慢全集） | 正向 `4 passed`；負向 A／B／C 分別把 arcmap `openpyxl>=3.2,<4`、root `pywebview>=7`、`pywebview-ng` 塞進來源 → 各 `1 failed, 3 passed`，訊息逐字含「快照版 … vs 來源版 …」；暫讓 `_compare` 恆回空 list → 負向自證轉紅。全部還原後 `git diff --exit-code` = 0。R2 三件套見下附錄 | ACCEPTED（使用者 2026-11-07 指示，P3 純對稱性） |
 
 ## D-034 附錄：分支包含關係取證（2026-11-06，R2 三件套）
 
@@ -129,3 +130,64 @@
 - **狀態靠生成（R3）**：本節取證綁定護欄加入當下的本機環境；之後任何 commit
   讓 head 漂移時，最新 checks 一律以當期 `gh pr checks`／`gh run list`／
   `python verify_status.py` 重新生成，本節不回填、不當永久綠燈。
+
+## D-037 附錄：兩份 runtime lock 保鮮護欄取證（2026-11-07，R2 三件套）
+
+- **取證時間**：`2026-11-07 18:49:22 +0800`（`python verify_status.py` 的生成時間；
+  步驟 1 grep 與正負向驗證落在 `18:38～18:51 +0800`）。
+- **取證命令**：
+  ```
+  grep -nE "requirements\.lock|requirements-ci\.lock|pip-compile" \
+      tests/ arcmap_mcp_server/tests/
+  PYTHONIOENCODING=utf-8 "C:\Program Files\Python39\python.exe" -m pytest \
+      tests/test_runtime_lock_freshness.py -q -p no:cacheprovider
+  ruff check tests/test_runtime_lock_freshness.py
+  PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 \
+      python scripts/precommit_gate.py
+  PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 \
+      python verify_status.py
+  git diff --exit-code -- pyproject.toml arcmap_mcp_server/pyproject.toml
+  ```
+- **原始輸出**（逐字摘錄關鍵行）：
+  ```
+  [步驟 1] tests/ 唯一命中 tests/test_dev_pin_lock_consistency.py（只管 ci lock）；
+           arcmap_mcp_server/tests/ 對 requirements/lock/pip-compile 零命中
+  4 passed in 0.20s                        ← 新護欄正向（18:51:16）
+  1 failed, 3 passed in 0.24s              ← 負向 A：arcmap openpyxl>=3.2,<4
+  E   openpyxl 快照版 3.1.5 vs 來源版 >=3.2,<4（未落在宣告範圍）
+  1 failed, 3 passed in 0.22s              ← 負向 B：root pywebview>=7
+  E   pywebview 快照版 6.2.1 vs 來源版 >=7（未落在宣告範圍）
+  1 failed, 3 passed in 0.22s              ← 負向 C：root pywebview-ng
+  E   pywebview 快照版 6.2.1 vs 來源版 <未宣告>
+  E   pywebview-ng 快照版 <缺 pin> vs 來源版 <僅宣告名稱>
+  1 failed, 3 passed in 0.21s              ← 負向 D：_compare 恆回空 list
+  E   AssertionError: 漂移沒被抓到，護欄已失效：[]
+  git diff --exit-code -- pyproject.toml arcmap_mcp_server/pyproject.toml = 0
+  4 passed in 0.14s                        ← 完整還原後複跑
+  All checks passed!                       ← ruff
+  == pre-commit gate: ALL GREEN ==         ← gate
+  1569 passed, 4 skipped, 9 deselected in 111.70s
+
+  [verify_status.py] 生成时间：2026-11-07 18:49:22（GMT+8）
+  实际 deselected：9
+  全量（安全电池）：0 failed / 1569 passed / 4 skipped / 9 deselected
+  EXE 新鲜度护栏（dist_exe_smoke）：0 failed / 6 passed
+  GP 引擎：NOT_PROBED
+  [written] .tmp/status_snapshot_20261107_185050.md
+  [written] .tmp/status_snapshot_20261107_185050.json
+  ```
+  （`deselected = 9`、`exclusion_effective = True` 同見該 JSON。全集 passed 由
+  D-036 後的 1565 增至 1569，恰為新護欄 4 項。）
+- **過程如實記載**：初版 `_read_direct_pins` 逐字比對 `(pyproject.toml)`，
+  漏掉 arcmap lock 寫的是 `(arcmap_mcp_server/pyproject.toml)` → 首跑
+  `2 failed, 2 passed`（`MCP lock 的直接來源 pin 解析異常：[]`）；改為
+  `pyproject.toml)` 收尾判斷後才全綠。解析器自證正是為這類格式差異而留。
+- **護欄測了什麼／沒測什麼（R1／R7／R8）**：只做純文字宣告比對——兩份 lock
+  的頂層 pin（`# via …pyproject.toml`）名稱集合須等於來源宣告（root pyproject
+  的 `excel`／`console` extras；arcmap 的 `[project].dependencies`），且精確版本
+  須落在來源宣告範圍內。**只比頂層 pin 文字，不涵蓋 transitive**（transitive
+  由 dependabot + `dependency-audit.yml` 的 pip-audit 守）。不證明 lock 可安裝、
+  不證明版本在對應 Python 基準可解析、不證明 pip-audit 掃過 lock 檔本身；
+  GP `NOT_PROBED`、真機 `NOT_TESTED`，**不得據此宣稱 release-ready**。
+- **狀態靠生成（R3）**：本節綁定 `18:49:22` 快照與當時 head；之後任何 commit
+  讓 head 漂移時，最新 checks 一律重新生成，本節不回填、不當永久綠燈。
