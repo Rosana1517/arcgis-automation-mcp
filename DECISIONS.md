@@ -384,3 +384,71 @@ lockfile 列版本口徑，並新增「Transitive license metadata 盤點（D-04
 證據；`import arcpy` → `RuntimeError: NotInitialized`、GP 探針 ERROR、
 `-m realmachine` 3 失敗、Phase 1 Gate **No-Go** 全部未解除。
 SBOM／CVE 到位**不等於**可宣稱 release-ready 或正式商用。
+
+## D-041：`file_mutex.try_create` Windows `O_EXCL` 競爭修復（D 類，2026-11-08）
+
+### Finding（path:line）
+
+- 位置：`src/arcgis_automation/file_mutex.py:113-123`（修復前 `try_create`）。
+- 預期：兩個行程同時 `O_EXCL` 建同一把鎖，後到者回 False，由上層 deadline 收尾。
+- 現況：只 catch `FileExistsError`；Windows sharing violation 拋
+  `PermissionError` 會一路冒泡讓子行程 crash。
+- 證據：CI run `42223102575` 的 `test_same_runtime_serialized_cross_process`
+  `1 failed / 1557 passed`，本機連跑 8 次全綠、重跑即 pass；`tests/` 對
+  `file_mutex` 零覆蓋（2026-11-08 `grep` 無命中）。
+- 呼叫鏈：`runtime_lane.py:177-191` 的 `_acquire_cross_process` 與
+  `workspace_lock.py:129-140` 的 while **都只處理「回 False」**，沒人接例外；
+  兩者各有 deadline／timeout（前者另有 cancel_token），所以「回 False」
+  不會無限轉。
+- 嚴重度：**P1**（併發下子行程 crash，間歇、平台相關）。
+
+### 最小修法
+
+`try_create` 的 `except FileExistsError` 改為
+`except (FileExistsError, PermissionError)`，把競爭造成的 WinError 5 視為
+「沒搶到」。**不**改上層迴圈、**不**暫停 lint、**不**登
+`FLAKY_REGISTRY.txt`（R5「能修就修，別登 flaky」）、**不**把
+`FileNotFoundError` 等其他 OSError 一起吞掉。docstring 明寫語意限制：若父
+目錄真的無寫入權限，最終會被上層報成 busy／timeout 而非權限錯誤——與其讓
+子行程 crash，不如讓既有逾時機制收尾。
+
+### 新護欄：`tests/test_file_mutex_permission_race.py`（5 項）
+
+| # | 測試 | 目的 |
+|---|---|---|
+| 1 | `test_permission_error_from_os_open_is_treated_as_lost_race` | 核心修法：mock `os.open` 拋 `PermissionError(13)` → 回 False、不建檔、不拋 |
+| 2 | `test_file_exists_error_still_returns_false` | 既有語意不回歸 |
+| 3 | `test_successful_create_still_writes_payload` | 無競爭時仍真的建檔並寫入 payload |
+| 4 | `test_other_oserror_still_propagates` | `FileNotFoundError` 仍如實拋，證明沒有過度吞例外 |
+| 5 | `test_workspace_lock_reports_busy_when_create_always_loses` | 上層邊界：`try_create` 恆回 False 時 `timeout=0.0` 立刻報 `WorkspaceBusyError`，不會無限轉；鎖目錄導向 `tmp_path` |
+
+### 紅綠負向驗證（R2 三件套）
+
+| 項目 | 內容 |
+|---|---|
+| 取證時間 | 2026-11-08 13:06:16（GMT+8，快照）；定向／負向驗證 13:0x +0800 |
+| 取證命令 | `"/c/Program Files/Python39/python.exe" -m pytest -q tests/test_file_mutex_permission_race.py -p no:cacheprovider`；`cp src/arcgis_automation/file_mutex.py .tmp/d041_file_mutex_backup` → 暫改 `except` → 重跑 → `cp` 還原 → `diff -q` |
+| 原始輸出 | 正向 `5 passed in 0.17s`；既有 `tests/test_workspace_lock.py` `7 passed in 3.38s`；**負向**（退回 `except FileExistsError`）`1 failed, 4 passed in 0.34s`、`FAILED ...::test_permission_error_from_os_open_is_treated_as_lost_race` + `E PermissionError: [Errno 13] Access denied`；還原後 `diff -q = 0（完全一致）`、定向重跑 `5 passed in 0.17s`、`grep except` 回到 `131:    except (FileExistsError, PermissionError):` |
+
+R2 狀態快照：`python verify_status.py` → `0 failed / 1582 passed /
+4 skipped / 9 deselected`（`1582 = 1577 + 5` 恰為新護欄）、EXE 新鮮度
+`0 failed / 6 passed`、GP `NOT_PROBED`；
+`.tmp/status_snapshot_20261108_130750.{md,json}`。
+
+### 覆蓋邊界（R1／R7／R8）
+
+- 護欄用 mock 模擬 `os.open` 例外，**不重現真實 Windows 雙行程 sharing
+  violation**，不證明真機上不會再有其他 `OSError`，也不證明目錄權限不足時
+  會給出正確訊息（docstring 已記語意限制）。CI Windows runner 下一次
+  `test_same_runtime_serialized_cross_process` 仍需重新生成才算時點證據。
+- atexit 的 `PermissionError: [WinError 5] ... pytest-of-Tong\pytest-2700`
+  在正向／負向／快照三次皆出現，`exit code = 0`、`ALL GREEN`；屬 pytest
+  暫存目錄清理的環境雜訊，依 R7 **只描述、不宣判已修復**，且與本 race 無關。
+- **EXE 不需重建（R6 反證）**：`tests/test_dist_exe_smoke.py::_bundled_sources()`
+  實測 66 個會進 bundle 的來源檔，`file_mutex.py` **不在其中**（CLI EXE 的
+  import 閉包不含 host 端鎖原語），所以改它不該讓
+  `test_exe_is_newer_than_all_sources` 轉紅；2026-11-08 快照 EXE 新鮮度
+  `0 failed / 6 passed` 是正確行為、**不是**漏重建。
+  `dist/arcgis_automation_smoke_test_cli.exe` mtime 仍為 2026-11-05 23:17。
+- 真機 `NOT_TESTED`、GP `NOT_PROBED`、Phase 1 Gate **No-Go** 全未解除；
+  本修復是程式碼正確性（R1 左側），不得據此宣稱 release-ready。

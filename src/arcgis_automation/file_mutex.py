@@ -111,10 +111,24 @@ def is_stale(holder: dict[str, Any]) -> bool:
 
 
 def try_create(path: Path, payload: dict[str, Any]) -> bool:
-    """`O_EXCL` 建鎖檔；已存在回 False（不拋例外，交給呼叫端判斷是否 stale）。"""
+    """`O_EXCL` 建鎖檔；已存在／被並行行程搶先時回 False（不拋例外）。
+
+    Windows 上兩個行程同時 `O_EXCL` 建同一把鎖時，後到者除了
+    `FileExistsError` 還可能拿到 `PermissionError`（WinError 5／sharing
+    violation）——那是**競爭**，不是權限設定錯誤。舊版只 catch
+    `FileExistsError`，例外會一路冒泡讓子行程 crash；`_acquire_cross_process`
+    與 `workspace_lock` 的 while 都只處理「回 False」，沒人接得住。因此這裡
+    把 `PermissionError` 也當成「沒搶到」，交給上層的 deadline／timeout 與
+    cancel_token 收尾（見 D-041 的紅綠驗證）。
+
+    ⚠️ 語意邊界：若父目錄**真的**沒有寫入權限，`os.open` 同樣會拋
+    `PermissionError`，最終會被上層報成 busy／timeout 而非權限錯誤。這是
+    刻意接受的限制——與其讓子行程 crash，不如讓既有逾時機制收尾；要診斷
+    請檢查鎖目錄 ACL。`FileNotFoundError` 等其他 OSError 仍照常拋出。
+    """
     try:
         fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
+    except (FileExistsError, PermissionError):
         return False
     try:
         os.write(fd, json.dumps(payload, ensure_ascii=True).encode("utf-8"))

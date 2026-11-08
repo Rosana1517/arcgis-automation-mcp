@@ -41,6 +41,20 @@
 | KF-033 | GP 中途送達的取消被 GIL 競賽吞掉：arcpy 的 `Buffer_analysis` 全程持 GIL，stdin watcher 執行緒雖在 GP 中途就收到 CANCEL_REQUEST 的位元組卻排不到 GIL，旗標遲至 GP 返回後 ~5ms 才設上；而兩個檢查點緊隨 GP 返回在微秒級執行——「GP 中途取消」因此恆降級成正常 succeeded（輸出留在磁碟，`_discard_partial_output` 永不觸發），且 `cancel_run` 把正常收尾的 FINISHED 誤報成 `cancelled_cooperatively`（真機 run1/run2 實測：cancel 落 GP 中段，事件鏈為 `RunFinished{status: succeeded}`、無 CANCEL_ACK/CLEANUP）。KF-016 的真機收尾演練因此兩度 FAIL | `src/arcgis_automation/arcmap_buffer_worker.py`（`_await_cancel`：兩個檢查點前的有界確認窗口，0.3s/10ms 輪詢旗標，poll 的 sleep 讓出 GIL 給 watcher）、`src/arcgis_automation/worker_process.py`（`_finished_payload` + `finished_status` 屬性）、`src/arcgis_automation/execution_runtime.py`（cancel_run 合作分支辨別 `handle.finished_status`：succeeded/failed → already_finished，不謊報） | ArcMap 10.4.1 | 真機（`realmachine_cancel_acceptance.py`，10k 點 500m Buffer，probe 實測 boot 7.8s/GP 16s/T_total 23.8s）+ 單元（`test_cancel_race_kf033.py` 4 項確定性模擬競賽） | GP 中途的取消在 GP 返回後的檢查點被忠實執行（CANCEL_ACK + CLEANUP{cleaned} + FINISHED{cancelled}，部分輸出連家族清除）；取消遲於最後檢查點時 cancel_run 回 already_finished | 修復後真機 4/4（`.tmp/kf016_cancel_run3.log`）：case1 合作取消落 GP 中段 → CANCEL_ACK+CLEANUP+FINISHED{cancelled}+輸出清除；case2 強制（grace 2s，GP 未完）→ kill → RUN_CANCEL_TIMEOUT+FINISHED{cancelled}+輸出移除；case3 not_active | 無（競態，非錯誤碼；run1/run2 現象為 RunFinished{succeeded} 且輸出留在磁碟） | `RUN_CANCEL_TIMEOUT`（強制路徑既有；競態本身無正規化碼） | Py2.7 + arcpy 的 GIL 持有模型：GP 期間 watcher 排不到 GIL；檢查點緊隨 GP 返回執行，旗標總是遲 ~5ms（docstring 原設計「GP 返回後檢查點生效」被競賽擊敗） | 高（真機 run1/run2 實測 + 修復後 run3 4/4 對照） | 檢查點前有界等待（0.3s 窗口輪詢）+ cancel_run 合作分支以 finished_status 辨別正常收尾（兩條修復互補：前者讓取消被執行，後者讓遲到的取消不再被謊報） | 真機 4/4（`.tmp/kf016_cancel_run3.log`）+ 單元 4 項（`test_cancel_race_kf033.py`）+ 全套 993 passed/3 skipped/0 failed | `tests/test_cancel_race_kf033.py`（新檔 4 項：post-GP 窗口、pre-GP 窗口、正常收尾→already_finished、cancelled 收尾→合作對照） | RESOLVED (unit + real_machine) 2026-10-16 |
 
 
+## 2026-11-08 複核註記（universal-code-review D 類，不改上方歷史欄位）
+
+> 本節只做逐項裁定並附可生成證據；上方表格的所有 `Status` 欄位**保留原樣**，
+> 歷史判定不被回填或改寫（R3／R8）。取證時間 2026-11-08 13:06:16（GMT+8）。
+
+| ID | 裁定 | 可生成證據／邊界 |
+|---|---|---|
+| KF-011 | **規範與實作已一致；`OPEN P1` 為時點殘留** | `ARCH.md:143-144` 明文「整個專案根目錄下所有 `.py`」＋具名排除 `venv`／`.venv*`／`__pycache__`／`.tmp`；`tests/test_file_size_limit.py:16` `EXCLUDED_DIR_NAMES = ("venv", "__pycache__", ".tmp")`，`_is_excluded` 以 `startswith(".venv")` 實作 `.venv*`。兩者逐字對得上；8 個超限檔拆分由 KF-001 `RESOLVED 2026-10-15` 結案，`test_no_python_file_exceeds_300_lines` 在本次安全電池全綠。**不竄改上方狀態欄**，留待文件維護者依本註記更新。殘留：`build`／`dist`／`node_modules` 不在排除集合（與當初 Proposed Fix 期望不同），但文件與實作一致且現況無超限檔 → 標 `UNVERIFIED（取捨待裁）` |
+| KF-002 | **當期不復現，維持 `ENVIRONMENT_LIMITATION`** | CI run `42373384055`（Windows／Py3.9）收集並跑完 `1575 passed / 6 skipped / 9 deselected`；本機 `verify_status.py` 亦 `1582 passed`。`Path.resolve()` 被拒是受限沙箱 ACL，一般權限環境不成立，**不是產品缺陷** |
+| KF-029 | **維持 `OPEN P2`，`UNVERIFIED`** | 中文表頭（cp950 vs UTF-8）與 derived CSV 覆寫兩項都需 ArcMap Text Driver 真機驗證；目前僅 ASCII 欄名 5/5。真機 `NOT_TESTED`，不得以本輪程式碼改動宣判 |
+| D-007（`DECISIONS.md:11`，狀態 `OPEN`） | **決策帳本時點殘留，本輪不改歷史決策** | 該列「raw ArcPy escape hatch 視為 P0」的實質處置已由 KF-005 `RESOLVED (unit)` 與 `AGENTS.md`「不提供任意 ArcPy 執行入口」落地；`OPEN` 是 2026-10-08 時點，建議另案覆核 |
+| atexit `PermissionError: [WinError 5] ... pytest-of-Tong\pytest-2700` | **只描述、不宣判（R7）** | 2026-11-08 多次 pytest 結束皆印此 traceback，`exit code = 0`、`ALL GREEN`；屬 pytest 暫存目錄清理的環境雜訊，與 `file_mutex.try_create` 的 `O_EXCL` race **無關**（後者已由 D-041 修復並補護欄）。不登 `FLAKY_REGISTRY.txt`（R5） |
+| `file_mutex.try_create` Windows race | **RESOLVED（unit，含紅綠負向驗證）** | 見 `DECISIONS.md` D-041；`tests/test_file_mutex_permission_race.py` 5 項，負向退回舊版 `1 failed, 4 passed`、還原後 `5 passed` 且 `diff -q = 0` |
+
 ## 證據規則
 
 - `unit`、`mock`、`integration` 與 `real_machine` 分開記錄；不得互相升級。
