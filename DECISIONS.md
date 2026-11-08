@@ -452,3 +452,52 @@ R2 狀態快照：`python verify_status.py` → `0 failed / 1582 passed /
   `dist/arcgis_automation_smoke_test_cli.exe` mtime 仍為 2026-11-05 23:17。
 - 真機 `NOT_TESTED`、GP `NOT_PROBED`、Phase 1 Gate **No-Go** 全未解除；
   本修復是程式碼正確性（R1 左側），不得據此宣稱 release-ready。
+
+---
+
+## D-042：E 類——真機／商用缺口標記 `NOT RUN` 與證據條件（2026-11-08）
+
+### 動機
+
+`universal-code-review` 的 Method 6／Gate 要求「未跑的檢查記為 `NOT RUN`、
+寫明原因與剩餘待查項」，且 `UNKNOWN` 不得變成 `PASS`。A～D 類已處置的是
+**工程與治理債**；真機、隔離機、法務與跨平台缺口不屬本輪可修範圍，若只
+在報告內散落描述，日後仍會被 CI 綠燈或 unit 全綠誤當成已解除。故把這些
+缺口收斂成一份**可生成證據的條件矩陣**，而不是改寫既有歷史判定。
+
+### 處置
+
+新增 `ACCEPTANCE_EVIDENCE_MATRIX.md`：
+
+- 狀態字典明確 `NOT RUN`／`UNVERIFIED`／`NOT_TESTED`／`STALE` 皆**不可當
+  `PASS`**；`PASS` 只能由帶 R2 三件套的當期取證產生並登錄本帳本。
+- A 真機／授權、B 隔離機／交付形態、C 產品缺口（需真機）、D 商用／法務／
+  發行四組，逐列綁定「解除條件（可生成）＋取證命令／產出＋責任角色／前置」。
+- E 組為「只描述、不宣判」：atexit `PermissionError` 雜訊（R7）、
+  KF-011 排除取捨、D-007 時點殘留、`COMMERCIAL_READINESS_STATUS.md` 的
+  `STALE` 快照——明確**不列入解除清單**。
+- 明寫 M2 的 SBOM／pip-audit 有當期 CI 取證，但**不解除**程式碼簽章缺口，
+  也不把完整 transitive license 法務 review 從 `UNVERIFIED` 升級。
+- 不改寫 `COMMERCIAL_RELEASE_CHECKLIST.md`（2026-10-23 歷史快照）、
+  `VALIDATION_STATUS.md` Gate 判定、`KNOWN_FAILURES.md` 歷史欄位；沿用
+  D-040 建立的「保留歷史＋補時點聲明」作法。
+
+### R2 三件套
+
+| 項目 | 內容 |
+|---|---|
+| 取證時間 | 2026-11-08 13:19:45（GMT+8）；快照寫出 13:21:20 |
+| 取證命令 | `PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 python verify_status.py` |
+| 原始輸出 | `0 failed / 1582 passed / 4 skipped / 9 deselected`；EXE 新鮮度 `0 failed / 6 passed`；`deselected：9`（非 0，排除生效）；GP `NOT_PROBED`；`[written] .tmp/status_snapshot_20261108_132120.{md,json}` |
+
+測試數與 D-041 相同（1582）：本輪**只新增一份 `.md`**，沒有新增或修改
+測試，數字不變是預期行為，不是漏跑。
+
+### 覆蓋邊界（R1／R4／R8）
+
+- 本表是**證據條件清單**，不是通過證明；任何一列都不因本決策而變成
+  `PASS`，也不代替專案／產品負責人的人工核准。
+- 全表受 R4 約束：>24h 即 `STALE`，必須重生成；本決策的 R2 三件套只證明
+  「2026-11-08 13:19 的安全電池」，**不證明**任何 A～D 項。
+- 真機 `NOT_TESTED`、GP `NOT_PROBED`、Phase 1 Gate **No-Go** 全未解除；
+  不得據本決策對外宣稱 release-ready 或正式商用。
