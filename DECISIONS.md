@@ -331,3 +331,56 @@ lint、不改既有測試**。
 - **狀態靠生成（R3）**：本節綁定 `20:34:25` 快照與當時 head；head 漂移後
   最新 checks 一律重新生成，不回填、不當永久綠燈。GP `NOT_PROBED`、真機
   `NOT_TESTED`，**不得據此宣稱 release-ready**。
+
+## D-040：B 類交付同步＋C 類治理裁定（universal-code-review，2026-11-08）
+
+### B 類：push 與遠端證據重新生成（R2 三件套）
+
+| 項目 | 內容 |
+|---|---|
+| 取證時間 | 2026-11-08 12:5x +0800（run 建立時間 2026-11-07T12:38:29Z／12:38:34Z UTC） |
+| 取證命令 | `git push origin main`；`gh workflow run dependency-audit.yml --ref main`；`gh run list --limit 10 --json ...`；`gh run view 42373384055 --json conclusion,jobs`；`gh run view 42373384055 --log`；`gh run view 42373389919 --log` |
+| 原始輸出 | `main = origin/main = 55b4c1bffd265a8eb30d6213469dbb62bcb471cf`；CI `42373384055` `conclusion=success`（event `push`）；Dependency Audit `42373389919` `conclusion=success`（event `workflow_dispatch`） |
+
+- push 的三筆為 `220beaf`（D-037）／`a29e6c8`（D-038）／`55b4c1b`（D-039）；
+  推完 `git status --short --branch` 顯示 `## main...origin/main`（無 ahead）。
+- **CI 安全電池（Windows / Py3.9）原始行**：
+  `Download from ".../python-3.9.13-win32-x64.zip"`、`== ruff (lint) ==`、
+  `== mypy (型別檢查) ==`、`== pytest (測試) ==`、
+  `1575 passed, 6 skipped, 9 deselected in 62.65s (0:01:02)`、
+  `== pre-commit gate: ALL GREEN ==`。`deselected = 9 ≠ 0`，排除項生效；
+  兩個 job（快速 lint／安全電池）皆 `success`。
+- **A 類殘留結案**：D-039 記「CI 上 `-m ruff` 是否可用仍需 push 後重新生成」——
+  本次 log 的 `== ruff (lint) ==` 出現在安全電池 job 且該 job `success`，
+  證明 `sys.executable -m ruff` 在 CI 的 Py3.9 環境可執行。**時點結論**：
+  runner image 或 ruff pin 異動後須重驗。
+- **Dependency Audit 原始行**：`pip-audit --progress-spinner off --desc on
+  --ignore-vuln PYSEC-2026-1845` → `No known vulnerabilities found, 2 ignored`；
+  `cyclonedx-py environment --output-format JSON --output-file sbom.cyclonedx.json`；
+  `Artifact sbom-cyclonedx has been successfully uploaded! Final size is 11137 bytes.
+  Artifact ID is 13574841680`。job 的 6 個 step（含 `pip-audit（CVE 硬閘門）`
+  與 `產出 SBOM`）全 `success`。
+
+### C 類：逐項裁定（可生成證據者補齊，其餘誠實標 UNVERIFIED）
+
+| 項目 | 裁定 | 依據／邊界 |
+|---|---|---|
+| Flask / psutil 授權欄「待核對」 | **結案＝BSD-3-Clause** | Py3.9 wheel METADATA 取證：`flask 3.1.3 License='' License-Expression='BSD-3-Clause'`、`psutil 7.2.2 License='BSD-3-Clause' License-Expression=''`。只覆蓋這兩個 pin 的宣告文字 |
+| 38 個 transitive wheel license | **降為「metadata 已盤點」，仍 `UNVERIFIED`** | `.venv-mcp`（Py3.11.9）48 dist／48 有 license metadata／0 缺；原始輸出 `.tmp/d040_transitive_licenses.txt`。**不等於**逐一 LICENSE 本文、SPDX 正規化或散佈相容性審查 |
+| `.venv-mcp` Python 版本口徑 | **補註，不改 lock** | `pyvenv.cfg` 實為 3.11.9（home=Python311），但 `arcmap_mcp_server/requirements.lock` 檔頭是 `pip-compile with Python 3.13`。已在 `OSS_COMPONENTS.md` 明寫兩者不同，盤點結果**不代表** Py3.13 lock 環境已驗證 |
+| pip-audit 不掃 lock 檔 | **邊界維持，不改 workflow** | audit 在 Py3.12 裝 `.[excel,mcp]` 才有 mcp 覆蓋；改吃 ci lock 會掉該條。刻意保留，`OSS_COMPONENTS.md` 已有同一句 |
+| `pytest 8.4.2` 的 `PYSEC-2026-1845` 豁免 | **`UNVERIFIED`（需 M3）** | fix 9.x 全需 Py≥3.10，Py3.9 基準無法靠升級移除 |
+| `ruff 0.17.3` 升級 | **`UNVERIFIED`（需先治理 lint）** | 會爆 1338 errors（UP031／UP025 撞 Py2.7 worker 的 `u""`／`%`），須先定 target-version／per-file-ignores |
+| Dependabot semver-minor | **刻意保留，不改設定** | 放寬 ignore 會連 M3 後合理升級一起擋；一致性護欄會讓漂移 PR 轉紅 |
+| 三份 lock 頂層 pin 護欄 | **已結案（D-036／D-037）** | 邊界仍為「只比頂層 pin 文字、不涵蓋 transitive、不證明可安裝」 |
+
+**文件同步**：`OSS_COMPONENTS.md` 更新 Flask／psutil 兩列、MCP SDK 審查欄、
+lockfile 列版本口徑，並新增「Transitive license metadata 盤點（D-040）」章節；
+`COMMERCIAL_READINESS_STATUS.md` 新增**時點與新鮮度聲明**＋兩處補註，
+**保留 2026-10-23 的全部原判定文字不竄改**，只註記 M2 已交付 SBOM／CVE
+且「程式碼簽章」仍 0 處 `signtool`。
+
+**覆蓋邊界（R1／R7／R8）**：本節只有 CI／audit／license metadata／文件口徑的
+證據；`import arcpy` → `RuntimeError: NotInitialized`、GP 探針 ERROR、
+`-m realmachine` 3 失敗、Phase 1 Gate **No-Go** 全部未解除。
+SBOM／CVE 到位**不等於**可宣稱 release-ready 或正式商用。

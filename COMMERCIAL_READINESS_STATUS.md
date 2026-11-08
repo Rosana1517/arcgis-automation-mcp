@@ -1,5 +1,17 @@
 # 商用成熟度狀態矩陣
 
+> ⏱ **時點與新鮮度聲明（2026-11-08 補，不改寫下方歷史判定）**
+> 本表是 **2026-10-23 的歷史快照**，盤點基準 `1038/1039 passed`、ArcMap
+> 真機紀錄、`runs.db` 等皆屬該時點。依 `AGENTS.md` **R4**，快照 >24h 即 `STALE`，
+> **不可作為當期狀態判定**；當期一律以 `python verify_status.py` 重新生成，
+> 並以 `ROADMAP.md`／`DECISIONS.md`／`VALIDATION_STATUS.md` 為準。
+> 依 **R1／R7**，GP 響應性與真機結果是揮發性狀態，不等於代碼正確性；
+> 目前真機一律 `NOT_TESTED`（`import arcpy` → `RuntimeError: NotInitialized`、
+> GP 探針 ERROR），Phase 1 Gate 維持 **No-Go**。
+> **後續已變更、但下表保留原判定文字**：M2 已交付 SBOM（CycloneDX）與
+> pip-audit CVE 硬閘門（見下方 P2 註腳與 `DECISIONS.md` D-040）；這**不解除**
+> 「不可宣稱正式商用／release-ready」（R8）。
+
 **盤點日期**：2026-10-23（最後回歸：`1038 passed, 4 skipped, 0 failed`，Py3.9，134s；4 個 skip 為缺 pytest-benchmark 外掛，已知 Tk 初始化飄動那支本輪未觸發。**同日更新**：EXE 以含兩項新修復的現碼重建並真機重驗——詳 `deliverables/gstack/exe-rebuild-acceptance-2026-10-23.md`；兩項修復的真機示範鏈詳 `deliverables/gstack/cadastral-10km-demo-2026-10-23.md`）
 **適用版本**：ArcMap 10.4.1、Python 2.7 bridge、Python 3 MCP／GUI／CLI
 **本次更新依據**：`deliverables/gstack/commercialization-readiness-gap-2026-10-20.md`（含引用覆核）＋ `deliverables/gstack/vulnerability-evidence-2026-10-20.md`（E1–E12 可重現證據）
@@ -57,8 +69,24 @@
 | P2 | 支援與相容矩陣 | ⚠️ 部分 | 定版版本矩陣、診斷包、支援窗口、事故處理 SLA |
 | P2 | 程式碼簽章／SBOM | ❌ 未開始 | `build_exe.ps1` 0 處 `signtool`；SBOM 與 CVE 管理從未開始 |
 
+> **📌 P2 列的後續狀態（2026-11-08 補註，不改上方 2026-10-23 判定）**：
+> 上列「SBOM 與 CVE 管理從未開始」在當期已過時——M2 的
+> `.github/workflows/dependency-audit.yml` 已產出 CycloneDX SBOM 與
+> pip-audit CVE 硬閘門；head `55b4c1b` 的 run `42373389919` 原始輸出
+> `No known vulnerabilities found, 2 ignored`（豁免 `PYSEC-2026-1845`），
+> SBOM artifact `13574841680`（11137 bytes）。**但「程式碼簽章」至今仍
+> 0 處 `signtool`、未做任何簽章**；把 P2 整列改成 ✅ 會是錯誤的擴大宣判
+> （R8）。此處只註記 delta，**其餘所有「❌ 未驗證／未開始」判定維持原樣、
+> 未重新取證**。
+
 ## 交付判定
 
 - **現在可交付**：付費受限試點——單機、客戶自有 ArcMap 10.4.1、開發商陪同部署，收費主體為「部署服務＋驗收」。
 - **現在不可交付**：無人陪同的顧問公司部署、正式收費產品、跨機器保證、盒子式販售。
 - **不得對外宣稱**：乾淨環境可安裝、EXE 已完成 ArcMap 真機工作流、跨機器相容、已具程式碼簽章、已具 SBOM 與 CVE 管理、可離線更新或金鑰輪換、正式商用成熟。
+
+> **📌 2026-11-08 註**：上列「已具 SBOM 與 CVE 管理」已由 M2 產出可生成
+> 證據（見上方 P2 註腳），但「已具程式碼簽章」仍不成立；且 SBOM／CVE
+> 到位**不等於**可對外宣稱正式商用、release-ready 或跨機器相容——
+> 依 R8，缺真機與隔離機證據者一律維持 `NOT_TESTED`／`No-Go`。
+> 其餘禁止宣稱項目維持原樣。

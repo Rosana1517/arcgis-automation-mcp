@@ -4,10 +4,10 @@
 |---|---|---|---|---|---|---|---|---|
 | Python | CPython | 3.9.6（本輪） | PSF | REFERENCE | 主程序 | Python DLL | Windows portable 相容性待 package audit | 維持支援版本矩陣 |
 | pytest | PyPI | 8.4.2（本輪） | MIT | ADOPT（dev） | 測試 | 無 | 不隨產品散佈 | 可替換測試 runner |
-| MCP SDK | PyPI `mcp[cli]` | `>=1.9.4,<2`；精確 pin `1.30.0` 見 `arcmap_mcp_server/requirements.lock` | **MIT（已實證，見下節取證）** | WRAP | MCP server | **已盤點：59 個 native 檔／5 個 wheel**（見下節） | SDK 本體 license 已結案；38 個 transitive wheel 的完整 license review 仍待補；SBOM／CVE 已由 `dependency-audit.yml` 覆蓋 | MCP adapter interface |
+| MCP SDK | PyPI `mcp[cli]` | `>=1.9.4,<2`；精確 pin `1.30.0` 見 `arcmap_mcp_server/requirements.lock` | **MIT（已實證，見下節取證）** | WRAP | MCP server | **已盤點：59 個 native 檔／5 個 wheel**（見下節） | SDK 本體 license 已結案；transitive 的 **license metadata** 已盤點（48 dist／0 缺，見 D-040），但逐一 LICENSE 本文／SPDX 正規化／相容性審查仍 `UNVERIFIED`；SBOM／CVE 已由 `dependency-audit.yml` 覆蓋 | MCP adapter interface |
 | openpyxl | PyPI | `>=3.1,<4`（未精確 pin） | MIT | WRAP | 主程序/MCP | 無 | XLSX 處理用途；需固定版本 | table import adapter |
-| Flask | 根目錄 `workflow_server.py`／`workflow_server_run_api.py` import | `pyproject.toml` 的 `dev` extra 已宣告；精確 pin `3.1.3`（`requirements-dev.txt`） | BSD-3-Clause（待 lockfile 核對） | UNKNOWN | 開發 workflow API | 無 | 宣告已補；授權仍待核對 | HTTP workflow adapter |
-| psutil | 根目錄 `reset_gp_engine.py` import | `pyproject.toml` 的 `dev` extra 已宣告；精確 pin `7.2.2`（`requirements-dev.txt`） | 待核對 | UNKNOWN（dev／維運） | GP 引擎重置工具 | 無 | 宣告已補；授權仍待核對 | process 管理 adapter |
+| Flask | 根目錄 `workflow_server.py`／`workflow_server_run_api.py` import | `pyproject.toml` 的 `dev` extra 已宣告；精確 pin `3.1.3`（`requirements-dev.txt`） | **BSD-3-Clause（2026-11-08 由 wheel METADATA `License-Expression` 取證）** | ADOPT（dev，不隨產品散佈） | 開發 workflow API | 無 | 宣告已補；授權已取證，見下節 D-040 | HTTP workflow adapter |
+| psutil | 根目錄 `reset_gp_engine.py` import | `pyproject.toml` 的 `dev` extra 已宣告；精確 pin `7.2.2`（`requirements-dev.txt`） | **BSD-3-Clause（2026-11-08 由 wheel METADATA `License` 取證）** | ADOPT（dev／維運，不隨產品散佈） | GP 引擎重置工具 | 無 | 宣告已補；授權已取證，見下節 D-040 | process 管理 adapter |
 | GDAL / PROJ / GEOS / GeoPandas / Shapely | 未採用 | — | — | DEFER | 不得注入 ArcMap/Pro worker | 高 DLL collision 風險 | 尚未完成 OSS-first 評估 | 若採用，獨立 process + project interface |
 | MapLibre GL JS | 尚未採用 | — | BSD-3-Clause（候選，待核對） | DEFER | 未來 map renderer | WebView/renderer dependencies | 需完成 offline/Windows/redistribution POC | Map Visualization Adapter |
 
@@ -15,7 +15,7 @@
 
 | 原缺口 | 現況 | 證據／位置 |
 |---|---|---|
-| lockfile | ✅ 已補，**本機 Windows 產出**（非雲端跨平台解析） | `requirements.lock`（Py3.9，`excel`+`console`）、`arcmap_mcp_server/requirements.lock`（Py3.13，`mcp[cli]`+`openpyxl`） |
+| lockfile | ✅ 已補，**本機 Windows 產出**（非雲端跨平台解析） | `requirements.lock`（Py3.9，`excel`+`console`）、`arcmap_mcp_server/requirements.lock`（**以 Py3.13 pip-compile 產出**，Py3.13 venv 的稽核快照，`mcp[cli]`+`openpyxl`）。⚠️ 本機實際 `.venv-mcp` 是 **Py3.11.9**（`pyvenv.cfg` → Python311），與該 lock 的 Py3.13 基準不同；該 venv 只用來做 license 盤點，不代表 Py3.13 lock 環境已驗證 |
 | CI lockfile | ✅ **已接入 ci.yml 並經當期 CI run 取證** | `requirements-ci.lock`（Py3.9，`excel` + `requirements-dev.txt` pins，本機 Windows pip-compile）；2026-11-06 `ci.yml` 的 lint-fast／safe-battery 已改為 `-r requirements-ci.lock`，safe-battery 另 `pip install -e . --no-deps`；CI run `42228098878`（headSha `4c7fb2a`）兩 job 全綠，log 逐字可證（見下節 R2 三件套）；head `06b293b` 的 PR #18 為 5 條 checks 全 `SUCCESS`（含 `pip-audit + SBOM`）；2026-11-07 #18 已以 merge commit 併入 main（`f5d32d7`），main `d2ede03` 的 push CI `42336129970`／audit `42336129987` 皆 `success` |
 | SBOM | ✅ 已補 | `.github/workflows/dependency-audit.yml` 的 CycloneDX artifact |
 | CVE inventory | ✅ 已補 | 同 workflow 的 pip-audit **硬閘門**；2026-11-05 23:39 +0800 本機對 dev pins 實跑 `pip-audit -r requirements-dev.txt --ignore-vuln PYSEC-2026-1845` →「No known vulnerabilities found, 2 ignored」(exit 0) |
@@ -46,13 +46,103 @@
    `tests/test_dev_pin_lock_consistency.py` 一致性護欄（紅綠皆經負向驗證，
    R2 三件套見 `DECISIONS.md` D-036 附錄）；刻意不放大 dependabot ignore，
    避免 M3 升基準後連合理升級一起擋。
-2. **MCP SDK 本體 license 已結案（MIT）**，但下節 38 個 transitive wheel 的完整
-   license review 仍待補。
+2. **MCP SDK 本體 license 已結案（MIT）**；transitive 的 license **metadata**
+   已於 2026-11-08 盤點（48 個 dist／0 缺，見下節 D-040），但這**不等於**
+   逐一核對 LICENSE 本文、SPDX 正規化或散佈相容性審查，該層仍 `UNVERIFIED`。
+   且盤點環境是本機 `.venv-mcp`（Py3.11.9），**不是** Py3.13 lock 環境。
 3. **pytest 8.4.2 的記名 CVE 豁免（`PYSEC-2026-1845`）在 Py3.9 下無法靠升級移除**：
    fix 9.0.3 與所有 9.x 都要求 Py≥3.10，須待 M3 升 Python 基準後再處理。
 
 因此 `ADOPT/WRAP` 仍不可被視為 release-ready。對新通用能力，必須先完成
 SPEC §46 的十項評估。
+
+## Transitive license metadata 盤點（D-040，2026-11-08）
+
+**用途**：把「transitive wheel 授權完全未知」降為「有可生成證據的 metadata
+宣告清單」，並明確畫出仍 `UNVERIFIED` 的邊界。**不是** release gate。
+
+| R2 三件套 | 內容 |
+|---|---|
+| 取證時間 | 2026-11-08 12:55:30 +0800 |
+| 取證命令 | `PYTHONIOENCODING=utf-8 .venv-mcp/Scripts/python.exe - <<'PY' ...`（讀 `importlib.metadata.distributions()` 的 `License`／`License-Expression`／`Classifier: License`）；另 `"/c/Program Files/Python39/python.exe" -c ...` 取 Flask／psutil 的 METADATA |
+| 原始輸出 | `.tmp/d040_transitive_licenses.txt`（54 行，48 個 distribution 逐列）；Flask `3.1.3 License='' License-Expression='BSD-3-Clause'`；psutil `7.2.2 License='BSD-3-Clause' License-Expression=''` |
+
+盤點結果：`.venv-mcp`（**Py3.11.9**）共 **48 個 distribution，48 個有 license
+metadata，0 個缺**。主要為 MIT／BSD-3-Clause／Apache-2.0；少數為 `MPL-2.0`
+（certifi）、`PSF`（pywin32）、`PSF-2.0`（typing_extensions）、`ISC License`
+（shellingham）、`MIT-0`（cffi）、`Apache-2.0 OR BSD-3-Clause`（cryptography）。
+
+⚠️ **覆蓋邊界（R8，不得擴大宣判）**：
+- 這只讀 wheel 的 METADATA **宣告文字**；部分值是 classifier 的自然語言
+  （如 `BSD License`／`MIT License`），尚未正規化為 SPDX ID，也未核對
+  `License-File` 本文與實際散佈條款。
+- `.venv-mcp` 是 Py3.11.9，而 `arcmap_mcp_server/requirements.lock` 是以
+  **Py3.13** pip-compile 產出；兩者環境不同，此清單**不代表** Py3.13 lock
+  環境已驗證，也**不代表** CI 的 Py3.12 `.[excel,mcp]` 安裝樹與之逐項相同。
+- 商業散佈相容性、copyleft 義務（MPL-2.0／Apache-2.0 NOTICE）與
+  「不隨產品散佈」的 dev 邊界，仍需獨立法務／合規 review → `UNVERIFIED`。
+- SBOM／CVE 由 `dependency-audit.yml` 覆蓋，但 **pip-audit 掃已安裝環境、
+  不掃 lock 檔本身**；此盤點也不改變該邊界。
+
+**原始輸出逐字**（本機副本 `.tmp/d040_transitive_licenses.txt`，54 行；可由上表
+命令重新生成）：
+
+```
+TOTAL DISTRIBUTIONS = 48
+WITH LICENSE METADATA = 48
+MISSING = 0
+------------------------------------------------------------------------------
+annotated-doc                0.0.5          MIT
+annotated-types              0.8.0          MIT
+anyio                        4.15.1         MIT
+arcmap-mcp-server            0.1.0          MIT
+attrs                        26.1.0         MIT
+certifi                      2026.7.22      MPL-2.0
+cffi                         2.1.1          MIT-0
+click                        8.5.0          BSD-3-Clause
+colorama                     0.4.6          BSD License
+cryptography                 50.0.2         Apache-2.0 OR BSD-3-Clause
+et_xmlfile                   2.0.0          MIT
+h11                          0.16.0         MIT
+httpcore                     1.0.9          BSD-3-Clause
+httpcore2                    2.13.1         BSD-3-Clause
+httpx                        0.28.1         BSD-3-Clause
+httpx-sse                    0.4.3          MIT
+httpx2                       2.13.1         BSD-3-Clause
+idna                         3.20           BSD-3-Clause
+jsonschema                   4.26.0         MIT
+jsonschema-specifications    2025.9.1       MIT
+markdown-it-py               4.2.0          MIT License
+mcp                          1.30.0         MIT
+mcp-types                    2.3.0          MIT
+mdurl                        0.1.2          MIT License
+openpyxl                     3.1.5          MIT
+opentelemetry-api            1.45.0         Apache-2.0
+pip                          24.0           MIT
+pycparser                    3.0            BSD-3-Clause
+pydantic                     2.13.5         MIT
+pydantic-settings            2.15.0         MIT
+pydantic_core                2.46.5         MIT
+Pygments                     2.21.0         BSD-2-Clause
+PyJWT                        2.15.1         MIT
+python-dotenv                1.2.4          BSD-3-Clause
+python-multipart             0.0.32         Apache-2.0
+pywin32                      312            PSF
+referencing                  0.37.0         MIT
+rich                         15.0.0         MIT
+rpds-py                      2026.6.3       MIT
+setuptools                   65.5.0         MIT License
+shellingham                  1.5.4          ISC License
+sse-starlette                3.5.0          BSD-3-Clause
+starlette                    1.7.0          BSD-3-Clause
+truststore                   0.10.4         MIT
+typer                        0.27.2         MIT
+typing-inspection            0.4.4          MIT
+typing_extensions            4.16.0         PSF-2.0
+uvicorn                      0.54.0         BSD-3-Clause
+------------------------------------------------------------------------------
+MISSING LIST: (none)
+```
 
 ## CI lockfile 取證（2026-11-06）
 
