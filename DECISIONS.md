@@ -501,3 +501,55 @@ R2 狀態快照：`python verify_status.py` → `0 failed / 1582 passed /
   「2026-11-08 13:19 的安全電池」，**不證明**任何 A～D 項。
 - 真機 `NOT_TESTED`、GP `NOT_PROBED`、Phase 1 Gate **No-Go** 全未解除；
   不得據本決策對外宣稱 release-ready 或正式商用。
+
+---
+
+## D-043：Phase 6——`REVIEW_REPORT.md` 與最終驗收判定（2026-11-08）
+
+### 產出與判定
+
+依 `universal-code-review` 的 `templates/REVIEW_REPORT.md` 結構產出
+`REVIEW_REPORT.md`：八大關卡逐項 `PASS`／`UNVERIFIED`、9 條 findings
+（P0 0／未解決 P1 1／P2 5／P3 3，另 1 條 P1 已 `FIXED VERIFIED`）、
+驗證記錄、A–E 類需求追蹤、未驗證範圍與交付決策。
+
+**審查判定 `BLOCK`（針對正式商用／release-ready 交付）**，依
+`ACCEPTANCE_GATES.md` 第 1 條：核心驗收準則缺可生成證據、重要安全／關鍵
+資料行為無法驗證。`VALIDATION_STATUS.md:437-448` 的 Gate 維持 **No-Go**
+（矩陣 22/22，但第 21 項需 Pro runtime、第 22 項需其他平台）。本階段
+A–E 類**工程變更本身**可在 `CONDITIONAL` 下接受合併，但這不等於發行放行，
+也不構成 production guarantee。八關卡中僅「5 維護」標 `PASS`（治理護欄
+皆有當期證據）；「6 測試」刻意標 `UNVERIFIED`——安全電池只代表代碼
+正確性，`NOT RUN` 的驗收類別不得改成 `PASS`。
+
+### 當期取證（R2 三件套）
+
+| 項目 | 內容 |
+|---|---|
+| 取證時間 | 2026-11-08 13:29:52（GMT+8）；快照寫出 13:31:14 |
+| 取證命令 | `PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 python verify_status.py` |
+| 原始輸出 | `0 failed / 1582 passed / 4 skipped / 9 deselected`；EXE 新鮮度 `0 failed / 6 passed`；實際 `deselected：9`（非 0）；GP `NOT_PROBED`；`.tmp/status_snapshot_20261108_133114.{md,json}` |
+
+遠端當期證據（head `eb8ae46`，皆 `conclusion=success`）：
+
+| 來源 | 原始輸出 |
+|---|---|
+| CI `42450638095`（push） | `1580 passed, 6 skipped, 9 deselected in 70.63s`；`== pre-commit gate: ALL GREEN ==`；`All checks passed!`；`Success: no issues found in 91 source files`；`Collecting mypy==1.19.1 (from -r requirements-ci.lock (line 48))` |
+| Dependency Audit `42450637953`（workflow_dispatch） | `No known vulnerabilities found, 2 ignored`；`cyclonedx-py environment --output-format JSON --output-file sbom.cyclonedx.json`；`Artifact ID is 13605318151`、`11137 bytes` |
+
+本機 `1582+4+9 = 1595`、CI `1580+6+9 = 1595`，收集總數一致，CI 多 2 個
+skip 屬平台差異。`dependency-audit.yml` 的 `paths` 不含本次變更檔案，
+故以 `workflow_dispatch` 補跑，非自動觸發。
+
+### 覆蓋邊界（R3／R4／R8）
+
+- **CI 取證 head 是 `eb8ae46`，即本報告 commit 之前一個 head**；本報告僅
+  新增／修改 `.md`，不改變被審查的產品碼，安全電池結果可沿用，但依 R4
+  仍為**時點結論**；最新 head 的 checks 一律以重新生成結果為準，**不回填
+  循環**（沿用 D-035 的收斂作法）。
+- 報告與 `ACCEPTANCE_EVIDENCE_MATRIX.md` 只提供證據條件，**不代替人工
+  核准**；解除任一 A–D 列或改判 Gate 須由專案／產品負責人依 R2 三件套
+  簽核並登錄本帳本。
+- 真機 `NOT_TESTED`、GP `NOT_PROBED`、Phase 1 Gate **No-Go** 全未解除；
+  不得對外宣稱 release-ready、正式商用、乾淨環境可安裝、已具程式碼簽章
+  或跨機器相容。
