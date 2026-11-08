@@ -46,6 +46,28 @@
 > A-4 未解除前，**Gate 維持 No-Go**；unit／mock 全綠不得升級為
 > `real_machine` 判定（`VALIDATION_STATUS.md` §3、`AGENTS.md` R1）。
 
+### A 組補充：QGIS 引擎實跑不是 A 組證據（D-045／D-046，2026-11-08）
+
+本輪把「不需要 Esri 授權的另一條引擎」真的跑通；兩條執行核心依 R1
+**各自獨立取證**，不得互相代換，更不得拿來改 A 組任何一列的狀態。
+
+| 路徑 | 可生成證據（取證命令） | 原始輸出（逐字節錄） |
+|---|---|---|
+| D-045 headless `qgis_process` | `run_bridge.py` → `GET /api/environment` → `POST /api/plan` → `POST /api/execute` → `GET /api/runs`（完整命令見 `DECISIONS.md` D-045） | `engines.qgis.available=true`／`QGIS 3.44.15-Solothurn 'Solothurn' (44b4ef05178)`／`evidence=real_machine`；plan `risk.level=info`；run `7c51dc9e-7c68-4798-ab6e-651a5ffcd7bb` `status=succeeded`／`runtime_id=qgis`／`RunFinished`；輸入 `Point(1)` 2 records → 輸出 **`Polygon(5)` 2 records**、五件側檔；`GET /` 200／120176 bytes |
+| D-046 可見模式 `visible_qgis` | `QgisVisibleSession` 以 `--code` 載入 driver（可原樣重貼的 here-doc 見 `DECISIONS.md` D-046） | `STARTED pid=17364 elapsed=12.61s`；`EnumWindows` `hwnd=3409194`／`無標題專案 — QGIS` → `*QGIS 可見模式 — ao87ws_h — QGIS`；`ping` `qgis_version=3.44.15-Solothurn`／`async_algorithm=true`；`native:reprojectlayer` 與 `native:buffer` 皆 `ok=true`、`project_layers` 逐層增長；輸出 `Polygon(5)` 2 records；`close()` `{"ok":true,"shutdown":true,"closed_by":"graceful"}`、`WINDOWS_AFTER_CLOSE=[]` |
+
+- **A-1／A-2／A-3／A-4 狀態全數不變**：`NOT_TESTED`／`NOT_PROBED`／
+  `NOT RUN`。ArcMap/GP 真機連起跑都沒有，Phase 1 Gate **No-Go**、
+  `REVIEW_REPORT.md` 的 `BLOCK` 不變。
+- 授權根因是 vendor daemon `ARCGIS` 因 `Invalid license key
+  (inconsistent authentication code)` → `No features to serve, exiting`
+  → `exit 27`；`ArcGIS License Manager` 服務 Running **不等於**有授權。
+  這是外部合法授權問題，不是可以靠 QGIS 成功繞過的產品缺陷
+  （`gp_health_check.py` 檔頭早有同一結論）。
+- 展示視窗刻意保留供目視（pid 15456、`*QGIS 可見模式 — j90igwv8 — QGIS`），
+  其狀態與關閉方式見 `DECISIONS.md` D-046；**不是孤兒行程**。
+- 兩節皆為 2026-11-08 14:16–14:34 的時點證據，>24h 即 `STALE`（R4）。
+
 ## B. 隔離機／交付形態
 
 | # | 缺口 | 當期狀態 | 解除條件 | 取證命令／產出 | 責任／前置 |
@@ -104,6 +126,9 @@
 
 - 不得以 CI 綠燈、unit 全綠、health 200、`license.key` 存在、EXE 新鮮度
   護欄綠燈，替代 A～C 的真機取證。
+- 不得以 **QGIS 引擎實跑成功**（D-045 的 headless `qgis_process` 全鏈、
+  D-046 的可見模式視窗，或兩者的幾何產出）替代 ArcMap/GP 真機取證；
+  兩者是不同的引擎家族，依 R1 結果不可互換。
 - 不得為了讓 Gate 轉綠而改測試、停用 lint、登 flaky、降覆蓋或竄改輸出。
 - 不得把 `UNKNOWN`／`NOT RUN` 寫成 `PASS`（`ACCEPTANCE_GATES.md`）。
 - 解除結論必須由專案／產品負責人簽核；本表與 `REVIEW_REPORT.md` 只提供

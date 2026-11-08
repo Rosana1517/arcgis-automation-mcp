@@ -616,3 +616,122 @@ PermissionError)`、`VALIDATION_STATUS.md:437-448` 的 `Gate 維持 No-Go`、
   `TIMED OUT` 依 R7 **只描述、不宣判已修或已壞**。
 - 真機 `NOT_TESTED`、GP `NOT_PROBED`、Phase 1 Gate **No-Go** 全未解除；
   本決策不改變 `BLOCK` 判定，也不代替人工核准。
+
+## D-045：「為何跑不起來」根因定位＋headless QGIS 引擎全鏈實跑（2026-11-08）
+
+### 緣起
+
+使用者對 D-044 的「真的跑了，也真的確認跑不起來」提出質疑（「為何？我要跑得
+起來」）。本決議**不接受「跑不起來」當終點**：先拆開被混為一談的三層，再找出
+可執行路徑。上一輪只盯著 `arcpy`，把「ArcMap 真機不可用」誤寫成「整個系統
+跑不動」，口徑過度簡化。
+
+### 三層拆解
+
+| 層 | 現象 | 正確判定 |
+|---|---|---|
+| 1 | Py3.9 `import arcpy` → `ModuleNotFoundError` | **用錯直譯器**；`arcpy` 由 ArcMap 自帶 Py2.7（`C:\Python27\ArcGIS10.4\python.exe`）提供 |
+| 2 | 正確 Py2.7 → `RuntimeError('NotInitialized',)` | **授權未初始化**，不是缺模組 |
+| 3 | 獨立 agent 60s `TIMED OUT` | 逾時包住的是**整個** `verify_status.py --probe-gp`（會先跑約 80s 安全電池），不是 GP probe 卡死；直接跑 `C:\Python27\ArcGIS10.4\python.exe scratchpad/gp_probe_now.py` 實測 7.60s 回 `RC=2`、`IMPORT FAILED: RuntimeError('NotInitialized',)` |
+
+### 根因：vendor daemon 沒有任何 feature 可服務（外部合法授權問題）
+
+`C:\Program Files (x86)\ArcGIS\License10.4\bin\lmgrd9.log` 逐字：
+
+```text
+(ARCGIS) Invalid license key (inconsistent authentication code)
+(ARCGIS) No features to serve, exiting
+(ARCGIS) EXITING DUE TO SIGNAL 27 Exit reason 4
+(lmgrd)  ARCGIS exited with status 27 (No features to serve)
+(lmgrd)  ARCGIS daemon found no features.  Please correct
+         license file and re-start daemons.
+```
+
+`service.txt` 共 464 行、約 120 個 `FEATURE ... permanent uncounted` 全帶 SIGN，
+**每一筆簽章驗證都失敗**。服務狀態：`ArcGIS License Manager` = `Running`、
+`FlexNet Licensing Service` = `Stopped`，但 vendor daemon `ARCGIS` 已 exit 27。
+
+> **`lmgrd` Running ≠ 授權有效**。這正是 `NotInitialized` 的來源，也與
+> `gp_health_check.py` 檔頭早已寫明的「Authorized: No、程式層無可修 bug」
+> 一致。**處置**：不改／不換／不繞 `service.txt`，不產生或測試任何授權金鑰；
+> 要讓 ArcMap/GP 真機跑起來，只能由使用者取得有效 Esri 授權、以 ArcGIS
+> Administrator 重設並重啟 License Manager 後重跑 probe。
+
+### headless QGIS 引擎全鏈實跑（R2 三件套）
+
+| 項目 | 內容 |
+|---|---|
+| 取證時間 | 2026-11-08 14:16:42–14:18（GMT+8） |
+| 取證命令 | ① `netstat -ano \| grep ":8765"`（查孤兒傾聽者）；② `PYTHONIOENCODING=utf-8 "C:\Users\Tong\.workbuddy-ai\binaries\python\envs\default\Scripts\python.exe" -u gui-redesign/bridge/run_bridge.py`；③ `curl -sS -H "X-ArcGIS-Bridge: 1" http://127.0.0.1:8765/api/environment`；④ `curl -sS -X POST -H "X-ArcGIS-Bridge: 1" -H "Content-Type: application/json" -d '{"engine":"qgis","text":"D-045 實跑取證"}' .../api/plan` → 以回傳 `arguments`＋`digest` POST `/api/execute`；⑤ 輪詢 `GET /api/runs`，並以 `struct` 讀 `.shp`／`.shx` header 驗幾何 |
+| 原始輸出 | ③ HTTP 200、`engines.qgis.available=true`、`root=C:\Program Files\QGIS 3.44.15`、`exe=qgis_process-qgis-ltr.bat`、`version=QGIS 3.44.15-Solothurn 'Solothurn' (44b4ef05178)`、`evidence=real_machine`、`sampled_at=2026-11-08T06:16:42Z`；`engines.arcmap.available=false`。④ plan 200、`risk.level=info`、digest `5829af9c…`；execute 200 `accepted`，run `7c51dc9e-7c68-4798-ab6e-651a5ffcd7bb`。⑤ 事件 `RunAccepted→RunStarted→Progress→Result→RunFinished`，終態 `status=succeeded`／`runtime_id=qgis`／`result=[{"path":"…buffer_output_141701_259.shp"}]`。幾何：輸入 `trace_points3.shp` = `Point(1)`、2 records、經緯度 bbox；輸出 = **`Polygon(5)`、2 records、投影 bbox (248060.21, 2504397.79…)**，五件側檔俱在。`GET /` HTTP 200／120176 bytes |
+
+### 附帶發現：啟動 bridge 不需 `pip install -e .`
+
+實測三個直譯器（Py3.9.6、Py3.13.14 ×2）與 `.venv-mcp`（Py3.11.9）都沒有
+安裝 `arcgis-automation` 本體；`src/` layout 之所以仍能跑，是
+`gui-redesign/bridge/service.py:25-26` 自行 `sys.path.insert(0, REPO_ROOT/"src")`
+（pytest 端則由 `pyproject.toml` 的 `pythonpath = ["src", "."]`）。日後診斷
+勿再把「找不到 `arcgis_automation`」誤判成環境未安裝。
+
+### 邊界（R1／R7／R8）
+
+- 這是 **QGIS 引擎成功**（headless `qgis_process` CLI），不是 ArcMap/GP 真機
+  驗收；A-1／A-2／A-3 仍 `NOT_TESTED`／`NOT_PROBED`，Phase 1 Gate 仍
+  **No-Go**，`REVIEW_REPORT.md` 的 `BLOCK` 不變，不得據此宣稱 release-ready。
+- 本節是 2026-11-08 14:16–14:18 的時點證據，>24h 即 `STALE`（R4）。
+- 本決議不改任何 `ROADMAP.md`／`OSS_COMPONENTS.md` 的 ✅，因為沒有新增
+  這兩份文件所定義項目的可生成證據。
+
+## D-046：QGIS 可見模式實跑（`visible_qgis`，2026-11-08）
+
+### 動機與獨立性
+
+使用者指定「A｜落文件，看得到 QGIS 視窗」。D-045 的 headless 全鏈**不等於**
+「看得到視窗」：可見模式是另一條執行核心（`QgisVisibleSession` 以 `--code`
+載入 driver，driver 用 `QgsProcessingAlgRunnerTask` 在 QGIS 進程內跑
+`processing`），完全不碰 `qgis_process`。依 R1，兩條路的結果不可互換，
+必須獨立取證。
+
+### R2 三件套
+
+| 項目 | 內容 |
+|---|---|
+| 取證時間 | 2026-11-08 14:32:29–14:32:44（GMT+8）；另於 14:33:49 起保留一個展示視窗 |
+| 取證命令 | 於 repo 根以 Git Bash 原樣重貼：<br>`PYTHONIOENCODING=utf-8 PYTHONPATH=src ARCGIS_QGIS_ROOT="C:\Program Files\QGIS 3.44.15" "/c/Program Files/Python39/python.exe" - <<'PY'`<br>`from arcgis_automation.visible_qgis import QgisVisibleSession`<br>`from arcgis_automation.adapters.qgis_adapter import DEFAULT_PROJECTED_CRS`<br>`from arcgis_automation.workflow.service import visible_engine_status`<br>`print(visible_engine_status())`<br>`src="gui-redesign/bridge/workspace/trace_points3.shp"; reproj=".tmp/d046_reproj.shp"; out=".tmp/d046_visible_buffer.shp"`<br>`with QgisVisibleSession(r"C:\Program Files\QGIS 3.44.15") as s:`<br>`    print("pid", s.pid, "ping", s.ping())`<br>`    print(s.add_layer(src, "trace_points3"))`<br>`    print(s.run_algorithm("native:reprojectlayer", {"INPUT":src,"TARGET_CRS":DEFAULT_PROJECTED_CRS,"OUTPUT":reproj}, timeout=300))`<br>`    print(s.run_algorithm("native:buffer", {"INPUT":reproj,"DISTANCE":100,"SEGMENTS":8,"DISSOLVE":"false","END_CAP_STYLE":0,"JOIN_STYLE":0,"MITER_LIMIT":2,"OUTPUT":out}, timeout=300))`<br>`PY` |
+| 原始輸出 | `static {"available": true, "exe": "...\\qgis-ltr-bin.exe"}`；`STARTED pid=17364 elapsed=12.61s session_dir=…qgis_visible_ao87ws_h`；`ready.json={"pid":17364,"poll_ms":400,"project_requested":"","project_loaded":true,"project_file":""}`；`ping={"ok":true,"qgis_version":"3.44.15-Solothurn","async_algorithm":true,"supports_cancel":true,…}`；`add_layer={"ok":true,"layer":"trace_points3","feature_count":2,"project_layers":["trace_points3"]}`；`native:reprojectlayer={"ok":true,"cancelled":false,"loaded_layers":["d046_reproj"],"outputs":["OUTPUT"]}`；`native:buffer={"ok":true,"cancelled":false,"loaded_layers":["d046_visible_buffer"],"project_layers":["d046_reproj","d046_visible_buffer","trace_points3"]}`；輸出 `shape_code=5 (Polygon)`／2 records／1268 bytes／5 件側檔；`heartbeat.json={"seq":3,"busy":false,…}`；`close()={"ok":true,"shutdown":true,"project":{…"dirty":true,"layers":3…},"closed_by":"graceful"}`；`WINDOWS_AFTER_CLOSE=[]`、`TOTAL elapsed=15.14s` |
+
+### 視窗存在的雙重取證
+
+- 取證腳本內 Win32 `EnumWindows`：`START` 後 `[{"hwnd":3409194,
+  "title":"無標題專案 — QGIS"}]`；`add_layer` 後標題變
+  `[{"hwnd":3409194,"title":"*QGIS 可見模式 — ao87ws_h — QGIS"}]`（`*` 為
+  dirty 標記，label 由 `QGIS_VISIBLE_LABEL` 帶入）；`buffer` 後仍在。
+- 外部獨立行程 `Get-Process | Where MainWindowTitle -like '*QGIS*'` 對**保留
+  視窗**得 `Id=15456`、`ProcessName=qgis-ltr-bin`、
+  `MainWindowTitle="*QGIS 可見模式 — j90igwv8 — QGIS"`（14:33:49 起）。
+
+### 邊界（R1／R7／R8／R4）
+
+- 可見模式成功只證明 **QGIS 引擎（含視窗進程內運算與 graceful shutdown）**；
+  不解除 A-1／A-2／A-3、不改 Phase 1 Gate **No-Go**、不翻
+  `REVIEW_REPORT.md` 的 `BLOCK`，不代替人工核准。
+- 展示視窗**刻意不呼叫 `close()`**，讓使用者目視；生命週期的完整證據由上方
+  probe 的 `closed_by=graceful` 提供。展示 session 狀態見
+  `.tmp/d046_keep_state.json`（pid 15456、session_dir、`layers`）；
+  關閉請下 `taskkill /F /T /PID 15456`。**這是刻意留下的行程，不是孤兒**：
+  取證與關閉方式皆登錄於此。
+- 一次性取證／展示腳本置於被 `.gitignore` 排除的 `.tmp/`，不進版控；但本節
+  命令可原樣重貼重生成（R3），不依賴 `.tmp/` 內的腳本本身。
+- 同理，本節不改 `ROADMAP.md`／`OSS_COMPONENTS.md` 的任何 ✅。
+
+### 本輪文件變更的 R2 取證（D-045／D-046 落文件後）
+
+| 項目 | 內容 |
+|---|---|
+| 取證時間 | 2026-11-08 14:36:17（GMT+8） |
+| 取證命令 | `PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 python verify_status.py` |
+| 原始輸出 | `0 failed / 1582 passed / 4 skipped / 9 deselected`（安全電池，取證命令 `C:\Program Files\Python39\python.exe -m pytest -m not realmachine and not gp and not dist_smoke -q -p no:cacheprovider`）；`实际 deselected：9` ≠ 0；GP `NOT_PROBED`；EXE 新鮮度 `0 failed / 6 passed`、`EXE 与源码同步，无需重建`；快照 `.tmp/status_snapshot_20261108_143810.{md,json}` |
+
+本輪變動僅 `DECISIONS.md` 與 `ACCEPTANCE_EVIDENCE_MATRIX.md` 兩份 `.md`，
+未動 `src/`／`tests/`，故安全電池與 EXE 新鮮度結果可沿用；**CI 新 head 的
+checks 一律以重新生成為準，不回填循環**（R4）。
