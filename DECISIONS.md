@@ -553,3 +553,66 @@ skip 屬平台差異。`dependency-audit.yml` 的 `paths` 不含本次變更檔�
 - 真機 `NOT_TESTED`、GP `NOT_PROBED`、Phase 1 Gate **No-Go** 全未解除；
   不得對外宣稱 release-ready、正式商用、乾淨環境可安裝、已具程式碼簽章
   或跨機器相容。
+
+---
+
+## D-044：派獨立 agent 實際跑一次驗收複核（2026-11-08）
+
+### 動機
+
+D-043 的 `REVIEW_REPORT.md` 由實作者本人撰寫；`universal-code-review` 明確
+要求 reviewer 與 implementer 邏輯分離，且「don't pretend agents were
+executed」。故另派一名**未看過產製過程**的獨立複核員（唯讀、不得改檔／
+commit／push），親自跑一次並挑戰報告的每條宣稱。這是真的派員執行，不是
+在文件裡補一段角色描述。
+
+### 實跑結果（R2 三件套）
+
+| 項目 | 內容 |
+|---|---|
+| 取證時間 | 2026-11-08 13:43:57–13:54:45（GMT+8） |
+| 取證命令 | ① `PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 python scripts/precommit_gate.py`；② 同 PATH `python verify_status.py`；③ `"/c/Program Files/Python39/python.exe" -c "import arcpy; print(arcpy.GetInstallInfo())"`；④ Python `subprocess.run(..., timeout=60)` 包 `verify_status.py --probe-gp`；⑤ `"/c/Program Files/Python39/python.exe" -m pytest -m realmachine --collect-only -q`；⑥ `gh run view <id> --log` |
+| 原始輸出 | ① `All checks passed!`／`Success: no issues found in 91 source files`／`1582 passed, 4 skipped, 9 deselected in 76.89s`／`== pre-commit gate: ALL GREEN ==`／exit 0；② `deselected：9`、GP `NOT_PROBED`、EXE `0 failed / 6 passed`（`.tmp/status_snapshot_20261108_134719.*`）；③ `ModuleNotFoundError: No module named 'arcpy'`、exit 1；④ `TIMED OUT after 60s (subprocess.TimeoutExpired)`，partial stdout／stderr 皆空；⑤ `3/1595 tests collected (1592 deselected) in 3.16s`；⑥ CI `42450638095`／Audit `42450637953` 皆 `conclusion=success`、headSha `eb8ae46`，log 逐字 `1580 passed, 6 skipped, 9 deselected in 70.63s`、`No known vulnerabilities found, 2 ignored`、`Artifact ID is 13605318151` |
+
+其餘逐字核對：`file_mutex.py:131` 的 `except (FileExistsError,
+PermissionError)`、`VALIDATION_STATUS.md:437-448` 的 `Gate 維持 No-Go`、
+`COMMERCIAL_RELEASE_CHECKLIST.md:15` 的 `NOT_TESTED` 與 `build_exe.ps1`
+0 處 `signtool`、`KNOWN_FAILURES.md:44-56` 複核註記、
+`1582+4+9 = 1580+6+9 = 1595`、工作樹乾淨／OPEN PR 0，全數成立。
+複核員全程唯讀，`git status --short --branch` 前後皆為
+`## main...origin/main`，寫入僅落在已被 gitignore 的 `.tmp/`。
+
+### 獨立判定
+
+- **`BLOCK` 維持成立**，風險分級與未解決 P0/P1/P2/P3 不變；未發現「把
+  `UNKNOWN`／`NOT RUN` 寫成 `PASS`」，也未發現「該 `PASS` 卻標
+  `UNVERIFIED`」。
+- **親跑真機反而更支持 `NOT_TESTED`／`NOT_PROBED`**：`ModuleNotFoundError`
+  （Py3.9 基準直譯器找不到 ArcGIS 自帶的 arcpy）、`--probe-gp` 60s 逾時、
+  `--collect-only` 只收集 3 項未執行，三者皆非成功輸出。依 R1（機器狀態 ≠
+  代碼正確性）、R7（瞬態故障只描述）、R8（缺三件套打回）與
+  `ACCEPTANCE_GATES.md`「Skipped tests must be recorded as NOT RUN」，
+  **A-1／A-2／A-3 狀態全數維持不變**。
+
+### 複核發現並已修正的 3 處文字（不改判定、不改歷史欄位）
+
+1. `REVIEW_REPORT.md` 結論列原寫「審查基準 `eb8ae46`（= `origin/main`）」—
+   複核時 `HEAD`／`origin/main` 已是 `d02ad294`；改標為「審查取證基準
+   `eb8ae46`（取證當時的 `origin/main`）」，維持 R4 時點語意。
+2. 驗證記錄時點段原寫「本報告僅新增一份 `.md`」— `git show --stat` 實為
+   `2 files changed, 262 insertions(+)`（`REVIEW_REPORT.md` 新增＋
+   `DECISIONS.md` 修改）；改為「共變動 2 份檔案，皆非 `src/`／`tests/`」，
+   實質結論「安全電池結果可沿用」不受影響。
+3. FINDING-001 與 `ACCEPTANCE_EVIDENCE_MATRIX.md` A-1 的
+   `RuntimeError: NotInitialized` 是 ArcGIS 自帶 Python 的歷史紀錄；
+   Py3.9 實跑得 `ModuleNotFoundError`。兩處補註環境差異，並在矩陣 A 組
+   補上本次實跑結果與「三者皆非成功輸出、狀態不變」。
+
+### 邊界（R4／R8）
+
+- 本次複核是 **2026-11-08 13:43–13:54 的時點證據**，>24h 即 `STALE`；
+  複核後的任何新 head 之 checks 一律以重新生成為準，不回填循環。
+- `--collect-only` 不驅動 GP 引擎、不算執行通過；`--probe-gp` 的
+  `TIMED OUT` 依 R7 **只描述、不宣判已修或已壞**。
+- 真機 `NOT_TESTED`、GP `NOT_PROBED`、Phase 1 Gate **No-Go** 全未解除；
+  本決策不改變 `BLOCK` 判定，也不代替人工核准。

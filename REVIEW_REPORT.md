@@ -8,8 +8,9 @@
 
 ## 結論
 
-- **專案 / 版本 / commit / 變更範圍**：ArcGIS 自動化操控；審查基準
-  `eb8ae46`（= `origin/main`）；本階段變更 `55b4c1b..eb8ae46` 共 3 筆
+- **專案 / 版本 / commit / 變更範圍**：ArcGIS 自動化操控；審查取證基準
+  `eb8ae46`（取證當時的 `origin/main`；本報告與後續獨立複核產出後 head
+  已前進，見「驗證記錄」的時點聲明）；本階段變更 `55b4c1b..eb8ae46` 共 3 筆
   （D-040 `ed743ee`、D-041 `95bb65b`、D-042 `eb8ae46`），全部變更
   `7 files changed, 500 insertions(+), 8 deletions(-)`，其中**產品碼只有
   `src/arcgis_automation/file_mutex.py` 一檔**（+16/−2），其餘為測試護欄、
@@ -57,9 +58,12 @@
 ### FINDING-001 — P1 — Phase 1 Gate No-Go：真機／授權／隔離機驗收缺可生成證據
 - 位置：`VALIDATION_STATUS.md:437-448`、`ROADMAP.md:48-52`、`ACCEPTANCE_EVIDENCE_MATRIX.md` A／B 組。
 - 預期：真機 marker 全綠、GP 可探測、Gate 第 21／22 項於指定 runtime 與平台通過。
-- 現況／影響：`import arcpy` → `RuntimeError: NotInitialized`；GP 探針 ERROR、
-  `verify_status.py` 回 `NOT_PROBED`；`-m realmachine` 3 失敗；`runs.db`
-  最後成功停在 2026-10-22。**發行阻塞**，任何 release-ready 宣稱皆無依據。
+- 現況／影響：歷史真機紀錄為 `import arcpy` → `RuntimeError: NotInitialized`
+  （ArcGIS 自帶 Python 環境）；2026-11-08 獨立複核以 **Py3.9 基準直譯器**
+  實跑得 `ModuleNotFoundError: No module named 'arcpy'`，屬環境差異，兩者
+  皆不支持解除 A-1。GP 探針 ERROR、`verify_status.py` 回 `NOT_PROBED`；
+  `-m realmachine` 3 失敗；`runs.db` 最後成功停在 2026-10-22。
+  **發行阻塞**，任何 release-ready 宣稱皆無依據。
 - 證據：D-042 R2 快照 `GP NOT_PROBED`；`COMMERCIAL_READINESS_STATUS.md:3-13`
   時點聲明；`AGENTS.md` R1／R8。
 - 最小修復：依 A／B 組逐列取得可生成證據（命令已寫在矩陣），逐項登錄
@@ -156,16 +160,33 @@
 | Dependency Audit（paths 不含本次檔案，補跑） | `gh workflow run dependency-audit.yml --ref main` → `gh run view 42450637953 --log` | **PASS**（掃已安裝環境） | `conclusion=success`；`No known vulnerabilities found, 2 ignored`（`--ignore-vuln PYSEC-2026-1845`）；`cyclonedx-py environment --output-format JSON --output-file sbom.cyclonedx.json`；`Artifact ID is 13605318151`、`11137 bytes` |
 | D-041 紅綠負向驗證 | `"/c/Program Files/Python39/python.exe" -m pytest -q tests/test_file_mutex_permission_race.py -p no:cacheprovider`（＋暫改 `except`→還原→`diff -q`） | **PASS** | 正向 `5 passed in 0.17s`；負向 `1 failed, 4 passed in 0.34s`；還原 `diff -q = 0`、`5 passed` |
 | D-038／D-039 護欄自證 | 見 `DECISIONS.md` D-038 附錄、D-039 | **PASS** | 工具綁定 4 項、hook 納管 4 項，各附負向驗證（缺模組 fail-closed 回 2；模板塞第二份 gate → `1 failed, 3 passed`） |
-| 真機 marker／GP 探針 | `python verify_status.py --probe-gp`；`-m pytest -m realmachine -q` | **NOT RUN** | 當期真機 `NOT_TESTED`、GP `NOT_PROBED`；刻意不跑以避免驅動可能卡死的 GP 引擎（R1／R7） |
+| 獨立複核：安全電池＋快照（D-044） | `PATH="/c/Program Files/Python39:$PATH" PYTHONIOENCODING=utf-8 python scripts/precommit_gate.py`；同 PATH 跑 `python verify_status.py` | **PASS**（僅代碼正確性） | 2026-11-08 13:44:09／13:45:54；`1582 passed, 4 skipped, 9 deselected in 76.89s`、`ALL GREEN`、`deselected：9`、GP `NOT_PROBED`、EXE `0 failed / 6 passed`；exit 0 |
+| 獨立複核：`import arcpy`（D-044） | `"/c/Program Files/Python39/python.exe" -c "import arcpy; print(arcpy.GetInstallInfo())"` | **FAIL（環境）** | 13:48:15；`ModuleNotFoundError: No module named 'arcpy'`；exit 1。非歷史紀錄的 `RuntimeError: NotInitialized`，屬 Py3.9 vs ArcGIS 自帶 Python 差異 |
+| 獨立複核：GP probe（D-044） | Python `subprocess.run(..., timeout=60)` 包 `verify_status.py --probe-gp` | **TIMED OUT** | 13:48:43→13:49:43；`TIMED OUT after 60s (subprocess.TimeoutExpired)`；partial stdout／stderr 皆空。依 R7 只描述、不宣判 |
+| 真機 marker／GP 探針（完整執行） | `-m pytest -m realmachine -q`；`--probe-gp` 完整跑 | **NOT RUN** | 獨立複核僅做到 `--collect-only -q`（13:49:58：`3/1595 tests collected (1592 deselected) in 3.16s`）；collect 不算執行通過，完整鏈會驅動可能卡死的 GP 引擎（R1／R7） |
 | 隔離機／跨平台／Pro runtime | `ACCEPTANCE_EVIDENCE_MATRIX.md` A-4／B／D-5 | **NOT RUN** | 需第二台乾淨 Windows、Pro 授權真機與其他平台；Gate 維持 No-Go |
 | 程式碼簽章／法務 review | `signtool verify`；逐套件 LICENSE 對照 | **NOT RUN** | `build_exe.ps1` 0 處 `signtool`；D-040 僅 METADATA 宣告文字盤點 |
 
 > **數字口徑**：本機 `1582+4+9 = 1595`、CI `1580+6+9 = 1595`，收集總數一致；
 > CI 多 2 個 skip 屬平台差異。`deselected = 9`（非 0）證明
 > `realmachine`／`gp`／`dist_smoke` 排除生效，**不是**全綠的替代品。
-> **CI 取證 head 為 `eb8ae46`，即本報告 commit 之前一個 head**；本報告僅新增
-> 一份 `.md`，不改變被審查的產品碼，故安全電池結果可沿用，但依 R4 仍屬
-> **時點結論**，最新 head 的 checks 一律以重新生成結果為準，不回填循環。
+> **CI 取證 head 為 `eb8ae46`，即本報告產出時的取證基準**；本報告所屬 commit
+> 共變動 **2 份檔案**（新增本檔、`DECISIONS.md` 追加 D-043），兩者皆非
+> `src/`／`tests/`，不改變被審查的產品碼，故安全電池結果可沿用，但依 R4
+> 仍屬**時點結論**，最新 head 的 checks 一律以重新生成結果為準，不回填循環。
+
+### 獨立複核（D-044，2026-11-08 13:43–13:54 GMT+8）
+
+由一名**未看過本報告產製過程**的獨立複核員唯讀執行：重現安全電池與狀態
+快照、以逾時保護實際嘗試 `import arcpy`／`--probe-gp`／`realmachine`
+collect-only、逐字核對 11 條報告宣稱與兩筆 CI run log。結論：`BLOCK`
+**維持成立**，未發現「把 `UNKNOWN` 寫成 `PASS`」或「該 `PASS` 卻標
+`UNVERIFIED`」；親跑真機反而更支持 `NOT_TESTED`／`NOT_PROBED`——
+`ModuleNotFoundError`、`TIMED OUT`、collect-only 三項都不是成功證據
+（R1／R7／R8）。複核同時指出 3 處文字與 git 事實的落差，已於本版修正：
+① 審查基準改標為「取證當時的 `origin/main`」；② 時點段改為「2 份檔案
+變動」；③ FINDING-001 與矩陣 A-1 補註 arcpy 錯誤訊息的環境差異。
+複核員全程唯讀（`git status` 仍乾淨），其取證見 `DECISIONS.md` D-044。
 
 ## 需求追蹤（A–E 類處置）
 

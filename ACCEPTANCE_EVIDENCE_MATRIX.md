@@ -35,6 +35,14 @@
 | A-3 | `-m realmachine` 3 項失敗；`runs.db` 最後成功停在 2026-10-22 | `NOT_TESTED` | 真機 marker 全綠，且產出檔可開、事件鏈完整 | `"/c/Program Files/Python39/python.exe" -m pytest -m realmachine -q` 原始輸出 | 專案維護者＋可用真機 |
 | A-4 | Gate 第 21 項（跨產品矩陣，需 Pro runtime）／第 22 項（單平台，需其他平台） | `NOT RUN` | 兩項各自在指定 runtime／平台重跑矩陣並全綠 | `PHASE1_VALIDATION_REPORT.md` 矩陣指令於 Pro 機器與第二平台各跑一次，附 log | 需 Pro 授權真機＋第二平台（見 `ROADMAP.md` M3 觸發門檻） |
 
+> **2026-11-08 獨立複核實跑（D-044，唯讀、帶逾時保護）**：以 Py3.9 基準
+> 直譯器跑 `import arcpy` 得 `ModuleNotFoundError: No module named 'arcpy'`
+> （A-1 的 `RuntimeError: NotInitialized` 是 ArcGIS 自帶 Python 的歷史紀錄，
+> 兩者屬環境差異）；`--probe-gp` 以 60s timeout 包住 → `TIMED OUT`；
+> `-m pytest -m realmachine --collect-only -q` → `3/1595 tests collected
+> (1592 deselected)`，**只收集未執行**。三者皆非成功輸出，A-1／A-2／A-3
+> 狀態全數維持不變（R1／R7／R8；collect-only 不算執行通過）。
+>
 > A-4 未解除前，**Gate 維持 No-Go**；unit／mock 全綠不得升級為
 > `real_machine` 判定（`VALIDATION_STATUS.md` §3、`AGENTS.md` R1）。
 
