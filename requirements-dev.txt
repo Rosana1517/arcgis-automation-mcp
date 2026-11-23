@@ -23,7 +23,7 @@
 pytest==8.4.2
 
 # ruff / mypy：見上方 2026-11-05 開發機取證：
-ruff==0.15.21
+ruff==0.17.6
 mypy==1.19.1
 
 # psutil：被根目錄 reset_gp_engine.py 匯入（另有 .tmp/ 探針）；
